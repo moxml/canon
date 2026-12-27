@@ -59,6 +59,29 @@ canon diff FILE1 FILE2 [OPTIONS]
 
 This command supports all 4 layers of Canon's architecture. See sections below for layer-specific options.
 
+=== `patch` command
+
+Emit the standard patch between two documents: an RFC 6902 JSON Patch (or
+RFC 7396 merge patch with `--merge`) for JSON and YAML, an RFC 5261 XML
+diff document for XML.
+
+[source,bash]
+----
+canon patch FILE1 FILE2 [--format json|yaml|xml] [--merge] [--output FILE]
+----
+
+See link:../features/patch/[Patch formats].
+
+=== `apply` command
+
+Apply a patch document produced by `canon patch` and print the canonical
+form of the result.
+
+[source,bash]
+----
+canon apply FILE PATCH [--format json|yaml|xml] [--merge] [--output FILE]
+----
+
 == Layer 1: Preprocessing options
 
 Controls document normalization before comparison.

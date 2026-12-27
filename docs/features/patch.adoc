@@ -1,0 +1,225 @@
+---
+title: Patch Formats
+parent: Features
+nav_order: 8
+---
+= Patch formats
+:toc:
+:toclevels: 3
+
+== Purpose
+
+Canon's comparison answers "are these equivalent, and what differs?". The
+patch layer answers the next question — "how do I turn one document into
+the other?" — in the standard IETF and W3C patch formats, so the result is
+an interoperable edit script rather than a proprietary one:
+
+* JSON and YAML → RFC 6902 JSON Patch over RFC 6901 JSON Pointers, and
+  RFC 7396 JSON Merge Patch.
+* XML → RFC 5261 XML Patch: a `<diff>` document of `<add>`, `<replace>`
+  and `<remove>` operations located by XPath selectors.
+
+Every generated patch satisfies the round-trip guarantee:
+
+....
+apply(a, generate(a, b)) ≡ b      under the format's canonical form
+generate(a, a)                     is an empty patch
+....
+
+== Ruby API
+
+[source,ruby]
+----
+# JSON / YAML — RFC 6902
+ops = Canon.patch('{"a":1,"b":2}', '{"a":3}', format: :json)
+# => [{"op"=>"replace", "path"=>"/a", "value"=>3}, {"op"=>"remove", "path"=>"/b"}]
+Canon.apply_patch('{"a":1,"b":2}', ops)
+# => "{\n  \"a\": 3\n}"
+
+# RFC 7396 merge patch
+Canon.merge_patch('{"a":1,"b":2}', '{"b":null}')
+
+# XML — RFC 5261
+diff = Canon.patch('<doc><a>1</a></doc>', '<doc><a>2</a></doc>', format: :xml)
+# => "<diff>\n  <replace sel=\"doc/a/text()[1]\">2</replace>\n</diff>"
+Canon.apply_patch('<doc><a>1</a></doc>', diff, format: :xml)
+----
+
+`Canon.patch` and `Canon.apply_patch` are shorthands for
+`Canon::Patch.generate` and `Canon::Patch.apply`; `apply_data` and
+`merge_patch_data` are the data-form variants for callers already holding
+parsed documents.
+
+== JSON Patch (RFC 6902)
+
+The patch is computed over canon's canonical data model — the same
+sorted-key, canonical-scalar equality the formatters and the digest
+define. A value that canonicalizes identically is never patched, so two
+documents canon deems equivalent yield an empty patch.
+
+[cols="1,3,3"]
+|===
+| Operation | Emitted for | Pointer
+
+| `add`
+| a member or array element present only in the target
+| `/member`, `/list/3`, `/list/-` is never emitted (indices are exact)
+
+| `remove`
+| a member or array element present only in the source
+| `/member`, `/list/2`
+
+| `replace`
+| a value whose canonical form differs, or a shape change at the root
+| `/a`, `""` for the whole document
+
+| `move`
+| an array element that occurs later in the source (a re-ordering is one
+`move`, not a remove plus an add)
+| `from` and `path`
+|===
+
+Array alignment is position-anchored: the generator simulates RFC 6902's
+sequential application on a working copy, so every index is valid at the
+moment its operation applies. Values are carried as data, not text — the
+YAML lane never round-trips through JSON, and `1` vs `1.0` stays a
+difference on both lanes.
+
+`apply` raises `Canon::PatchError` naming the first
+operation whose pointer does not resolve, whose index is out of range,
+or whose `test` assertion fails. `copy` and `test` are accepted on
+application and reserved for hand-written patches.
+
+=== JSON Merge Patch (RFC 7396)
+
+`Canon::Patch.merge_generate` / `Canon.merge_patch` cover the three-way
+merge use case: objects merge recursively, a `null` member deletes, and
+arrays replace wholesale. A target carrying a `null` member cannot be
+expressed as a merge patch (`null` is the delete operator) and raises
+`Canon::PatchUnrepresentableError`.
+
+== XML Patch (RFC 5261)
+
+`Canon::Patch.generate(from, to, format: :xml)` emits a `<diff>` document;
+`Canon::Patch.apply(document, patch, format: :xml)` applies it on a private
+parse of the document (the input string is never mutated) and returns the
+patched document in canon's canonical XML form.
+
+[source,xml]
+----
+<diff>
+  <replace sel="doc/p/em"><b>world</b></replace>
+  <replace sel="doc/p/text()[2]"> today!</replace>
+  <replace sel="doc/a/@x">2</replace>
+  <add sel="doc/a" type="@y">3</add>
+  <add sel="doc"><new/></add>
+</diff>
+----
+
+=== Selectors
+
+Every `sel` is an XPath selector rooted at the document root (the leading
+`/` is omitted, per RFC 5261 section 4.1):
+
+[cols="2,4"]
+|===
+| Form | Selects
+
+| `doc`, `ns1:doc/ns1:item`
+| element steps; a namespace prefix is declared on the `<diff>` element
+and matched by namespace URI, so the prefix spelling of the target
+document does not matter
+
+| `doc/item[2]`
+| a positional predicate, emitted when same-name siblings would otherwise
+make the selector ambiguous (1-based XPath position)
+
+| `doc/a/@href`, `doc/a/@xlink:href`
+| an attribute of the located element
+
+| `doc/p/text()[2]`
+| the nth text node child (CDATA sections are text nodes)
+
+| `doc/comment()[1]`
+| the nth comment child
+
+| `doc/processing-instruction('rfc')`
+| a processing instruction by target, with a positional predicate when
+several share the target
+|===
+
+=== Operation mapping
+
+[cols="1,2,4"]
+|===
+| Operation | Attributes | Emitted for
+
+| `add`
+| `sel`, optional `pos="before|after|prepend"`, optional `type="@attr"`
+| a node present only in the target (inserted before its following
+sibling, prepended, or appended), or a new attribute
+
+| `replace`
+| `sel`
+| a changed text node, attribute value, comment, processing instruction,
+or an element whose name changed
+
+| `remove`
+| `sel`
+| a node or attribute present only in the source
+|===
+
+Added and replacement content is copied from the target document
+self-contained: every namespace declaration it inherits there is declared
+on the fragment root, so the content stands on its own inside the `<diff>`.
+
+=== Sequential application
+
+Operations apply in document order and each one sees the document as the
+previous operations left it — the generator simulates exactly this, so
+every selector is valid at the moment it is evaluated. Text nodes that
+become neighbours are combined, as XPath text nodes cannot be adjacent
+(RFC 5261 section 4.3.5); a `replace` with empty content on a text node
+removes it.
+
+`apply` raises `Canon::PatchError` naming the selector that matched
+nothing or more than one node, an undefined namespace prefix, a node-type
+mismatch in `replace`, an attempt to remove the document root, or an
+unknown operation element.
+
+== Round-trip guarantee
+
+The gates are executable:
+
+* the RFC 6902 property holds across seeded random document pairs and
+the RFC 7396 generator across null-free pairs
+(`spec/canon/patch_spec.rb`);
+* the RFC 5261 property holds across a seeded random XML generator and
+every ordered pair of the XML fixture corpus (`spec/canon/patch/xml_spec.rb`):
+`apply(a, generate(a, b))` is canon-equivalent to `b`, and every fixture
+against itself yields `<diff/>`.
+
+== Command line
+
+[source,bash]
+----
+$ canon patch a.json b.json            # RFC 6902 JSON Patch
+$ canon patch a.json b.json --merge    # RFC 7396 merge patch
+$ canon patch a.xml b.xml              # RFC 5261 XML diff document
+$ canon apply a.json patch.json        # prints the canonical result
+$ canon apply a.xml patch.xml
+----
+
+The format is detected from the extension (`.json`, `.yaml`/`.yml`,
+`.xml`) or set with `--format`; `--output FILE` writes the patch instead
+of printing it.
+
+== Scope
+
+* The patch layer covers JSON, YAML and XML. HTML and string comparison
+  have no patch lane.
+* Namespace *declaration* changes are carried by the added and replaced
+  content, not by `namespace::` axis operations; the `ws` attribute of
+  `<remove>` is not emitted (canon's canonical form drops white space
+  text nodes before the diff runs).
+* The canon-rs port gains the same surface as a follow-up.

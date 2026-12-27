@@ -266,5 +266,87 @@ module Canon
     def diff(file1, file2)
       Commands::DiffCommand.new(options).run(file1, file2)
     end
+
+    desc "patch FILE1 FILE2",
+         "Emit the standard patch between two JSON, YAML or XML files " \
+         "(RFC 6902 JSON Patch, RFC 5261 XML Patch)"
+    long_desc <<~DESC
+      Emit the patch that turns FILE1 into FILE2, in a standard format.
+
+      Default: RFC 6902 JSON Patch over the RFC 6901 JSON Pointer model —
+      add, remove, replace and move operations (re-ordered array elements
+      become move operations). With --merge: RFC 7396 JSON Merge Patch
+      (objects merge recursively, null deletes a member, arrays replace).
+      XML files emit an RFC 5261 XML diff document — a <diff> of <add>,
+      <replace> and <remove> operations with XPath selectors.
+
+      The patch is computed over canon's canonical data model: values that
+      canonicalize identically are never patched, so two documents canon
+      deems equivalent yield an empty patch.
+
+      Round trip: `canon apply FILE1 patch.json` prints the canonical form
+      of FILE2.
+
+      Examples:
+
+        $ canon patch a.json b.json
+        $ canon patch config.yml config.new.yml
+        $ canon patch a.xml b.xml
+        $ canon patch a.json b.json --merge
+        $ canon patch a.json b.json --output patch.json
+    DESC
+    method_option :format,
+                  aliases: "-f",
+                  type: :string,
+                  enum: %w[json yaml xml],
+                  desc: "Format type (json, yaml or xml; auto-detected from FILE1's extension)"
+    method_option :merge,
+                  type: :boolean,
+                  default: false,
+                  desc: "Emit an RFC 7396 merge patch instead of RFC 6902 operations"
+    method_option :output,
+                  aliases: "-o",
+                  type: :string,
+                  desc: "Output file (default: stdout)"
+    def patch(file1, file2)
+      Commands::PatchCommand.new(options).generate(file1, file2)
+    end
+
+    desc "apply FILE PATCH",
+         "Apply a patch document to a JSON, YAML or XML file and print the " \
+         "canonical result"
+    long_desc <<~DESC
+      Apply a patch document produced by `canon patch` to FILE and print the
+      canonical form of the result.
+
+      The patch document is an RFC 6902 JSON Patch array (or, with --merge,
+      an RFC 7396 merge patch object; an RFC 5261 XML diff for XML files).
+      A patch operation that cannot be applied (an unresolvable pointer, an
+      out-of-range index, a failed test, an unlocated selector) aborts with
+      the failing operation named.
+
+      Examples:
+
+        $ canon apply a.json patch.json
+        $ canon apply config.yml patch.yml --output result.yml
+        $ canon apply a.xml patch.xml
+        $ canon apply a.json merge-patch.json --merge
+    DESC
+    method_option :format,
+                  aliases: "-f",
+                  type: :string,
+                  enum: %w[json yaml xml],
+                  desc: "Format type (json, yaml or xml; auto-detected from FILE's extension)"
+    method_option :merge,
+                  type: :boolean,
+                  default: false,
+                  desc: "Apply an RFC 7396 merge patch instead of RFC 6902 operations"
+    method_option :output,
+                  aliases: "-o",
+                  type: :string,
+                  desc: "Output file (default: stdout)"
+    def apply(file, patch_file)
+      Commands::PatchCommand.new(options).apply(file, patch_file)
+    end
   end
 end
