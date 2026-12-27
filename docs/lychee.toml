@@ -16,8 +16,12 @@ include = [
   ".*\\.md$"
 ]
 
-# Excluded paths
+# Excluded URLs and paths
 exclude = [
+  # The built pages' absolute self-URLs (canonical, og:url, JSON-LD) point
+  # at the deployed site: a page that is new in a change is not deployed
+  # yet, so its own URL would 404 until the Pages deploy lands.
+  '^https://www\.moxml\.org/canon/',
   ".git",
   ".github",
   "node_modules",
