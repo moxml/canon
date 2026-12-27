@@ -51,6 +51,17 @@ Format-specific rules for converting documents to canonical form.
 * link:canonicalization/json-yaml-canonical[JSON/YAML Canonical Form]
 * link:canonicalization/html-canonical[HTML Canonical Form]
 
+=== Patch Formats
+
+link:patch/[**Patch Formats**]::
+The standard edit scripts a comparison yields: RFC 6902 JSON Patch and
+RFC 7396 merge patch for JSON and YAML, RFC 5261 XML Patch for XML — each
+with `apply` and a round-trip guarantee.
++
+* Op mapping tables per format
+* Selector and pointer rules
+* `canon patch` / `canon apply`
+
 === Match Configuration
 
 link:match-options/[**Match Options**]::

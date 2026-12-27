@@ -120,4 +120,23 @@ module Canon
   # Ractor::UnsafeError. Canon raises this instead, naming the engine and
   # the worker-safe alternative (moxml + leptris).
   class RactorUnsafeEngineError < Error; end
+
+  # Error raised when a patch cannot be applied (RFC 6902 / RFC 5261):
+  # a pointer that does not resolve, an index out of range, a failed
+  # `test` operation, or a malformed operation. The failing operation
+  # is carried as `op`.
+  class PatchError < Error
+    attr_reader :op
+
+    def initialize(message, operation: nil)
+      @op = operation
+      super(message)
+    end
+  end
+
+  # Error raised when two documents cannot be expressed as a patch of
+  # the requested format: an RFC 7396 merge patch cannot carry a null
+  # value (null is its delete operator), and a YAML mapping whose keys
+  # share a pointer spelling has no unambiguous RFC 6901 form.
+  class PatchUnrepresentableError < Error; end
 end

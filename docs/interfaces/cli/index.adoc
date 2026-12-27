@@ -21,10 +21,12 @@ For RSpec testing, see link:../rspec/[RSpec documentation].
 == General
 
 After installing the Canon gem, the `canon` command becomes available in your
-shell. It provides two main commands:
+shell. It provides four main commands:
 
 * `canon format` - Format files in XML, HTML, JSON, or YAML
 * `canon diff` - Compare files semantically
+* `canon patch` - Emit the standard patch between two JSON, YAML or XML files
+* `canon apply` - Apply a patch document and print the canonical result
 
 == Installation
 
@@ -472,6 +474,115 @@ canon diff <(curl https://example.com/api/v1) \
 ----
 ====
 
+== Patch command
+
+The `patch` command emits the standard patch that turns FILE1 into FILE2.
+
+=== Syntax
+
+[source,bash]
+----
+canon patch FILE1 FILE2 [OPTIONS]
+----
+
+The format is detected from FILE1's extension (`.json`, `.yaml`/`.yml`,
+`.xml`) or set with `--format`:
+
+* JSON and YAML → an RFC 6902 JSON Patch (an array of `add`, `remove`,
+  `replace` and `move` operations over RFC 6901 JSON Pointers), or an
+  RFC 7396 merge patch with `--merge`.
+* XML → an RFC 5261 XML diff document (a `<diff>` of `<add>`, `<replace>`
+  and `<remove>` operations with XPath selectors).
+
+The patch is computed over canon's canonical data model: two documents
+canon deems equivalent yield an empty patch.
+
+=== Options
+
+[cols="2,3"]
+|===
+|Option |Description
+
+|`--format FORMAT`
+|Specify format: json, yaml, xml
+
+|`--merge`
+|Emit an RFC 7396 merge patch instead of RFC 6902 operations (JSON/YAML)
+
+|`--output FILE`
+|Write output to file (default: stdout)
+|===
+
+=== Examples
+
+[source,bash]
+----
+$ canon patch a.json b.json
+[
+  {
+    "op": "replace",
+    "path": "/a",
+    "value": 2
+  }
+]
+
+$ canon patch a.xml b.xml
+<diff>
+  <replace sel="doc/a/text()[1]">2</replace>
+</diff>
+----
+
+See link:../../features/patch/[Patch formats] for the operation mapping
+and the round-trip guarantee.
+
+== Apply command
+
+The `apply` command applies a patch document produced by `canon patch` to
+FILE and prints the canonical form of the result.
+
+=== Syntax
+
+[source,bash]
+----
+canon apply FILE PATCH [OPTIONS]
+----
+
+A patch operation that cannot be applied — an unresolvable pointer, an
+out-of-range index, a failed `test`, an unlocated or ambiguous XML
+selector — aborts with the failing operation named.
+
+=== Options
+
+[cols="2,3"]
+|===
+|Option |Description
+
+|`--format FORMAT`
+|Specify format: json, yaml, xml
+
+|`--merge`
+|Apply an RFC 7396 merge patch (JSON/YAML)
+
+|`--output FILE`
+|Write output to file (default: stdout)
+|===
+
+=== Examples
+
+[source,bash]
+----
+$ canon apply a.json patch.json
+{
+  "a": 2
+}
+
+$ canon apply a.xml patch.xml
+<?xml version="1.0" encoding="UTF-8"?>
+<doc>
+  <a>2</a>
+</doc>
+----
+
 == Help command
 
 Get help on available commands and options:
@@ -484,6 +595,8 @@ $ canon help
 # Command-specific help
 $ canon help format
 $ canon help diff
+$ canon help patch
+$ canon help apply
 
 # Show version
 $ canon --version

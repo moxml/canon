@@ -5,5 +5,6 @@ module Canon
   module Commands
     autoload :DiffCommand, "canon/commands/diff_command"
     autoload :FormatCommand, "canon/commands/format_command"
+    autoload :PatchCommand, "canon/commands/patch_command"
   end
 end

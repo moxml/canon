@@ -14,6 +14,7 @@ module Canon
   autoload :DiffFormatter, "canon/diff_formatter"
   autoload :Digest, "canon/digest"
   autoload :Json, "canon/json"
+  autoload :Patch, "canon/patch"
 
   SUPPORTED_FORMATS = %i[xml yaml json html html4 html5 string].freeze
 
@@ -140,6 +141,24 @@ module Canon
   # canonical form. See Canon::Digest for the stability contract.
   def self.digest(content, format = :xml, algorithm: Canon::Digest::DEFAULT_ALGORITHM)
     Canon::Digest.digest(content, format, algorithm: algorithm)
+  end
+
+  # The standard patch taking one JSON/YAML document to another: an
+  # RFC 6902 JSON Patch over the canonical data model (canon#410). See
+  # Canon::Patch for the round-trip guarantee.
+  def self.patch(from, to, format: :json)
+    Canon::Patch.generate(from, to, format: format)
+  end
+
+  # Apply a patch document and return the canonical form of the result.
+  def self.apply_patch(document, patch, format: :json)
+    Canon::Patch.apply(document, patch, format: format)
+  end
+
+  # Apply an RFC 7396 JSON Merge Patch and return the canonical form of
+  # the result.
+  def self.merge_patch(document, patch, format: :json)
+    Canon::Patch.merge_patch(document, patch, format: format)
   end
 end
 
