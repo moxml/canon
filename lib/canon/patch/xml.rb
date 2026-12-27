@@ -31,6 +31,7 @@ module Canon
       OPERATIONS = %w[add replace remove].freeze
       XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace"
       CHILD_KINDS = %i[element text cdata comment processing_instruction].freeze
+      FRAGMENT_WRAPPER = "__canon_patch_fragment__"
 
       # The located target of a selector: the node plus its axis.
       Target = Struct.new(:kind, :node, :owner)
@@ -48,6 +49,10 @@ module Canon
           @doc = doc
           @ops = []
           @prefixes = {}
+          # Wrapper documents parsed for operation content stay reachable
+          # while the nodes taken from them live in the working document
+          # (moxml #355: absorbed pools are owned by the source).
+          @retained = []
         end
 
         # The prefix bound to a namespace URI, declared on <diff>. An
@@ -70,7 +75,7 @@ module Canon
         # next operation's selector is computed against the state RFC 5261's
         # sequential application will see.
         def emit(spec)
-          Canon::Patch::Xml.apply_spec(@doc, spec, namespace_map)
+          Canon::Patch::Xml.apply_spec(@doc, spec, namespace_map, @retained)
           @ops << spec
         end
 
@@ -145,7 +150,8 @@ module Canon
         context = Canon::XmlParsing.moxml_context
         doc = context.parse(document, noblanks: true)
         namespaces, specs = parse_patch(patch)
-        specs.each { |spec| apply_spec(doc, spec, namespaces) }
+        retained = []
+        specs.each { |spec| apply_spec(doc, spec, namespaces, retained) }
         Canon.format_xml(doc.to_xml)
       end
 
@@ -545,13 +551,6 @@ module Canon
         namespaces
       end
 
-      # A fragment processing instruction's native address node cannot
-      # read its content; the serialized form carries target and data.
-      def pi_from_xml(xml)
-        match = /\A<\?([^\s?]+)(?:\s(.*?))?\?>\z/m.match(xml.to_s)
-        match ? [match[1], match[2].to_s] : ["", ""]
-      end
-
       def normalize_prefix(prefix)
         prefix.nil? || prefix.empty? ? nil : prefix.to_s
       end
@@ -766,7 +765,7 @@ module Canon
 
       # --- application -------------------------------------------------------
 
-      def apply_spec(doc, spec, namespaces)
+      def apply_spec(doc, spec, namespaces, retained = [])
         case spec[:name]
         when "remove"
           remove_target(doc, spec[:sel], namespaces)
@@ -774,10 +773,10 @@ module Canon
           if spec[:type]
             add_attribute(doc, spec, namespaces)
           else
-            add_nodes(doc, spec, namespaces)
+            add_nodes(doc, spec, namespaces, retained)
           end
         when "replace"
-          replace_target(doc, spec, namespaces)
+          replace_target(doc, spec, namespaces, retained)
         else
           raise PatchError.new("unknown XML patch operation #{spec[:name].inspect}")
         end
@@ -830,22 +829,22 @@ module Canon
       def set_attribute(element, name, value, namespaces)
         prefix, local = split_qname(name)
         if prefix.nil?
-          element.set_attribute(local, value)
+          element[local] = value
           return
         end
 
         uri = resolve_prefix(prefix, namespaces)
         if uri == XML_NAMESPACE
-          element.set_attribute("xml:#{local}", value)
+          element["xml:#{local}"] = value
           return
         end
 
         scope_prefix = in_scope_prefix(element, uri)
         if scope_prefix
-          element.set_attribute("#{scope_prefix}:#{local}", value)
+          element["#{scope_prefix}:#{local}"] = value
         else
           element.add_namespace_definition(prefix, uri)
-          element.set_attribute("#{prefix}:#{local}", value)
+          element["#{prefix}:#{local}"] = value
         end
       end
 
@@ -863,9 +862,9 @@ module Canon
         nil
       end
 
-      def add_nodes(doc, spec, namespaces)
+      def add_nodes(doc, spec, namespaces, retained)
         target = select_node(doc, spec[:sel], namespaces)
-        nodes = fragment_nodes(doc, spec[:content])
+        nodes = fragment_nodes(doc, spec[:content], retained)
         case spec[:pos]
         when "before", "after"
           reference = position_reference(target, spec[:sel])
@@ -965,14 +964,14 @@ module Canon
         end
       end
 
-      def replace_target(doc, spec, namespaces)
+      def replace_target(doc, spec, namespaces, retained)
         target = select_node(doc, spec[:sel], namespaces)
         if target.kind == :attribute
           target.node.value = spec[:text].to_s
           return
         end
 
-        nodes = fragment_nodes(doc, spec[:content])
+        nodes = fragment_nodes(doc, spec[:content], retained)
         if %i[text cdata].include?(target.kind)
           replace_text_node(doc, target, nodes, spec[:sel])
         else
@@ -1018,20 +1017,29 @@ module Canon
         end
       end
 
-      # Comment, processing-instruction and CDATA nodes parsed from a
-      # markup fragment stay bound to the fragment's synthetic parent and
-      # a sibling insertion is a silent no-op: they are rebuilt as
-      # document-owned nodes before insertion.
-      def fragment_nodes(doc, content)
+      # Operation content is parsed as the children of a wrapper element
+      # in a document of the same context — the pattern moxml's own
+      # children= and append_xml use: a fragment parse leaves comment,
+      # processing-instruction and CDATA nodes bound to a synthetic
+      # parent, where a sibling insertion is a silent no-op. The wrapper
+      # document is retained for as long as its nodes live in the target
+      # (moxml #355).
+      def fragment_nodes(doc, content, retained)
         return [] if content.nil? || content.empty?
 
-        doc.parse_markup_fragment(content).map do |node|
+        wrapper = Canon::XmlParsing.moxml_context.parse(
+          "<#{FRAGMENT_WRAPPER}>#{content}</#{FRAGMENT_WRAPPER}>",
+        )
+        retained << wrapper
+        # Comment, processing-instruction and CDATA nodes from another
+        # document cannot be inserted (the sibling insert is a silent
+        # no-op): they are rebuilt as document-owned nodes.
+        wrapper.root.children.map do |node|
           case node_kind(node)
           when :comment
             doc.create_comment(Canon::XmlParsing.text_content(node))
           when :processing_instruction
-            target, data = pi_from_xml(node.to_xml)
-            doc.create_processing_instruction(target, data)
+            doc.create_processing_instruction(pi_target(node), pi_data(node))
           when :cdata
             doc.create_cdata(Canon::XmlParsing.text_content(node))
           else
