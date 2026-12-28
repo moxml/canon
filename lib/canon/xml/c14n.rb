@@ -46,10 +46,11 @@ module Canon
 
         validate_relative_namespaces!(xml)
 
-        # Strict parse: the recovery mode (strict: false) costs ~30x on
-        # large documents in the engine, and malformed input belongs to
-        # the Ruby processor anyway — a ParseError is rescued below and
-        # falls back to it (the conformance reference).
+        # Strict parse: a non-strict parse runs the adapter's full-buffer
+        # trailing-content scan (~30x the parse at 10 MB, moxml-ruby#852),
+        # and malformed input belongs to the Ruby processor anyway — a
+        # ParseError is rescued below and falls back to it (the
+        # conformance reference).
         doc = Canon::XmlParsing.moxml_context.parse(xml,
                                                     readonly: true,
                                                     noblanks: true)
