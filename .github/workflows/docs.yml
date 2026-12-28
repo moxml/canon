@@ -27,6 +27,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
+      - name: Setup Ruby (root)
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+
+      # The committed conformance matrix is the reference run; the built
+      # site carries a fresh run (moxml/canon#409).
+      - name: Regenerate the conformance matrix
+        run: bundle exec rake conformance:report
+
       - name: Setup Ruby
         uses: ruby/setup-ruby@v1
         with:
