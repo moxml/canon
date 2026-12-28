@@ -40,6 +40,10 @@ exposes the hashed bytes. Per-format shorthands
 (`Canon.digest_xml`, `digest_yaml`, `digest_json`, ...) mirror the
 format lane's shorthands.
 
+The streaming face — `Canon::Digest.digest_io(io, format, algorithm:
+"sha256", chunk: 65_536, xml_profile: :c14n10_stream)` and
+`digest_file(path, format, ...)` — is section 5.
+
 == 4. Stability contract
 
 The digests are stable across releases for as long as the
@@ -48,3 +52,47 @@ hex of a representative document per format; a canonical-form
 change moves a digest and MUST fail that suite, forcing a
 conscious pin update (and a release note) rather than silent drift
 for downstream dedup stores.
+
+== 5. Streaming digests
+
+`Canon::Digest.digest_io(io, format, algorithm: "sha256", chunk:
+65_536, xml_profile: :c14n10_stream)` hashes the canonical form
+while reading the io — the document is never held in memory — and
+`digest_file(path, format, ...)` wraps it for a path. Wherever the
+lanes claim identity the digest equals `digest(content, format)`.
+
+* *XML*: a SAX event feed drives a streaming C14N writer — the
+  inclusive C14N 1.0 rendering: every in-scope namespace binding is
+  rendered on the element where it first comes into scope and
+  omitted where it repeats the nearest rendered ancestor's value,
+  attributes sort by (namespace URI, local name), whitespace-only
+  text nodes drop, comments are not rendered, and document-level
+  processing instructions emit in document order separated by LF.
+  The profile name is `:c14n10_stream`. C14N 1.1's subset-only
+  rules (xml:base fixup, inherited xml:lang/xml:space, xml:id) do
+  not apply to a whole document, so the inclusive whole-document
+  form matches the in-memory C14N 1.1 lane outside the ledgered
+  cases in `spec/canon/digest_stream_parity_spec.rb` (SAX engine
+  limits: internal DTD subsets, non-ASCII element names on the
+  streaming transport, raw PI payload spacing; literal attribute
+  whitespace normalizes the same as one a character reference
+  produced).
+* *JSON*: one container at a time — objects buffer their members
+  until the keys sort (the object, never the document), arrays and
+  scalars stream. The bytes are the `Canon.format_json` canonical
+  shape with the strict engine's refusals (duplicate keys, lone
+  surrogates, non-finite numbers, the 1000-deep nesting guard).
+* *YAML*: a top-level sequence streams item by item; any other root
+  is held as one root value. The parser is Psych's event stream, so
+  its parser-acceptance differences against yeptris (the default
+  in-memory loader) are ledgered in the same parity spec.
+* *HTML* has no streaming lane: `digest_io` reads the io and uses
+  the in-memory lane.
+
+`spec/canon/digest_stream_parity_spec.rb` is the corpus gate (every
+divergence from the in-memory digest is ledgered per lane, with its
+family); `spec/canon/digest_streaming_spec.rb` is the writers'
+behaviour contract and the constant-memory check; the allocation
+budgets lanes (`digest_stream_xml`, `digest_stream_json`,
+`digest_stream_yaml`) carry the per-call allocation ceilings, and
+the SOTA board carries the streaming digest rows.

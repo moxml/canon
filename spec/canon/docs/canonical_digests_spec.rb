@@ -2,6 +2,7 @@
 
 require "spec_helper"
 require "openssl"
+require "stringio"
 
 # W6.3 review gate for the canonical-digests document: the law
 # tokens asserted here read the implementation's own methods, so a
@@ -52,5 +53,16 @@ RSpec.describe "canonical-digests document review" do
       expect(Canon::Digest.digest(form, format))
         .to eq(Canon::Digest.digest(source, format))
     end
+  end
+
+  it "cites the streaming entry points and the C14N profile" do
+    expect(doc).to include("Canon::Digest.digest_io")
+    expect(doc).to include("digest_file")
+    expect(doc).to include(":c14n10_stream")
+    expect(Canon::Digest::DEFAULT_CHUNK_SIZE).to eq(65_536)
+    expect(doc).to include("65_536")
+    source = "<r a='1'><b>t</b></r>"
+    expect(Canon::Digest.digest_io(StringIO.new(source), :xml))
+      .to eq(Canon::Digest.digest(source, :xml))
   end
 end
