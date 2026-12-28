@@ -43,3 +43,12 @@ jobs:
 
       - name: This repository's canon reproduces the canon-rs corpus
         run: bundle exec ruby -Ilib canon-rs-upstream/scripts/cross_runtime_identity.rb
+
+  # The cross-runtime canonical identity gate (moxml/canon-rs#6): the
+  # reusable identity workflow checks the released canon gem, the Rust
+  # crate and the TypeScript wasm bundle against the same corpus. The
+  # cross-runtime job above stays the local-main check: this gem's code
+  # in `ruby -Ilib` against canon-rs's corpus.
+  identity:
+    name: cross-runtime canonical identity (Ruby + Rust + TypeScript)
+    uses: moxml/canon-rs/.github/workflows/identity.yml@main
