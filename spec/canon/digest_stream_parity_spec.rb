@@ -28,6 +28,9 @@ require "yaml"
 # * native C14N long-name defects (bigname.xml truncated at 4095 bytes;
 #   bigname2.xml skipped because the in-memory native lane SIGBUSes —
 #   leptris/leptris#2501).
+# * duplicate expanded-name attributes (namespaces/err_9.xml — Windows
+#   native lane only): the invalid document's equal (URI, local) sort
+#   keys tie-break differently under the Windows libc qsort.
 # * document-level PI ordering (ruby lanes: c14n/example-1, pi2): the
 #   Ruby processor renders the document element first.
 # * undeclared entity (undeclared-entity.xml): libxml2 renders a
@@ -149,6 +152,17 @@ module StreamDigestParity
     false
   end
 
+  # The native C14N lane's attribute sort is not a stable tie-break
+  # across libc qsort implementations: for namespaces/err_9.xml (invalid
+  # XML — two attributes with the same expanded name) the Windows build
+  # emits b:err before a:err where the Unix builds keep document order.
+  def xml_ledger(lane)
+    ledger = XML_LEDGERS.fetch(lane)
+    return ledger unless lane == :native && Gem.win_platform?
+
+    ledger.merge(diff: ledger[:diff] + %w[namespaces/err_9.xml])
+  end
+
   def xml_lane
     if Canon::XmlBackend.nokogiri?
       :ruby_nokogiri
@@ -247,7 +261,7 @@ RSpec.describe "streaming digest corpus parity" do
     it "matches the in-memory digest on every non-ledgered case" do
       skip "ledgered on the leptris SAX streaming lane" if lane == :other_stream
 
-      ledger = StreamDigestParity::XML_LEDGERS.fetch(lane)
+      ledger = StreamDigestParity.xml_ledger(lane)
       found, = StreamDigestParity.classify(cases, :xml, skip: ledger[:skip])
       expect_ledger(found, ledger, lane)
       ledger[:skip].each do |id|

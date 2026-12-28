@@ -39,11 +39,14 @@ module Canon
         @depth = 0
         @root_seen = false
         @errors = []
+        @fatal_error = nil
         @pending_text = nil
         @writing_text = false
       end
 
       def start_element(name, attributes = [])
+        return if @fatal_error
+
         close_text_node
         if attributes.empty?
           @scopes.push(@scopes.last)
@@ -79,6 +82,8 @@ module Canon
       end
 
       def end_element(name)
+        return if @fatal_error
+
         close_text_node
         @depth -= 1
         @scopes.pop
@@ -86,10 +91,14 @@ module Canon
       end
 
       def characters(text)
+        return if @fatal_error
+
         append_text(text)
       end
 
       def cdata(text)
+        return if @fatal_error
+
         # CDATA is its own character-data node boundary: the in-memory
         # lanes (record stream and libxml2 alike) drop a whitespace-only
         # CDATA section without merging it into the neighbouring text.
@@ -101,10 +110,14 @@ module Canon
       # Comments are excluded from the digest's canonical form
       # (with_comments: false) — the event only closes the text node.
       def comment(_text)
+        return if @fatal_error
+
         close_text_node
       end
 
       def processing_instruction(name, data)
+        return if @fatal_error
+
         close_text_node
         payload = data.to_s.sub(LEADING_WHITESPACE, "")
         out = +""
@@ -122,6 +135,8 @@ module Canon
       def warning(_message); end
 
       def finish
+        raise @fatal_error if @fatal_error
+
         unless @errors.empty?
           raise Canon::ValidationError.new(@errors.first, format: :xml)
         end
@@ -150,11 +165,18 @@ module Canon
         [declarations, regular]
       end
 
+      # Recorded, not raised: an exception thrown inside a native FFI
+      # SAX callback is swallowed on some platforms (Windows Ruby 4.1
+      # FFI lane), so the error surfaces from finish, after the parse
+      # returns to Ruby.
       def validate_namespace!(uri)
         return if uri.nil? || uri.empty?
         return if uri.match?(URI_SCHEME)
+        return if @fatal_error
 
-        raise Canon::Error, "Relative namespace URI not allowed: #{uri}"
+        @fatal_error = Canon::Error.new(
+          "Relative namespace URI not allowed: #{uri}",
+        )
       end
 
       # Declarations whose binding differs from the nearest rendered
