@@ -5,15 +5,18 @@ require "set"
 module Canon
   module Xml
     class DataModel < Canon::DataModel
-      def self.from_xml(xml_string, preserve_whitespace: false)
+      def self.from_xml(xml_string, preserve_whitespace: false,
+                        dtdattr: false)
         normalized_xml = normalize_encoding(xml_string)
 
         if Canon::XmlBackend.nokogiri?
           from_nokogiri_xml(normalized_xml,
-                            preserve_whitespace: preserve_whitespace)
+                            preserve_whitespace: preserve_whitespace,
+                            dtdattr: dtdattr)
         else
           from_moxml_xml(normalized_xml,
-                         preserve_whitespace: preserve_whitespace)
+                         preserve_whitespace: preserve_whitespace,
+                         dtdattr: dtdattr)
         end
       end
 
@@ -117,9 +120,16 @@ module Canon
 
       # --- Nokogiri path ---
 
-      def self.from_nokogiri_xml(xml_string, preserve_whitespace:)
+      def self.from_nokogiri_xml(xml_string, preserve_whitespace:,
+                                 dtdattr: false)
         Canon::NokogiriLoader.require!("Nokogiri-engine XML parsing")
-        doc = Nokogiri::XML(xml_string, &:nonet)
+        doc = if dtdattr
+                Nokogiri::XML(xml_string) do |config|
+                  config.nonet.dtdattr
+                end
+              else
+                Nokogiri::XML(xml_string, &:nonet)
+              end
         check_for_relative_namespace_uris(doc)
         result = build_from_nokogiri(doc,
                                      preserve_whitespace: preserve_whitespace)
@@ -223,7 +233,8 @@ inherited_namespaces: nil)
       # them to in-scope scopes afterwards (post-order arrival means
       # scopes cannot flow down during the stream).
 
-      def self.from_moxml_xml(xml_string, preserve_whitespace:)
+      def self.from_moxml_xml(xml_string, preserve_whitespace:,
+                              dtdattr: false)
         # strict: false keeps the Nokogiri-engine contract — malformed
         # input yields a recovered document plus diagnostics instead of
         # an exception (moxml 0.5.15 defaults strict to true; issue
@@ -232,7 +243,8 @@ inherited_namespaces: nil)
         # 1.9.362 records recovery exclusively there).
         doc = Canon::XmlParsing.moxml_context.parse(xml_string,
                                                     readonly: true,
-                                                    strict: false)
+                                                    strict: false,
+                                                    dtdattr: dtdattr)
         result = build_from_moxml(doc, preserve_whitespace: preserve_whitespace)
         records = Canon::XmlParsing.recover_records(doc)
         result.parse_errors = records if records.any?

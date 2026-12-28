@@ -6,14 +6,15 @@ module Canon
     # Processes XPath data model and generates canonical form
     class Processor
       def initialize(with_comments: false, namespace_handler: nil,
-                     inherit_xml_attributes: true)
+                     inherit_xml_attributes: true, xml_base_fixup: true)
         @with_comments = with_comments
         @encoder = CharacterEncoder.new
         @namespace_handler = namespace_handler || NamespaceHandler.new(@encoder)
         @attribute_handler = AttributeHandler.new(
           @encoder, inherit_xml_attributes: inherit_xml_attributes
         )
-        @xml_base_handler = XmlBaseHandler.new
+        @xml_base_fixup = xml_base_fixup
+        @xml_base_handler = XmlBaseHandler.new if xml_base_fixup
       end
 
       # Process a node-set and generate canonical form
@@ -56,8 +57,12 @@ module Canon
           # Element is in node-set, render it
           render_element(node, output, parent_element, omitted_ancestors)
         else
-          # Element is not in node-set, but process its children
+          # C14N processing model: an element not in the node-set still
+          # processes its namespace and attribute axes — the axis nodes
+          # that are in the node-set render bare (no start tag)
           new_omitted = omitted_ancestors + [node]
+          @namespace_handler.process_namespaces(node, output, parent_element)
+          @attribute_handler.process_attributes(node, output, new_omitted)
           node.children.each do |child|
             process_node(child, output, parent_element, new_omitted)
           end
@@ -92,8 +97,9 @@ module Canon
         @attribute_handler.process_attributes(node, output,
                                               omitted_ancestors)
 
-        # Then handle xml:base fixup if needed
-        if omitted_ancestors.any?
+        # Then handle xml:base fixup if needed (C14N 1.1 only —
+        # Exclusive C14N performs no xml:base fixup)
+        if @xml_base_fixup && omitted_ancestors.any?
           fixed_base = @xml_base_handler.fixup_xml_base(node,
                                                         omitted_ancestors)
           if fixed_base && !fixed_base.empty?

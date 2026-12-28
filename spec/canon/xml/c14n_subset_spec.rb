@@ -132,12 +132,13 @@ RSpec.describe Canon::Xml::C14n do
         expect(result).to eq("<b id=\"1\">t</b>")
       end
 
-      it "keeps strict C14N attribute law for bare attribute selection" do
-        # An attribute node alone renders nothing: attributes render
-        # only when their owner element is in the node-set.
+      it "renders a bare attribute in the node-set without its owner element" do
+        # C14N processing model (REC-xml-c14n 2.3): an element not in
+        # the node-set still processes its attribute axis, so the
+        # attribute node renders bare (libxml2 agrees).
         xml = "<root><x id=\"1\">t</x></root>"
         result = described_class.canonicalize_subset(xml, "//@id")
-        expect(result).to eq("")
+        expect(result).to eq(' id="1"')
       end
 
       it "narrows by attribute step then widens with .." do

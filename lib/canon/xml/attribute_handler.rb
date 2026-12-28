@@ -15,12 +15,17 @@ module Canon
 
       # Process attribute axis of an element
       # Includes handling of simple inheritable attributes for document subsets
-      # rubocop:disable Metrics/MethodLength
+      # rubocop:disable-next Metrics/MethodLength
       def process_attributes(element, output, omitted_ancestors = [])
-        return unless element.in_node_set?
-
-        # Collect attributes including inherited simple inheritable ones
-        attributes = collect_attributes(element, omitted_ancestors)
+        # An element not in the node-set still processes its attribute
+        # axis: the attributes that are in the node-set render bare (no
+        # start tag, no inherited xml:* attributes)
+        attributes =
+          if element.in_node_set?
+            collect_attributes(element, omitted_ancestors)
+          else
+            element.sorted_attribute_nodes.select(&:in_node_set?)
+          end
 
         # Sort and process attributes
         attributes.each do |attr|
@@ -48,7 +53,7 @@ module Canon
       end
 
       # Collect simple inheritable attributes from omitted ancestors
-      # rubocop:disable Metrics/MethodLength
+      # rubocop:disable-next Metrics/MethodLength
       def collect_inherited_attributes(element, omitted_ancestors)
         inherited = []
         seen = Set.new

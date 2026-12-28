@@ -15,10 +15,10 @@ module Canon
     # - Wildcards: *
     # - Union: expr1 | expr2
     # - Self and parent steps: ., ..
-    # - Attribute steps: @attr (selects the attribute node; per C14N
-    #   law it renders only when its owner element is in the node-set,
-    #   so @attr/.. is the productive form — XPath 1.0 section 2.2
-    #   names the owner element)
+    # - Attribute steps: @attr (selects the attribute node; the C14N
+    #   processing model renders an in-node-set attribute bare even
+    #   when its owner element is omitted, and @attr/.. names the
+    #   owner element — XPath 1.0 section 2.2)
     #
     # Not supported (not needed for C14N subset):
     # - Axes other than child, parent, self, descendant-or-self

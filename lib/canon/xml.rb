@@ -33,6 +33,7 @@ module Canon
     autoload :Processor, "canon/xml/processor"
     autoload :Sax, "canon/xml/sax"
     autoload :SaxBuilder, "canon/xml/sax_builder"
+    autoload :SubsetPredicate, "canon/xml/subset_predicate"
     autoload :TreeBuilder, "canon/xml/tree_builder"
     autoload :WhitespaceNormalizer, "canon/xml/whitespace_normalizer"
     autoload :WhitespacePolicy, "canon/xml/whitespace_policy"
