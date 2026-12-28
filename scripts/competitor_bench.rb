@@ -538,10 +538,28 @@ class CompetitorBench
   # --- environment --------------------------------------------------------
 
   def machine_info
+    if RUBY_PLATFORM.include?("darwin")
+      macos_machine_info
+    else
+      linux_machine_info
+    end
+  end
+
+  def macos_machine_info
     cpu = `sysctl -n machdep.cpu.brand_string 2>/dev/null`.strip
     os = `sw_vers -productName 2>/dev/null`.strip
     version = `sw_vers -productVersion 2>/dev/null`.strip
     { "cpu" => cpu, "os" => [os, version].reject(&:empty?).join(" ") }
+  end
+
+  def linux_machine_info
+    cpu = File.read("/proc/cpuinfo")[/^model name\s*:\s*(.+)$/, 1].to_s.strip
+    cpu = RUBY_PLATFORM if cpu.empty?
+    os = File.read("/etc/os-release")[/^PRETTY_NAME="?([^"\n]+)"?$/, 1]
+      .to_s.strip
+    { "cpu" => cpu, "os" => os }
+  rescue SystemCallError
+    { "cpu" => RUBY_PLATFORM, "os" => RUBY_PLATFORM }
   end
 
   def engine_versions
