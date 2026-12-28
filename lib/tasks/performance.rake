@@ -22,4 +22,24 @@ namespace :performance do
     runner = BenchmarkRunner.new(run_time: 2, warmup: 1, items: 20)
     runner.run_benchmarks
   end
+
+  desc "Benchmark canon against the field on the same documents (SOTA board)"
+  task :competitors do
+    require_relative "../../scripts/competitor_bench"
+    bench = CompetitorBench.new
+    bench.print_report(bench.run)
+  end
+
+  desc "Regenerate the SOTA board page (docs/_references/sota-board.adoc)"
+  task :board do
+    require "fileutils"
+    require_relative "../../scripts/competitor_bench"
+    bench = CompetitorBench.new
+    result = bench.run
+    bench.print_report(result)
+    FileUtils.mkdir_p(File.dirname(CompetitorBench::REPORT_PATH))
+    File.write(CompetitorBench::REPORT_PATH, YAML.dump(result))
+    File.write(CompetitorBench::OUTPUT, CompetitorBench.render_adoc(result))
+    puts "wrote #{CompetitorBench::OUTPUT}"
+  end
 end

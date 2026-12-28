@@ -1,0 +1,68 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require_relative "../../../scripts/competitor_bench"
+
+# Review gate for the SOTA board (docs/_references/sota-board.adoc,
+# moxml/canon#408): the page exists for every operation canon sells,
+# carries the reference-run context and exact commands, and the renderer
+# keeps its contract on a synthetic result.
+RSpec.describe "SOTA board document review" do
+  let(:path) do
+    File.join(__dir__, "../../../docs/_references/sota-board.adoc")
+  end
+  let(:doc) { File.read(path) }
+
+  it "exists with the reference-run header, commands and the law" do
+    expect(File.exist?(path)).to be(true)
+    expect(doc).to include("= SOTA board")
+    expect(doc).to include("== Reference run")
+    expect(doc).to include("| Generated |")
+    expect(doc).to include("| Machine |")
+    expect(doc).to include("| Engines |")
+    expect(doc).to include("== Commands")
+    expect(doc).to include("rake performance:competitors")
+    expect(doc).to include("rake performance:board")
+  end
+
+  it "has one table per operation canon sells" do
+    CompetitorBench::OPERATIONS.each_value do |operation|
+      expect(doc).to include("== #{operation}")
+    end
+    expect(doc.scan(/^\| Document \|/).length).to eq(CompetitorBench::OPERATIONS.length)
+  end
+
+  it "states a verdict per row (canon leads or the page states why)" do
+    expect(doc.scan(/^\* .+: canon (leads|trails)/).length).to be >= 10
+    expect(doc).to include("vs best competitor")
+  end
+
+  it "renders a synthetic result with ratios, verdicts and the why note" do
+    result = {
+      "generated_at" => "2026-12-28T00:00:00Z",
+      "machine" => { "cpu" => "test", "os" => "test" },
+      "ruby" => "4.0.0",
+      "engines" => { "moxml" => "1.0.0" },
+      "tools" => { "ruby" => "4.0.0" },
+      "documents" => { "xml" => [{ "name" => "100 KB", "bytes" => 1000 }] },
+      "tables" => [{
+        "operation" => "XML C14N 1.1",
+        "notes" => "notes",
+        "why" => "why text",
+        "lanes" => ["canon", "field"],
+        "headline" => "canon",
+        "competitors" => ["field"],
+        "rows" => [
+          { "doc" => "100 KB", "canon" => 200.0, "field" => 100.0 },
+          { "doc" => "1 MB", "canon" => 2.0, "field" => 8.0 },
+        ],
+      }],
+    }
+    rendered = CompetitorBench.render_adoc(result)
+    expect(rendered).to include("| 100 KB | 200 | 100 | 2.00x")
+    expect(rendered).to include("| 1 MB | 2.000 | 8.000 | 0.25x")
+    expect(rendered).to include("canon leads (2.0x)")
+    expect(rendered).to include("canon trails (0.250x of the best competitor)")
+    expect(rendered).to include("why text")
+  end
+end
