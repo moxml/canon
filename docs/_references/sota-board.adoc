@@ -94,16 +94,16 @@ canon and jcs implement RFC 8785 (JCS: keys sorted by UTF-16 code units, ECMA-26
 |===
 | Document | canon (Canon::Json::JCS) | jcs (Python) | canonicaljson (Python) | canon (Canon::Json::JCS) vs best competitor
 
-| 100 KB | 16.9 | 85.9 | 468 | 0.04x
-| 1 MB | 1.588 | 8.226 | 40.7 | 0.04x
-| 10 MB | 0.160 | 0.780 | 3.756 | 0.04x
+| 100 KB | 112 | 61.8 | 378 | 0.30x
+| 1 MB | 12.0 | 6.226 | 35.5 | 0.34x
+| 10 MB | 1.123 | 0.522 | 2.215 | 0.51x
 |===
 
-* 100 KB: canon trails (0.036x of the best competitor)
-* 1 MB: canon trails (0.039x of the best competitor)
-* 10 MB: canon trails (0.043x of the best competitor)
+* 100 KB: canon trails (0.296x of the best competitor)
+* 1 MB: canon trails (0.338x of the best competitor)
+* 10 MB: canon trails (0.507x of the best competitor)
 
-canon's JCS lane is a strict pure-Ruby validator + serializer (duplicate-key detection, ECMA-262 number formatting); the Python references parse with CPython's C json module and emit through compiled code — the gap is the interpreter, not the algorithm.
+canon's JCS lane parses and refuses duplicate keys in the yeptris C engine; the canonical writer is a pure-Ruby walk (UTF-16 key sort, ECMA-262 number formatting). The Python references parse with CPython's C json module and emit through compiled code — the remaining gap is the interpreter's emit pass.
 
 == YAML canonical form
 
