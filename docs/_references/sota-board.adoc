@@ -122,7 +122,7 @@ The Ruby field has no canonical YAML: Psych load + dump is the raw engine baseli
 
 == comparison
 
-Identical, similar (1 in 500 values changed) and different (1 in 20 values changed) pairs. canon DOM is the default positional comparator, canon semantic the signature-based tree diff (experimental). canon semantic and xmldiff are quadratic by design: measured at the fixture and 100 KB, omitted at 1 MB (a single call exceeds minutes); the DOM comparator is the large-document lane.
+Identical, similar (1 in 500 values changed) and different (1 in 20 values changed) pairs. canon DOM is the default positional comparator, canon semantic the signature-based tree diff (experimental). canon semantic and xmldiff are quadratic by design: measured at the fixture and 100 KB, omitted at 1 MB (the semantic lane's similarity-group scan runs in seconds there; xmldiff exceeds minutes); the DOM comparator is the large-document lane.
 
 [cols="2,1,1,1,1"]
 |===

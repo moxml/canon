@@ -93,6 +93,7 @@ module Canon
           # Create similarity matrix
           matches = []
           ambiguous = nodes1.size > 1
+          ws1 = nodes1.map { |node| whitespace_sensitive?(node) }
 
           nodes2.each do |node2|
             next if @matching.matched2?(node2)
@@ -100,13 +101,14 @@ module Canon
             # Find best match in nodes1
             best_match = nil
             best_similarity = @threshold
+            ws2 = whitespace_sensitive?(node2)
 
-            nodes1.each do |node1|
+            nodes1.each_with_index do |node1, i|
               next if @matching.matched1?(node1)
 
               # CRITICAL: For whitespace-sensitive elements, require exact text match
               # Don't fuzzy-match <pre>, <code>, etc. with different whitespace
-              if (whitespace_sensitive?(node1) || whitespace_sensitive?(node2)) && node1.value != node2.value
+              if (ws1[i] || ws2) && node1.value != node2.value
                 # For whitespace-sensitive elements, text must match exactly
                 next
               end
@@ -122,10 +124,12 @@ module Canon
                 similarity *= (1.0 - attr_diff) if attr_diff.positive?
               end
 
-              if similarity > best_similarity
-                best_similarity = similarity
-                best_match = node1
-              end
+              next unless similarity > best_similarity
+
+              best_similarity = similarity
+              best_match = node1
+              # No later candidate can beat a perfect similarity
+              break if similarity >= 1.0
             end
 
             # Record match if found
