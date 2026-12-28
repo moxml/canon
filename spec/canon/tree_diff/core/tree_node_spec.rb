@@ -493,6 +493,20 @@ RSpec.describe Canon::TreeDiff::Core::TreeNode do
     end
   end
 
+  describe "#similarity_set" do
+    it "memoizes the content set until the tree changes" do
+      node = described_class.new(label: "div", value: "text")
+      set = node.similarity_set
+
+      expect(node.similarity_set).to equal(set)
+      expect(node.similarity_set).to eq(node.content_set)
+
+      node.add_child(described_class.new(label: "span"))
+      expect(node.similarity_set).not_to equal(set)
+      expect(node.similarity_set).to include("child:span")
+    end
+  end
+
   describe "#semantic_distance_to" do
     it "returns 0 for identical nodes at same depth" do
       node1 = described_class.new(label: "div", value: "text")

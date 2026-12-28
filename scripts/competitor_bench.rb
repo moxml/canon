@@ -87,7 +87,8 @@ class CompetitorBench
              "positional comparator, canon semantic the signature-based " \
              "tree diff (experimental). canon semantic and xmldiff are " \
              "quadratic by design: measured at the fixture and 100 KB, " \
-             "omitted at 1 MB (a single call exceeds minutes); the DOM " \
+             "omitted at 1 MB (the semantic lane's similarity-group scan " \
+             "runs in seconds there; xmldiff exceeds minutes); the DOM " \
              "comparator is the large-document lane.",
   }.freeze
 

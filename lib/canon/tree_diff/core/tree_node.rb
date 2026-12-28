@@ -348,17 +348,28 @@ module Canon
         def similarity_to(other)
           return 0.0 unless other.is_a?(TreeNode)
 
-          # Extract comparable elements
-          set1 = content_set
-          set2 = other.content_set
+          # Extract comparable elements (memoized: the similarity
+          # matcher evaluates every candidate pair in a signature
+          # group, so a per-pair set build is O(n^2) allocations)
+          set1 = similarity_set
+          set2 = other.similarity_set
 
           # Jaccard index: |intersection| / |union|
           return 0.0 if set1.empty? && set2.empty?
 
-          intersection = (set1 & set2).size.to_f
-          union = (set1 | set2).size.to_f
+          if set1.size <= set2.size
+            smaller = set1
+            larger = set2
+          else
+            smaller = set2
+            larger = set1
+          end
+          intersection = 0
+          smaller.each do |element|
+            intersection += 1 if larger.include?(element)
+          end
 
-          intersection / union
+          intersection.to_f / (set1.size + set2.size - intersection)
         end
 
         # Calculate semantic distance to another node
@@ -412,6 +423,13 @@ module Canon
           end
 
           result
+        end
+
+        # Memoized content_set for the similarity matcher: one set per
+        # node per matching pass. Cleared with the other structural
+        # caches (invalidate_cache).
+        def similarity_set
+          @similarity_set ||= content_set.freeze
         end
 
         # Calculate attribute difference with another node
@@ -539,6 +557,7 @@ module Canon
         def invalidate_cache
           @signature = nil
           @weight = nil
+          @similarity_set = nil
 
           # Propagate upward
           parent&.invalidate_cache
