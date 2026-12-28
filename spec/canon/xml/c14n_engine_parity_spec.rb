@@ -5,9 +5,8 @@ require "spec_helper"
 # Native leptris C14N 1.1 vs canon's Ruby processor: byte-identical
 # output is the gate for the native lane in C14n.canonicalize. The
 # lane is DEFAULT since libleptris 1.9.164 (all but one leptris#1015
-# family closed); documents declaring an explicit empty default
-# namespace are guarded back to the Ruby lane inside
-# native_canonicalize (leptris#2498).
+# family closed); documents with document-level PIs are guarded back
+# to the Ruby lane inside canonicalize.
 CORPUS = {
   "simple doc" => %(<?xml version="1.0"?><root><a>1</a><b>2</b></root>),
   "escapes basic" => %(<r a="&lt;&amp;&quot;">t &amp; u</r>),
@@ -15,6 +14,7 @@ CORPUS = {
   "comments" => %(<r><!-- c -->a<!-- d --></r>),
   "doctype defaults" => %(<!DOCTYPE r [<!ATTLIST a def CDATA "dv">]><r><a/></r>),
   "cr references" => %(<r>a&#xD;b&#xA;c</r>),
+  "empty default ns" => %(<r xmlns=""><a/><inner xmlns="urn:i"/></r>),
   "mixed content" => %(<r>text <b>bold</b> more <i>it</i> tail</r>),
   "empty elements" => %(<r><a/><b></b><c/></r>),
   "xml attributes" => %(<r xml:lang="en" xml:space="default"><a xml:id="x1"/></r>),
@@ -42,8 +42,6 @@ PENDING_UPSTREAM = {
                            "native emits spec-correct document order; Ruby emits root-first non-conformant"],
   "CR reference preservation" => ["<r><e>&#xD;</e>text</r>",
                                   "canon-side: the DOM records parse drops the CR text node (SAX keeps it) — native preserves &#xD; correctly per C14N"],
-  "empty default ns" => [%(<r xmlns=""><a/><inner xmlns="urn:i"/></r>),
-                         "leptris#2498: native emits a superfluous xmlns=\"\" on the explicit empty default; libxml2 and the Ruby processor omit it (guarded to the Ruby lane)"],
 }.freeze
 
 RSpec.describe "C14N engine parity" do

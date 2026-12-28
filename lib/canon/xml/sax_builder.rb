@@ -165,7 +165,7 @@ strip_doctype: false)
         # namespace-node arrays in TreeBuilder — are shared down runs
         # of undeclaring elements instead of re-merged per element.
         inherited_scope = @namespace_stack.last
-        new_scope = ns_hash.empty? ? inherited_scope : TreeBuilder::DEFAULT.merge_namespace_scope(inherited_scope, ns_hash)
+        new_scope = ns_hash.empty? ? inherited_scope : inherited_scope.merge(ns_hash)
         @namespace_stack.push(new_scope)
 
         # Flat stride-4 attribute array (TreeBuilder#element contract):

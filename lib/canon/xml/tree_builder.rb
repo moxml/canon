@@ -42,27 +42,18 @@ module Canon
       # In-scope namespace bindings: the element's own declarations
       # shadow inherited ones; xml is prebound at the base. Declaration
       # pairs are [prefix-or-nil, uri]; nil and "" both mean the default
-      # namespace. An empty-URI default declaration is the XML-namespaces
-      # undeclaration (xmlns=""): it removes the default binding — the
-      # XPath data model has no namespace node for an empty default
-      # (XPath 1.0 §5.4). Elements with no declarations return the
-      # inherited scope unchanged — most elements — so equal scopes
-      # share one object (and one namespace-node array, see attach).
-      # The xml binding is materialized at the root even for
-      # undeclaring elements: it is in scope on every element per the
-      # XPath data model (and the SAX feed's initial stack carries it
-      # too).
+      # namespace. Elements with no declarations return the inherited
+      # scope unchanged — most elements — so equal scopes share one
+      # object (and one namespace-node array, see attach). The xml
+      # binding is materialized at the root even for undeclaring
+      # elements: it is in scope on every element per the XPath data
+      # model (and the SAX feed's initial stack carries it too).
       def merge_namespace_scope(inherited, declaration_pairs)
         return inherited if declaration_pairs.empty? && inherited
 
         scope = inherited ? inherited.dup : { XML_NAMESPACE_PREFIX => XML_NAMESPACE_URI }
         declaration_pairs.each do |prefix, uri|
-          key = prefix || ""
-          if key.empty? && (uri.nil? || uri.empty?)
-            scope.delete("")
-          else
-            scope[key] = uri
-          end
+          scope[prefix || ""] = uri
         end
         scope.freeze
       end
