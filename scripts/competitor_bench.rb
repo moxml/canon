@@ -37,10 +37,14 @@ class CompetitorBench
   JSON_SIZES = { "100 KB" => 100_000, "1 MB" => 1_000_000, "10 MB" => 10_000_000 }.freeze
   YAML_SIZES = { "100 KB" => 100_000, "1 MB" => 1_000_000 }.freeze
   COMPARE_SIZES = { "100 KB" => 100_000, "1 MB" => 1_000_000 }.freeze
+  STREAM_BYTES = 1_000_000_000
+  XML_ITEM_TEMPLATE = '<item id="%d" kind="alpha"><name>value %d</name>' \
+                      "<value>%d</value><flag>true</flag></item>"
 
   OPERATIONS = {
     c14n: "XML C14N 1.1",
     digest: "canonical SHA-256 digest",
+    digest_stream: "streaming canonical digest",
     json: "JSON canonical form (RFC 8785)",
     yaml: "YAML canonical form",
     compare: "comparison",
@@ -50,6 +54,9 @@ class CompetitorBench
     c14n: ["canon (leptris native C14N 1.1)", "nokogiri (libxml2 C14N 1.1)",
            "lxml c14n2 (Python)", "xmllint --c14n11 (process)"],
     digest: ["canon (Canon::Digest)", "libxml2 canonical bytes + OpenSSL"],
+    digest_stream: ["canon (Digest.digest_io, streaming)",
+                    "canon (Canon::Digest, in-memory)",
+                    "libxml2 canonical bytes + OpenSSL"],
     json: ["canon (Canon::Json::JCS)", "jcs (Python)", "canonicaljson (Python)"],
     yaml: ["canon (Canon.format_yaml)", "psych load + dump"],
     compare: ["canon DOM", "canon semantic", "xmldiff (Python)"],
@@ -62,6 +69,13 @@ class CompetitorBench
           "startup and is reported separately, not ranked.",
     digest: "Each lane is parse + canonicalize + SHA-256. The libxml2 " \
             "lane is Nokogiri's C14N 1.1 bytes hashed with OpenSSL.",
+    digest_stream: "Each lane is parse + canonicalize + SHA-256. " \
+                   "`digest_file` reads the document in 64 KB chunks " \
+                   "through the SAX-fed streaming C14N writer and never " \
+                   "holds it; the in-memory lanes hold the document and " \
+                   "its tree. The 1 GB row is a single timed pass of the " \
+                   "streaming lane only — the in-memory lanes' trees need " \
+                   "gigabytes of memory, which is the row's point.",
     json: "canon and jcs implement RFC 8785 (JCS: keys sorted by UTF-16 " \
           "code units, ECMA-262 numbers). canonicaljson is the nearest " \
           "Python reference (code-point key order), not byte-identical " \
@@ -86,6 +100,11 @@ class CompetitorBench
           "is the cost.",
     digest: "canon's digest is its canonical form + SHA-256; libxml2's " \
             "lane rides the same native tree.",
+    digest_stream: "the streaming lane runs the canonical writer on SAX " \
+                   "events one chunk at a time in Ruby, while the " \
+                   "in-memory lanes canonicalize a built tree in C — " \
+                   "streaming trades throughput for constant memory. At " \
+                   "1 GB only the streaming lane runs.",
     json: "canon's JCS lane is a strict pure-Ruby validator + serializer " \
           "(duplicate-key detection, ECMA-262 number formatting); the " \
           "Python references parse with CPython's C json module and emit " \
@@ -167,6 +186,7 @@ class CompetitorBench
     Dir.mktmpdir("canon-sota") do |dir|
       docs = {
         "xml" => xml_documents(dir),
+        "stream" => stream_documents(dir),
         "json" => json_documents(dir),
         "yaml" => yaml_documents(dir),
         "compare" => compare_documents(dir),
@@ -183,6 +203,7 @@ class CompetitorBench
         "tables" => [
           c14n_table(docs["xml"]),
           digest_table(docs["xml"]),
+          digest_stream_table(docs["xml"], docs["stream"]),
           json_table(docs["json"]),
           yaml_table(docs["yaml"]),
           compare_table(docs["compare"]),
@@ -224,6 +245,41 @@ class CompetitorBench
       row
     end
     table(OPERATIONS[:digest], :digest, rows)
+  end
+
+  def digest_stream_table(xml_docs, stream_docs)
+    rows = xml_docs.select do |doc|
+      doc[:name].start_with?("fixture:") || doc[:name] == "10 MB"
+    end.map do |doc|
+      xml = File.read(doc[:path])
+      row = { "doc" => doc[:name] }
+      row["canon (Digest.digest_io, streaming)"] = ruby_ips do
+        Canon::Digest.digest_file(doc[:path], :xml)
+      end
+      row["canon (Canon::Digest, in-memory)"] = ruby_ips do
+        Canon::Digest.digest(xml, :xml)
+      end
+      row["libxml2 canonical bytes + OpenSSL"] = ruby_ips do
+        OpenSSL::Digest.new("SHA256").hexdigest(nokogiri_c14n(xml))
+      end
+      row
+    end
+    stream_docs.each do |doc|
+      row = { "doc" => doc[:name] }
+      row["canon (Digest.digest_io, streaming)"] = single_pass_ips do
+        Canon::Digest.digest_file(doc[:path], :xml)
+      end
+      rows << row
+    end
+    table(OPERATIONS[:digest_stream], :digest_stream, rows)
+  end
+
+  # One timed pass (ops/s from the wall clock): the lane for rows the
+  # in-memory lanes cannot run (1 GB).
+  def single_pass_ips
+    start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    yield
+    1.0 / (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start)
   end
 
   def json_table(docs)
@@ -307,6 +363,15 @@ class CompetitorBench
     end
   end
 
+  # The 1 GB document is written to disk item by item — the string is
+  # never held in memory (the row exists to show the streaming digest
+  # needs far less than the document).
+  def stream_documents(dir)
+    path = File.join(dir, "doc-#{STREAM_BYTES}.xml")
+    write_generated_xml(path, STREAM_BYTES)
+    [entry("1 GB", path)]
+  end
+
   def yaml_documents(dir)
     YAML_SIZES.map do |name, bytes|
       path = File.join(dir, "doc-#{bytes}.yaml")
@@ -352,13 +417,20 @@ class CompetitorBench
   end
 
   def xml_document(target_bytes)
-    template = '<item id="%d" kind="alpha"><name>value %d</name>' \
-               "<value>%d</value><flag>true</flag></item>"
     count = [target_bytes / 82, 1].max
     buffer = +"<root>"
-    count.times { |i| buffer << format(template, i, i, i * 7) }
+    count.times { |i| buffer << format(XML_ITEM_TEMPLATE, i, i, i * 7) }
     buffer << "</root>"
     buffer
+  end
+
+  def write_generated_xml(path, target_bytes)
+    count = [target_bytes / 82, 1].max
+    File.open(path, "wb") do |file|
+      file << "<root>"
+      count.times { |i| file << format(XML_ITEM_TEMPLATE, i, i, i * 7) }
+      file << "</root>"
+    end
   end
 
   def mutate_xml(source, every:, name:)
