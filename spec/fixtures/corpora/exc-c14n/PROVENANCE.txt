@@ -1,0 +1,24 @@
+Provenance of the exc-c14n corpus
+==================================
+
+Inputs (.xml), selection idioms (.xpath) and InclusiveNamespaces
+prefix lists (.ns) are the W3C Exclusive XML Canonicalization test
+vectors "merlin-c14n-two" (cases 09-26) plus the W3C example cases
+test-0..2, copied from the libxml2 test suite:
+
+  test/c14n/exc-without-comments/
+
+Expected outputs (expected/) are the libxml2 results:
+
+  result/c14n/exc-without-comments/
+
+Source: GNOME/libxml2 master, commit
+83ef3a465137a5cbddd9a41a3f426ffb105d6510 (2026-12-22). The libxml2
+licence (MIT) is in Copyright alongside.
+
+result/c14n/exc-without-comments/ ships 18 result files. Cases
+merlin-c14n-two-15, -16 and -25 have none there; libxml2's harness
+(runtest.c compareFileMem) counts a missing result file as matching
+only a zero-byte output, so their expected canonical form is the
+empty string (see EMPTY_EXPECTED in
+spec/canon/xml/exclusive_c14n_spec.rb).

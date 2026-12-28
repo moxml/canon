@@ -48,9 +48,10 @@ are untracked verification lanes.
 |Shipped (canon#308, 0.3.123)
 |The `..` and `@attr` step forms are implemented under a linear
 context model: element steps filter one level down (block semantics),
-parent/self/attribute steps operate on the matched nodes themselves,
-and attribute nodes render per strict C14N law (only when the owner
-element is in the node-set). The `//`-rooted and `./`-rooted relative
+parent/self/attribute steps operate on the matched nodes themselves.
+An attribute in the node-set renders bare even when its owner element
+is omitted (the C14N processing model processes an omitted element's
+namespace and attribute axes). The `//`-rooted and `./`-rooted relative
 forms resolve from the document root, matching the subset context.
 
 |canon#318 — batched-comparison state accumulation "regressed" on

@@ -45,6 +45,7 @@ module Canon
         return nil unless native_c14n_available?
 
         validate_relative_namespaces!(xml)
+        return nil if explicit_empty_default_namespace?(xml)
 
         doc = Canon::XmlParsing.moxml_context.parse(xml,
                                                     readonly: true,
@@ -90,6 +91,19 @@ module Canon
 
       NATIVE_PROBE_KEY = :c14n_native_available
       private_constant :NATIVE_PROBE_KEY
+
+      # libleptris native C14N 1.1 (1.10.18) emits a superfluous
+      # xmlns="" for an explicit empty default-namespace declaration
+      # when no ancestor carries a default binding (leptris#2498): the
+      # XPath data model has no namespace node for an empty default
+      # (XPath 1.0 §5.4), so REC-xml-c14n11 and libxml2 omit it. Such
+      # documents take the Ruby processor, which is conformant.
+      EMPTY_DEFAULT_NS_DECL = /\bxmlns\s*=\s*(?:""|'')/
+      private_constant :EMPTY_DEFAULT_NS_DECL
+
+      def self.explicit_empty_default_namespace?(xml)
+        xml.is_a?(String) && EMPTY_DEFAULT_NS_DECL.match?(xml)
+      end
 
       # Probed once per Ractor: the main Ractor keeps the answer in the
       # module ivar, a worker in its own bag.

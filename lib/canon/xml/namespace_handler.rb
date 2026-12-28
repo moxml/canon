@@ -10,13 +10,12 @@ module Canon
       end
 
       # Process namespace axis of an element
-      # rubocop:disable Metrics/MethodLength
+      # rubocop:disable-next Metrics/MethodLength
       def process_namespaces(element, output, parent_element = nil)
-        return unless element.in_node_set?
-
         namespaces = renderable_namespaces(element)
 
         # Check if we need to emit xmlns="" for empty default namespace
+        # (the rule requires the element itself to be in the node-set)
         if should_emit_empty_default_namespace?(element, namespaces,
                                                 parent_element)
           output << ' xmlns=""'

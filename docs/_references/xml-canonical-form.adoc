@@ -1,0 +1,123 @@
+= The XML canonical forms (W1.1, W1.2)
+
+This document specifies canon's two XML canonical forms as shipped by
+`Canon::Xml::C14n` (Canonical XML 1.1) and `Canon::Xml::ExclusiveC14n`
+(Exclusive XML Canonicalization, REC xml-exc-c14n). It is reviewed
+against the implementation by
+`spec/canon/docs/xml_canonical_form_spec.rb` (the W6.3 review-gate
+pattern: law tokens asserted here read the implementation's own
+methods), and the exclusive form is byte-gated by
+`spec/canon/xml/exclusive_c14n_spec.rb`.
+
+== 1. C14N 1.1 — `Canon::Xml::C14n.canonicalize(xml, with_comments:)`
+
+The comparison-and-digest canonical form. The default lane is
+libleptris' native C14N 1.1 (`native_canonicalize`, ~23x the Ruby
+processor); `CANON_C14N_BACKEND=ruby` forces the Ruby processor
+(`Processor` + `NamespaceHandler`), which also serves `with_comments:
+true` and every subset request. The native parse runs `noblanks: true`
+and the Ruby parse drops whitespace-only text nodes — the *compact
+bytes* product: two documents differing only in inter-element
+whitespace produce the same canonical form. Relative namespace URIs
+raise `Canon::Error` on both lanes.
+
+Two guards route a document to the Ruby processor:
+
+* document-level PIs (native serializes them in REC 2.1 document order,
+  the Ruby lane's order is root-first — the W3C 3.1 example rides the
+  native lane);
+* an explicit empty default namespace declaration (`xmlns=""`):
+  libleptris 1.10.18 emits a superfluous `xmlns=""` where no ancestor
+  carries a default binding (leptris#2498); the Ruby processor omits
+  it, as REC-xml-c14n11 and libxml2 do — the XPath data model has no
+  namespace node for an empty default (XPath 1.0 §5.4).
+
+Subset canonicalization (`C14n.canonicalize_subset(xml, xpath,
+with_comments:)`) evaluates the focused XPath engine
+(`XPathEngine`), marks the node-set (`NodeSetMarker`) and processes it
+with the C14N 1.1 processing model: an element not in the node-set
+still processes its namespace and attribute axes, so an in-node-set
+attribute or namespace node of an omitted element renders bare (a
+declaration-shaped string, no start tag), and an omitted element's
+`xml:lang`/`xml:space` are inherited into orphan output elements with
+the `xml:base` fixup.
+
+== 2. Exclusive C14N — `Canon::Xml::ExclusiveC14n.canonicalize(xml,
+with_comments:, inclusive_ns_prefixes:, xpath:)`
+
+The XMLDSig workhorse: REC xml-exc-c14n (version 1.0). The Ruby
+processor is the reference; the native lane is not adopted
+(acceptance protocol filed at leptris/leptris#2499).
+
+=== 2.1 Parsing
+
+The exclusive form is spec bytes, not the comparison product: all
+character-content whitespace is retained (`preserve_whitespace: true`)
+and DTD ATTLIST default attributes are applied (`dtdattr: true`), as
+libxml2's C14N test harness does.
+
+=== 2.2 The namespace law (REC §1.1, §3)
+
+A namespace node is rendered when it is *visibly utilized* by an
+element in the node-set — the element's own prefix, the prefix of an
+in-node-set attribute, or **the default namespace declaration for an
+element with no namespace prefix** — or its prefix is named in the
+`inclusive_ns_prefixes` InclusiveNamespaces PrefixList, and no
+rendered ancestor already carries the same prefix/uri binding. The
+`#default` token makes the default namespace node handled as in
+Canonical XML (rendered on the first output element that carries it,
+prefixed elements included).
+
+The default-namespace law is spec-strict with no second profile: the
+REC §1.1 definition (an unprefixed element visibly utilizes the
+default namespace declaration) is what libxml2 implements. The
+"libxml2 renders an inherited default on unprefixed elements" reading
+is the REC text, not a libxml2 extension.
+
+`xmlns=""` follows REC §3: with #default absent, E (in the node-set)
+emits `xmlns=""` iff it has no prefix, has no default namespace node
+in the node-set, and the nearest output ancestor that visibly utilizes
+the default namespace has a default namespace node in the node-set;
+with #default present, the Canonical XML rule applies.
+
+Attributes in the XML namespace (xml:lang, xml:space, xml:base) are
+not imported into orphan nodes of a subset and no xml:base fixup is
+performed; the `xml` namespace binding is never rendered.
+
+=== 2.3 Subset selection
+
+The suite's C14N selection idiom
+
+  (//. | //@* | //namespace::*)[ predicate ]
+
+may be passed as `xpath:` (bare or as the suite's XML-wrapped `<XPath
+xmlns:...>…</XPath>` document; the wrapper's `xmlns` declarations are
+the expression's static namespace context). Two forms:
+
+* `ancestor-or-self::pfx:name` (or an unprefixed name) — subtree
+  selection: the nodes under every topmost matching element;
+* any other predicate — `SubsetPredicate` evaluates it per candidate
+  node (elements, text, comments, PIs, attributes, namespace nodes)
+  over the closed grammar: `and`/`or`/`not()`, parentheses,
+  `self::text()`/`self::node()`/`self::pfx:Name`, `parent::`,
+  `ancestor-or-self::`, `namespace::*`, `name()`, `namespace-uri()`,
+  `string()`, `count()`, `mod`, unions (`|`), `=`/`!=`, `+`/`-`.
+
+Exact node-set membership is marked on every node kind including
+attributes and namespace nodes (`NodeSetMarker.mark_exact`); elements
+outside the node-set still process their namespace and attribute axes
+(an in-node-set namespace node of an omitted element renders as a bare
+`xmlns` declaration — the merlin-c14n-two-24 namespace-only case).
+
+=== 2.4 Oracle and suite gate
+
+`spec/fixtures/corpora/exc-c14n/` vendors the W3C suite: 21 cases
+(`merlin-c14n-two-09..26`, `test-0..2`) with their `.xpath` selection
+idioms and `.ns` PrefixList files; `expected/` carries libxml2's
+`result/c14n/exc-without-comments` bytes (18 files; cases 15, 16, 25
+expect the empty string — libxml2 ships no result file for them and
+its harness counts a missing file as matching only zero bytes). See
+`PROVENANCE.txt`. `spec/canon/xml/exclusive_c14n_spec.rb` runs all 21
+cases byte-identically, pins the namespace laws above, and verifies
+the XMLDSig `ds:SignedInfo` example (test-2) against libxml2 through
+Nokogiri.
