@@ -9,9 +9,19 @@
 # ends in text and comment content (libxml2 preserves carriage
 # returns in comments and text, canon#310) - the svg/* and comment6
 # corpus findings that showed only under the raw-nokogiri lane are
-# gone on every engine. These two remain, moxml-lane only (the
-# raw-nokogiri lane compares them equivalent since the
-# normalization):
+# gone on every engine.
+#
+# 2026-12-28: the SAX internal-DTD-subset and attribute-normalization
+# fixes (leptris 1.10.21.0, leptris#2505) resolved the two xmlbase
+# entries (the ATTLIST xml:space/id defaults now parse on the SAX
+# lane) and surfaced two upstream gaps on the moxml lane:
+# - boundaries1.xml: the pretty-printer's noblanks parse drops the
+#   whitespace-only text node after a CDATA section in mixed content
+#   (leptris#2511; libxml2/Nokogiri keep it).
+# - entity-in-ns-uri.xml: the DOM namespace declaration href does not
+#   decode character references (leptris#2510), so the formatted
+#   output carries the double-escaped value where the source (SAX
+#   lane, normalized) decodes.
 inequivalent:
-- c14n/xmlbase-c14n11spec-102.xml (moxml)
-- c14n/xmlbase-c14n11spec2-102.xml (moxml)
+- boundaries1.xml (moxml)
+- entity-in-ns-uri.xml (moxml)

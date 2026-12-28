@@ -42,7 +42,9 @@ module Canon
       # Check if we should emit xmlns="" for empty default namespace
       # Per spec: emit if and only if:
       # 1. The element E is in the node-set
-      # 2. The first namespace node is not the default namespace node
+      # 2. E has no default namespace node in the node-set (an explicit
+      #    xmlns="" declaration gives no default namespace node — the
+      #    XPath 1.0 §5.4 data model has none for an empty default)
       # 3. The nearest ancestor element of E in the node-set has a
       #    default namespace node in the node-set with non-empty value
       def should_emit_empty_default_namespace?(element, namespaces,
@@ -51,7 +53,8 @@ module Canon
         return false if namespaces.first&.default_namespace?
         return false unless parent_element
 
-        # Check if parent has non-empty default namespace
+        # Check if the nearest in-node-set ancestor has a non-empty
+        # default namespace
         parent_default_ns = parent_element.namespace_nodes.find do |ns|
           ns.default_namespace? && ns.in_node_set?
         end
@@ -89,15 +92,25 @@ module Canon
         parent_ns && parent_ns.uri == ns.uri
       end
 
-      # Sorted, in-node-set namespaces for one element. Undeclaring
-      # elements share one frozen array object, and node-set marking is
-      # fixed before processing runs, so the rendered form is cached
-      # per array identity for the lifetime of this handler (one
-      # canonicalization run).
+      # Sorted, in-node-set namespaces for one element. An explicit
+      # xmlns="" declaration is the XML-namespaces undeclaration: the
+      # XPath 1.0 §5.4 data model has no namespace node for an empty
+      # default, so the shared data model keeps the empty-URI default
+      # node for the processors but it never renders as a declaration
+      # (should_emit_empty_default_namespace? supplies the spec's
+      # xmlns="" rule instead). Undeclaring elements share one frozen
+      # array object, and node-set marking is fixed before processing
+      # runs, so the rendered form is cached per array identity for the
+      # lifetime of this handler (one canonicalization run).
       def renderable_namespaces(element)
         cache = (@renderable_namespaces ||= {}.compare_by_identity)
         nodes = element.namespace_nodes
-        cache[nodes] ||= nodes.sort_by(&:local_name).select(&:in_node_set?)
+        cache[nodes] ||= nodes.sort_by(&:local_name).select do |ns|
+          next false unless ns.in_node_set?
+          next false if ns.default_namespace? && ns.uri.to_s.empty?
+
+          true
+        end
       end
     end
   end

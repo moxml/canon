@@ -123,6 +123,32 @@ RSpec.describe Canon::Xml::C14n do
         expect(result).to include('<child xmlns="">')
       end
 
+      it "omits a superfluous xmlns=\"\" when no ancestor has a default namespace" do
+        # XPath 1.0 §5.4: an explicit xmlns="" gives no namespace node;
+        # REC-xml-c14n11 §2.3 renders xmlns="" only to undeclare an
+        # in-scope default binding (canon#420).
+        expect(described_class.canonicalize('<r xmlns=""><a/><inner xmlns="urn:i"/></r>'))
+          .to eq('<r><a></a><inner xmlns="urn:i"></inner></r>')
+        expect(described_class.canonicalize('<root><e xmlns=""/></root>'))
+          .to eq("<root><e></e></root>")
+      end
+
+      it "keeps the xmlns=\"\" undeclaration under a non-empty default ancestor" do
+        expect(described_class.canonicalize('<root xmlns="urn:a"><b xmlns=""><c/></b></root>'))
+          .to eq('<root xmlns="urn:a"><b xmlns=""><c></c></b></root>')
+      end
+
+      it "applies the empty-default rule identically on the Ruby processor" do
+        previous = ENV.fetch("CANON_C14N_BACKEND", nil)
+        ENV["CANON_C14N_BACKEND"] = "ruby"
+        expect(described_class.canonicalize('<r xmlns=""><a/><inner xmlns="urn:i"/></r>'))
+          .to eq('<r><a></a><inner xmlns="urn:i"></inner></r>')
+        expect(described_class.canonicalize('<root xmlns="urn:a"><b xmlns=""><c/></b></root>'))
+          .to eq('<root xmlns="urn:a"><b xmlns=""><c></c></b></root>')
+      ensure
+        ENV["CANON_C14N_BACKEND"] = previous
+      end
+
       it "handles multiple namespace prefixes" do
         input = <<~XML
           <root xmlns:a="http://a.com" xmlns:b="http://b.com">

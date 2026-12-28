@@ -181,12 +181,16 @@ module Canon
 
       # Declarations whose binding differs from the nearest rendered
       # ancestor scope, in prefix order (the default namespace first:
-      # "xmlns" sorts before "xmlns:<prefix>").
+      # "xmlns" sorts before "xmlns:<prefix>"). An explicit xmlns=""
+      # renders only as the undeclaration of a non-empty inherited
+      # default: the XPath data model has no namespace node for an
+      # empty default (XPath 1.0 §5.4, canon#420).
       def render_namespaces(declarations, inherited)
         entries = []
         declarations.each do |prefix, uri|
           next if prefix == "xml"
           next if uri == inherited[prefix]
+          next if prefix.empty? && uri.empty? && inherited[""].to_s.empty?
 
           entries << if prefix.empty?
                        ["xmlns", uri]
