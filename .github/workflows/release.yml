@@ -34,3 +34,8 @@ jobs:
     uses: metanorma/ci/.github/workflows/rubygems-release.yml@main
     with:
       next_version: ${{ github.event.inputs.next_version }}
+    # pat_token: the org's moxml-ci account — the account that opens the
+    # release PR is what makes the PR's own CI run (GITHUB_TOKEN-opened
+    # PRs trigger no workflow runs).
+    secrets:
+      pat_token: ${{ secrets.MOXML_CI_PAT_TOKEN }}
