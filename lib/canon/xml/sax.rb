@@ -50,6 +50,80 @@ module Canon
           nil
         end
 
+        # Drive `builder` from an IO in chunks — the streaming lane
+        # never holds the document. Both engines read the IO in
+        # fixed-size chunks. The moxml (leptris) lane wraps the io: the
+        # engine's SAX feed neither strips a leading UTF-8 BOM nor
+        # applies XML 1.0 §2.11 line-end normalization (raw CRLF
+        # reaches the callbacks; libxml2 normalizes it in the DOM
+        # lane), so the wrapper normalizes the byte stream ahead of
+        # the parser.
+        def parse_io(io, builder)
+          if Canon::XmlParsing.moxml_adapter_name == :nokogiri
+            NokogiriDriver.new(builder).parse_io(io)
+          else
+            MoxmlDriver.new(builder).parse_io(NormalizingIO.new(io))
+          end
+          nil
+        end
+
+        # Streaming input wrapper for the leptris SAX lane: drops a
+        # leading UTF-8 BOM (the engine's SAX feed rejects one) and
+        # applies XML 1.0 §2.11 line-end normalization (CRLF and lone
+        # CR → LF) across chunk boundaries, holding a trailing CR until
+        # the next chunk says whether an LF follows.
+        class NormalizingIO
+          LF = 0x0A
+          CR = 0x0D
+
+          def initialize(io)
+            @io = io
+            @first = true
+            @carry_cr = false
+            @done = false
+          end
+
+          def read(length = nil)
+            return nil if @done
+
+            loop do
+              chunk = @io.read(length)
+              return finish_at_eof if chunk.nil?
+
+              data = prepare(chunk)
+              return data unless data.empty?
+            end
+          end
+
+          private
+
+          def finish_at_eof
+            @done = true
+            return nil unless @carry_cr
+
+            @carry_cr = false
+            "\n"
+          end
+
+          def prepare(chunk)
+            data = chunk.b
+            if @first
+              @first = false
+              data = data.byteslice(3..) || +"".b if
+                data.byteslice(0, 3) == UTF8_BOM
+            end
+            if @carry_cr
+              data = +"\r" << data
+              @carry_cr = false
+            end
+            if !data.empty? && data.getbyte(data.bytesize - 1) == CR
+              @carry_cr = true
+              data = data.byteslice(0, data.bytesize - 1)
+            end
+            data.gsub(/\r\n?/n, "\n")
+          end
+        end
+
         # Tree-free scan through the runtime's SAX engine: answers
         # recover errors and an attribute-name-order signature for
         # `xml_string` without building anything.

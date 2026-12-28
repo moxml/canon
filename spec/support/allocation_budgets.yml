@@ -24,3 +24,8 @@ equiv_xml: 507
 equiv_json: 74
 equiv_yaml: 105
 jcs: 70
+# Streaming digest lanes (canon#411): observed medians 109 / 306 / 141
+# on the reference lane plus ~10% headroom.
+digest_stream_xml: 120
+digest_stream_json: 335
+digest_stream_yaml: 155

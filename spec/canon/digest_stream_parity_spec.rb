@@ -1,0 +1,253 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require "stringio"
+require "yaml"
+
+# The streaming digest parity gate (moxml/canon#411): digest_io equals
+# the in-memory digest on every corpus document where the lanes claim
+# identity; every divergence is ledgered here with its family. The gate
+# fails on a finding beyond the ledger and on a stale ledger entry.
+#
+# XML families (the streaming lane is the SAX-fed C14N writer):
+# * DTD internal subset (26 docs): the leptris streaming SAX feed does
+#   not parse internal DTD subsets (element/attlist/entity
+#   declarations); the in-memory lane rides libxml2, which does.
+# * malformed namespace input (namespaces/err_2, err_3, err_10,
+#   err_11): libxml2 recovers, the streaming SAX feed refuses.
+# * non-ASCII element name (japancrlf.xml): the leptris streaming SAX
+#   feed refuses it (its string lane accepts it).
+# * PI payload whitespace (c14n/example-1.xml): libxml2 keeps the raw
+#   payload spacing; the SAX event carries it normalized.
+# * libxml2 namespace-prefix quirk (namespaces/err_0, err_8 — native
+#   lane): libxml2's C14N reads an `xmlns…`-prefixed attribute name as
+#   a namespace declaration; the streaming lane treats it as an
+#   attribute.
+# * native C14N long-name defects (bigname.xml truncated at 4095 bytes;
+#   bigname2.xml skipped because the in-memory native lane SIGBUSes —
+#   filed against leptris).
+# * document-level PI ordering (ruby lanes: c14n/example-1, pi2): the
+#   Ruby processor renders the document element first.
+# * undeclared entity (undeclared-entity.xml): libxml2 renders a
+#   replacement character; the streaming lane emits the literal text.
+# * malformed namespace recovery (namespaces/err_1, err_9 — ruby
+#   lanes): the Ruby tree builder's recovery shape differs.
+#
+# YAML families (the streaming lane is Psych's event parser; the
+# default in-memory loader is yeptris):
+# * parser acceptance differences: 29 suite documents Psych refuses and
+#   yeptris accepts, 30 documents yeptris refuses and Psych accepts.
+# * scalar/typing differences: 8 documents (tags, !!binary, anchors
+#   with colons, folded document scalars).
+# * under CANON_YAML_BACKEND=psych (in-memory Psych too) only the
+#   container-tag documents differ: !!omap (J7PZ) and !!set (2XXW).
+#
+# JSON families:
+# * y_number_double_close_to_zero.json: the in-memory strict engine
+#   parses the 78-digit fraction as 0.0; the streaming lane's Float
+#   reads -1e-78.
+# * i_number_huge_exp.json: the in-memory engine wraps the huge
+#   exponent to 0.0; the streaming lane's Float overflows and rejects
+#   as non-finite (the same rejection the in-memory lane applies to
+#   overflow numbers).
+module StreamDigestParity
+  module_function
+
+  XML_ROOT = File.join(__dir__, "../fixtures/corpora/xml-conformance").freeze
+  JSON_ROOT = File.join(__dir__,
+                        "../fixtures/corpora/json-test-suite/test_parsing").freeze
+  YAML_ROOT = File.join(__dir__,
+                        "../fixtures/corpora/yaml-test-suite/src").freeze
+  JSON_KINDS = %w[y n i].freeze
+  AGREEING = %i[same both_raise].freeze
+
+  def xml_cases
+    Dir.glob(File.join(XML_ROOT, "**/*.xml")).filter_map do |path|
+      id = path.delete_prefix("#{XML_ROOT}/")
+      content = File.read(path)
+      next nil if content.include?("<!-- Items deliberately not well") ||
+        content.include?("<!DOCTYPE doc [ <!-- INVALID")
+
+      { id: id, source: content }
+    end
+  end
+
+  def json_cases
+    Dir.glob(File.join(JSON_ROOT, "*.json")).filter_map do |path|
+      id = File.basename(path)
+      next nil unless JSON_KINDS.include?(id[0])
+
+      { id: id, source: File.read(path) }
+    end
+  end
+
+  def yaml_cases
+    Dir.glob(File.join(YAML_ROOT, "*.yaml")).filter_map do |path|
+      id = File.basename(path, ".yaml")
+      meta = YAML.safe_load_file(path, aliases: true)
+      next nil unless meta.is_a?(Array) && !meta.empty? && meta.first.is_a?(Hash)
+
+      { id: id, source: meta.first["yaml"] }
+    end.reject { |entry| entry[:source].nil? }
+  end
+
+  def outcome(source, format)
+    mem = attempt { Canon::Digest.digest(source, format) }
+    str = attempt { Canon::Digest.digest_io(StringIO.new(source), format) }
+    if mem[0] == :ok && str[0] == :ok
+      mem[1] == str[1] ? :same : :diff
+    elsif mem[0] != :ok && str[0] != :ok
+      :both_raise
+    elsif mem[0] != :ok
+      :in_memory_raise
+    else
+      :stream_raise
+    end
+  end
+
+  def attempt
+    [:ok, yield]
+  rescue StandardError
+    [:err, nil]
+  end
+
+  def classify(cases, format, skip: [])
+    found = Hash.new { |hash, key| hash[key] = [] }
+    counts = Hash.new(0)
+    cases.each do |entry|
+      next if skip.include?(entry[:id])
+
+      verdict = outcome(entry[:source], format)
+      counts[verdict] += 1
+      found[verdict] << entry[:id] unless AGREEING.include?(verdict)
+    end
+    [found, counts]
+  end
+
+  def xml_lane
+    if Canon::XmlBackend.nokogiri?
+      :ruby_nokogiri
+    elsif Canon::XmlParsing.moxml_adapter_name != :leptris
+      :other_stream
+    elsif ENV["CANON_C14N_BACKEND"].to_s.casecmp("ruby").zero? ||
+        !Canon::Xml::C14n.native_c14n_available?
+      :ruby_moxml
+    else
+      :native
+    end
+  end
+
+  XML_STREAM_RAISE = %w[
+    bigentname.xml boundaries1.xml c14n/example-3.xml c14n/example-4.xml
+    c14n/example-5.xml c14n/example-7.xml c14n/example-8.xml
+    c14n/test-0.xml c14n/test-1.xml c14n/test-3.xml
+    c14n/xmlbase-c14n11spec-102.xml c14n/xmlbase-c14n11spec2-102.xml
+    comment6.xml def-xml-attr.xml defattr.xml defattr2.xml
+    ent_738805.xml entity-in-ns-uri.xml eve.xml intsubset.xml
+    intsubset2.xml issue626.xml issue643.xml issue655.xml
+    japancrlf.xml namespaces/err_10.xml namespaces/err_11.xml
+    namespaces/err_2.xml namespaces/err_3.xml xinclude/docids.xml
+    xinclude/ids.xml
+  ].freeze
+
+  XML_LEDGERS = {
+    native: {
+      skip: %w[bigname2.xml],
+      diff: %w[bigname.xml c14n/example-1.xml namespaces/err_0.xml
+               namespaces/err_8.xml undeclared-entity.xml],
+      stream_raise: XML_STREAM_RAISE,
+      in_memory_raise: [],
+    }.freeze,
+    ruby_moxml: {
+      skip: [],
+      diff: %w[c14n/example-1.xml namespaces/err_8.xml
+               namespaces/err_9.xml pi2.xml undeclared-entity.xml],
+      stream_raise: XML_STREAM_RAISE,
+      in_memory_raise: %w[namespaces/err_0.xml],
+    }.freeze,
+    ruby_nokogiri: {
+      skip: [],
+      diff: %w[c14n/example-1.xml namespaces/err_1.xml
+               namespaces/err_9.xml pi2.xml undeclared-entity.xml],
+      stream_raise: XML_STREAM_RAISE,
+      in_memory_raise: [],
+    }.freeze,
+  }.freeze
+
+  JSON_LEDGER = {
+    diff: %w[y_number_double_close_to_zero.json],
+    stream_raise: %w[i_number_huge_exp.json],
+    in_memory_raise: [],
+  }.freeze
+
+  YAML_LEDGERS = {
+    yeptris: {
+      diff: %w[565N 652Z DK3J DWX9 FP8R S4JQ T26H Y2GN],
+      stream_raise: %w[
+        2JQS 2LFX 2SXE 4ABK 4MUZ 58MP 5MUD 5T43 6LVF 6M2F 8XYN 9SA2 BEC7
+        CFD4 DBG4 FRK4 HM87 HWV9 K3WX M2N8 NJ66 NKF9 QT73 S3PD UKK6 UT92
+        VJP3 W4TN W5VH
+      ],
+      in_memory_raise: %w[
+        26DV 3HFZ 4H7K 4Q9F 4RWC 6FWR 753E 93WF 9HCY 9JBA B3HG BS4K CVW2
+        EB22 G5U8 G992 K527 KS4U M9B4 MJS9 MUS6 MYW6 QB6E QLJ7 RHX7 SU5Z
+        T5N4 TS54 X4QW YJV2
+      ],
+    }.freeze,
+    psych: {
+      diff: %w[J7PZ],
+      stream_raise: [],
+      in_memory_raise: %w[2XXW],
+    }.freeze,
+  }.freeze
+end
+
+RSpec.describe "streaming digest corpus parity" do
+  def expect_ledger(found, ledger, label)
+    %i[diff stream_raise in_memory_raise].each do |kind|
+      expect(found[kind]).to match_array(ledger[kind]),
+                             "#{label} #{kind} diverges from the ledger"
+    end
+  end
+
+  describe "XML conformance corpus" do
+    let(:cases) { StreamDigestParity.xml_cases }
+    let(:lane) { StreamDigestParity.xml_lane }
+
+    it "matches the in-memory digest on every non-ledgered case" do
+      skip "ledgered on the leptris SAX streaming lane" if lane == :other_stream
+
+      ledger = StreamDigestParity::XML_LEDGERS.fetch(lane)
+      found, = StreamDigestParity.classify(cases, :xml, skip: ledger[:skip])
+      expect_ledger(found, ledger, lane)
+      ledger[:skip].each do |id|
+        expect(cases.map { |entry| entry[:id] }).to include(id)
+      end
+    end
+
+    it "vendored the corpus of all four engine lanes" do
+      expect(cases.count).to eq(191)
+    end
+  end
+
+  describe "JSONTestSuite corpus" do
+    let(:cases) { StreamDigestParity.json_cases }
+
+    it "matches the in-memory digest on every non-ledgered case" do
+      found, counts = StreamDigestParity.classify(cases, :json)
+      expect_ledger(found, StreamDigestParity::JSON_LEDGER, :json)
+      expect(counts[:same]).to be > 90
+    end
+  end
+
+  describe "yaml-test-suite corpus" do
+    let(:cases) { StreamDigestParity.yaml_cases }
+
+    it "matches the in-memory digest on every non-ledgered case" do
+      lane = Canon::YamlBackend.active
+      ledger = StreamDigestParity::YAML_LEDGERS.fetch(lane)
+      found, = StreamDigestParity.classify(cases, :yaml)
+      expect_ledger(found, ledger, "yaml #{lane}")
+    end
+  end
+end

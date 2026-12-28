@@ -17,6 +17,10 @@ module Canon
           Nokogiri::XML::SAX::Parser.new(self).parse(xml_string)
         end
 
+        def parse_io(io)
+          Nokogiri::XML::SAX::Parser.new(self).parse(io)
+        end
+
         def error(string)
           @builder.error(string)
         end

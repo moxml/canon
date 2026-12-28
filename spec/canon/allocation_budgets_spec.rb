@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "stringio"
 require "yaml"
 
 # Allocation budgets (TODO.sota/04, W3.3): every measured lane
@@ -31,6 +32,9 @@ LANES = {
   "equiv_json" => -> { Canon::Comparison.equivalent?(JSON_DOC, JSON_VARIANT, format: :json) },
   "equiv_yaml" => -> { Canon::Comparison.equivalent?(YAML_DOC, YAML_VARIANT, format: :yaml) },
   "jcs" => -> { Canon::Json::JCS.canonicalize(Canon::JsonParsing.parse(JSON_DOC)) },
+  "digest_stream_xml" => -> { Canon::Digest.digest_io(StringIO.new(XML_DOC), :xml) },
+  "digest_stream_json" => -> { Canon::Digest.digest_io(StringIO.new(JSON_DOC), :json) },
+  "digest_stream_yaml" => -> { Canon::Digest.digest_io(StringIO.new(YAML_DOC), :yaml) },
 }.freeze
 
 RSpec.describe "allocation budgets", if: ENV["CANON_BUDGET_LANE"] == "1" do

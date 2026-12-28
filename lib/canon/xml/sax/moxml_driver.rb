@@ -17,6 +17,18 @@ module Canon
           Canon::XmlParsing.moxml_context.sax_parse(xml_string, self)
         end
 
+        # Stream from an IO: leptris' SAX parser feeds the bridge in
+        # 4096-byte chunks (the engine's streaming transport). The
+        # bridge splits namespace declarations exactly as
+        # moxml_context.sax_parse does. Errors arrive through
+        # on_error, as in the string lane.
+        def parse_io(io)
+          bridge = Moxml::Adapter::Leptris::LeptrisSAXBridge.new(self)
+          ::Leptris::XML::SAX::Parser.new(bridge).parse_io(io)
+        rescue ::Leptris::XML::ParseError, ::Leptris::XML::Error => e
+          on_error(Moxml::ParseError.new(e.message))
+        end
+
         def on_start_element(name, attributes = {}, namespaces = {})
           attrs = attributes.to_a
           namespaces.each do |prefix, uri|
