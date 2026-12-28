@@ -98,6 +98,13 @@ RSpec.describe "C14N engine parity" do
     expect(Canon::Xml::C14n.native_canonicalize("<r/>", true)).to be_nil
   end
 
+  it "declines malformed input in the native lane and keeps the Ruby lane's bytes" do
+    malformed = "<a><b></a>"
+    expect(Canon::Xml::C14n.native_canonicalize(malformed, false)).to be_nil
+    expect(Canon::Xml::C14n.canonicalize(malformed))
+      .to eq(ruby_canonicalize(malformed))
+  end
+
   it "is the default lane when available" do
     old = ENV.fetch("CANON_C14N_BACKEND", nil)
     ENV.delete("CANON_C14N_BACKEND")
