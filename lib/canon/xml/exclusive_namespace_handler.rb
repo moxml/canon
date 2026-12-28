@@ -37,11 +37,18 @@ module Canon
       # in the node-set (REC §3), so an element outside the node-set
       # renders only the inclusive-list nodes (a namespace-only subset
       # renders the bare xmlns strings, merlin-c14n-two-24).
+      #
+      # An explicit xmlns="" declaration is the XML-namespaces
+      # undeclaration: the XPath data model has no namespace node for
+      # an empty default (XPath 1.0 §5.4). The shared data model keeps
+      # the empty-URI default node for the C14N 1.1 lane, so the
+      # exclusive law drops it here.
       def renderable_namespaces(element)
         utilized = visibly_utilized_prefixes(element)
         included = element.in_node_set?
         element.namespace_nodes.sort_by(&:local_name).select do |ns|
           next false unless ns.in_node_set?
+          next false if ns.default_namespace? && ns.uri.to_s.empty?
 
           if ns.default_namespace?
             @inclusive_default || (included && element.prefix.to_s.empty?)
@@ -141,7 +148,7 @@ module Canon
         while ancestor
           if ancestor.prefix.to_s.empty?
             return ancestor.namespace_nodes.any? do |ns|
-              ns.default_namespace? && ns.in_node_set?
+              ns.default_namespace? && ns.in_node_set? && !ns.uri.to_s.empty?
             end
           end
           ancestor = nearest_rendered_ancestor(ancestor)
