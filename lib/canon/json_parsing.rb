@@ -13,9 +13,13 @@ module Canon
     # Parse a JSON document.
     #
     # @param json [String] the JSON text
+    # @param strict_duplicate_keys [Boolean] refuse duplicate object
+    #   keys in the engine's own scan (RFC 7493 / I-JSON, whatever the
+    #   resolved json gem's default contract is)
     # @return [Object] the parsed Ruby document
-    def parse(json)
-      ::Yeptris::JSON.load(json)
+    def parse(json, strict_duplicate_keys: false)
+      ::Yeptris::JSON.load(json,
+                           strict_duplicate_keys: strict_duplicate_keys)
     end
 
     # Generate compact JSON text.

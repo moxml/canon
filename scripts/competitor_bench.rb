@@ -105,11 +105,12 @@ class CompetitorBench
                    "in-memory lanes canonicalize a built tree in C — " \
                    "streaming trades throughput for constant memory. At " \
                    "1 GB only the streaming lane runs.",
-    json: "canon's JCS lane is a strict pure-Ruby validator + serializer " \
-          "(duplicate-key detection, ECMA-262 number formatting); the " \
-          "Python references parse with CPython's C json module and emit " \
-          "through compiled code — the gap is the interpreter, not the " \
-          "algorithm.",
+    json: "canon's JCS lane parses and refuses duplicate keys in the " \
+          "yeptris C engine; the canonical writer is a pure-Ruby walk " \
+          "(UTF-16 key sort, ECMA-262 number formatting). The Python " \
+          "references parse with CPython's C json module and emit " \
+          "through compiled code — the remaining gap is the " \
+          "interpreter's emit pass.",
     yaml: "canon adds the sorted-key canonical pass over the same Psych " \
           "engine; on large documents the pass is the cost.",
     compare: "identical pairs short-circuit in every engine (the gap is " \

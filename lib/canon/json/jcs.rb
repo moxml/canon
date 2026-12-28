@@ -23,13 +23,20 @@ module Canon
       #   already-parsed Ruby object graph
       # @return [String] the RFC 8785 canonical form
       def canonicalize(json)
-        if json.is_a?(String)
-          ensure_no_duplicate_keys!(json)
-          doc = Canon::JsonParsing.parse(json)
-        else
-          doc = json
-        end
+        doc = json.is_a?(String) ? parse_document(json) : json
         serialize(doc)
+      end
+
+      # The engine parses with its own duplicate-key refusal (RFC 7493
+      # / I-JSON — moxml/canon#389): the strict flag holds whatever the
+      # resolved json gem's default contract is, and the refusal rides
+      # the C parse instead of a Ruby pre-scan of the whole document.
+      def parse_document(json)
+        Canon::JsonParsing.parse(json, strict_duplicate_keys: true)
+      rescue ::Yeptris::JSON::ParseError => e
+        raise Error, e.message if e.message.include?("duplicate key")
+
+        raise
       end
 
       def serialize(value)
@@ -65,8 +72,15 @@ module Canon
 
       def write_object(hash, out)
         out << "{"
-        hash.keys.sort_by { |key| utf16_code_units(key) }
-          .each_with_index do |key, i|
+        keys = hash.keys
+        # ASCII keys sort identically by codepoint and by UTF-16 code
+        # unit, so the common case needs no UTF-16 conversion.
+        if keys.all?(&:ascii_only?)
+          keys.sort!
+        else
+          keys = keys.sort_by { |key| utf16_code_units(key) }
+        end
+        keys.each_with_index do |key, i|
           out << "," if i.positive?
           out << escape_string(key) << ":"
           write(hash[key], out)
@@ -83,21 +97,31 @@ module Canon
         0x0C => "\\f", 0x0D => "\\r"
       }.freeze
 
+      # The characters §3.2.2.2 rewrites (ASCII only: the pattern never
+      # matches a multibyte character, so a valid-encoding string is
+      # safe to scan).
+      ESCAPE_NEEDED = /["\\\x00-\x1F]/
+
       def escape_string(string)
-        out = +"\""
-        string.each_codepoint do |cp|
-          out << case cp
-                 when 0x22 then "\\\""
-                 when 0x5C then "\\\\"
-                 when 0x08, 0x09, 0x0A, 0x0C, 0x0D then SHORT_ESCAPES[cp]
-                 when 0x00..0x1F then format("\\u%04x", cp)
-                 else
-                   cp.chr(Encoding::UTF_8)
-                 end
+        raise Error, "JCS input must be valid UTF-8 without lone surrogates" unless string.valid_encoding?
+
+        return "\"#{string}\"" unless ESCAPE_NEEDED.match?(string)
+
+        escaped = string.gsub(ESCAPE_NEEDED) do |char|
+          escape_code_point(char.ord)
         end
-        out << "\""
+        "\"#{escaped}\""
       rescue ArgumentError
         raise Error, "JCS input must be valid UTF-8 without lone surrogates"
+      end
+
+      def escape_code_point(code_point)
+        case code_point
+        when 0x22 then "\\\""
+        when 0x5C then "\\\\"
+        when 0x08, 0x09, 0x0A, 0x0C, 0x0D then SHORT_ESCAPES[code_point]
+        else format("\\u%04x", code_point)
+        end
       end
 
       # RFC 8785 §2.1 (I-JSON): numbers must be expressible as IEEE
@@ -171,68 +195,6 @@ module Canon
         "#{mantissa}e#{e.negative? ? '-' : '+'}#{e.abs}"
       end
       # rubocop:enable Naming/MethodParameterName
-
-      # RFC 7493 (I-JSON) forbids duplicate object keys. The engine
-      # parse defers that verdict to the resolved json gem on some
-      # yeptris versions (json 2.x keeps the last value), so scan the
-      # raw document before parsing.
-      def ensure_no_duplicate_keys!(json)
-        stack = []
-        index = 0
-        length = json.length
-        while index < length
-          char = json[index]
-          case char
-          when "{"
-            stack << {}
-            index += 1
-          when "["
-            stack << nil
-            index += 1
-          when "}", "]"
-            stack.pop
-            index += 1
-          when '"'
-            key, index = read_json_string(json, index)
-            colon = index
-            colon += 1 while colon < length && json_whitespace?(json[colon])
-            next unless json[colon] == ":" && stack.last
-
-            raise Error, %(duplicate key "#{key}" in JSON object) if
-              stack.last.key?(key)
-
-            stack.last[key] = true
-          else
-            index += 1
-          end
-        end
-      rescue ::Yeptris::ParseError
-        # Let the normal parse report the malformed document.
-        nil
-      end
-
-      def read_json_string(json, start)
-        index = start + 1
-        length = json.length
-        while index < length
-          char = json[index]
-          if char == "\\"
-            index += 2
-          elsif char == '"'
-            token = json[start..index]
-            return [Canon::JsonParsing.parse(token), index + 1]
-          else
-            index += 1
-          end
-        end
-        raise ::Yeptris::ParseError, "unterminated JSON string"
-      end
-
-      def json_whitespace?(char)
-        " \t\r\n".include?(char)
-      end
-      private_class_method :ensure_no_duplicate_keys!, :read_json_string,
-                           :json_whitespace?
 
       # RFC 8785 §3.2.3: keys sort by their UTF-16 code units (the
       # ECMAScript array sort). Ruby string <=> compares by codepoint,
