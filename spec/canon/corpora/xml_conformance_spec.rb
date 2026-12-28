@@ -49,6 +49,17 @@ module XmlSuiteGate
     end
   end
 
+  def record_conformance(passed:, families:, rejected:)
+    ConformanceRegistry.record(
+      suite: "XML Conformance (libxml2 instance corpus)",
+      lane: "xml: #{Canon::XmlBackend.active}",
+      total: cases.count,
+      passed: passed,
+      ledger: families,
+      notes: "parser-rejected: #{rejected.count}",
+    )
+  end
+
   def finding_for(source)
     once = Canon.format_xml(source)
     return :non_idempotent if Canon.format_xml(once) != once
@@ -75,6 +86,8 @@ RSpec.describe "xml-conformance canon-level gate" do
   it "canonicalizes every well-formed case to a fixed point that compares equivalent" do
     rejected = []
     failures = []
+    passed = 0
+    families = Hash.new(0)
     cases.each do |c|
       once = begin
         Canon.format_xml(c[:xml])
@@ -88,7 +101,11 @@ RSpec.describe "xml-conformance canon-level gate" do
                                                        format: :xml)
         family = :inequivalent
       end
-      next if family.nil?
+      if family.nil?
+        passed += 1
+        next
+      end
+      families[family.to_s] += 1
 
       covered = ledger[family.to_s]&.any? do |entry|
         XmlSuiteGate.entry_applies?(entry) &&
@@ -98,6 +115,8 @@ RSpec.describe "xml-conformance canon-level gate" do
 
       failures << "#{c[:id]} (#{family})"
     end
+    XmlSuiteGate.record_conformance(passed: passed, families: families,
+                                    rejected: rejected)
     unless rejected.empty?
       warn "parser-rejected cases (#{rejected.count}): #{rejected.join(', ')}"
     end

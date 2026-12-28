@@ -7,6 +7,7 @@ require "support/nokogiri_less" if
   ENV["CANON_SIMULATE_NO_NOKOGIRI"] == "1"
 
 require "canon"
+require "support/conformance_registry"
 
 # Ensure file reads use UTF-8 regardless of system locale (LC_ALL/LANG).
 # Fixture files contain non-ASCII characters (e.g. em-dashes) and will raise
@@ -78,6 +79,18 @@ RSpec.configure do |config|
         )}x,
     ) do |metadata|
       metadata[:requires_nokogiri] = true
+    end
+  end
+end
+
+# Conformance matrix (moxml/canon#409): when CANON_CONFORMANCE_REPORT is
+# set, the corpus gates record their counts during the run and the report
+# is written once the suite has finished. Unset, nothing happens.
+RSpec.configure do |config|
+  config.after(:suite) do
+    if ConformanceRegistry.enabled?
+      ConformanceRegistry.count_examples
+      ConformanceRegistry.flush!
     end
   end
 end

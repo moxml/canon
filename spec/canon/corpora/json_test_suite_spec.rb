@@ -27,6 +27,45 @@ module JsonSuiteGate
   def format_or_raise(source)
     Canon.format_json(source)
   end
+
+  # The gate contract per case kind, for the conformance matrix row
+  # (moxml/canon#409): :passed — the case met its contract;
+  # :strict_duplicate — a y_ case rejected by canon's strict duplicate-key
+  # surface (owned, not a parse bug); :failed — anything else.
+  def outcome(item)
+    case item[:kind]
+    when "n" then n_outcome(item)
+    when "y" then accepted_outcome(item)
+    else i_outcome(item)
+    end
+  end
+
+  def accepted_outcome(item)
+    once = format_or_raise(item[:json])
+    return :failed unless format_or_raise(once) == once
+
+    Canon::Comparison.equivalent?(item[:json], once, format: :json) ? :passed : :failed
+  rescue Canon::ValidationError
+    :strict_duplicate
+  rescue Canon::Error, Yeptris::JSON::ParseError
+    :failed
+  end
+
+  def n_outcome(item)
+    format_or_raise(item[:json])
+    :failed
+  rescue Canon::Error, Yeptris::JSON::ParseError
+    :passed
+  end
+
+  def i_outcome(item)
+    once = format_or_raise(item[:json])
+    return :failed unless format_or_raise(once) == once
+
+    Canon::Comparison.equivalent?(item[:json], once, format: :json) ? :passed : :failed
+  rescue Canon::Error, Yeptris::JSON::ParseError
+    :passed
+  end
 end
 
 RSpec.describe "JSONTestSuite canon-level gate" do
@@ -40,6 +79,19 @@ RSpec.describe "JSONTestSuite canon-level gate" do
     expect(accept.count).to eq(95)
     expect(reject.count).to eq(188)
     expect(impl_defined.count).to eq(35)
+    if ConformanceRegistry.enabled?
+      outcomes = cases.map { |item| JsonSuiteGate.outcome(item) }
+      ConformanceRegistry.record(
+        suite: "JSONTestSuite",
+        lane: "json: yeptris (strict surface)",
+        total: cases.count,
+        passed: outcomes.count { |item| item == :passed },
+        ledger: {
+          "strict duplicate-key rejection" =>
+            outcomes.count { |item| item == :strict_duplicate },
+        },
+      )
+    end
   end
 
   it "accepts, canonicalizes idempotently, and compares equivalent for every y_ case" do

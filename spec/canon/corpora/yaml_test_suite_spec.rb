@@ -72,9 +72,15 @@ RSpec.describe "yaml-test-suite canon-level gate" do
   it "has no hard finding beyond the ledger" do
     fresh = []
     warned = []
+    passed = 0
+    families = Hash.new(0)
     valid.each do |c|
       family = YamlSuiteGate.finding_for(c[:yaml])
-      next if family.nil?
+      if family.nil?
+        passed += 1
+        next
+      end
+      families[family.to_s] += 1
 
       if family == :validator_rejected
         warned << c[:id]
@@ -83,6 +89,15 @@ RSpec.describe "yaml-test-suite canon-level gate" do
 
       fresh << "#{c[:id]} (#{family}, #{c[:name]})" unless ledger[family.to_s]&.include?(c[:id])
     end
+    ConformanceRegistry.record(
+      suite: "yaml-test-suite",
+      lane: "yaml: #{Canon::YamlBackend.active}",
+      total: valid.count,
+      passed: passed,
+      ledger: families,
+      notes: "validator_rejected is informational (engine-dependent coverage); " \
+             "error-tagged cases exercised separately",
+    )
     unless warned.empty?
       warn "validator-rejected cases (W2.1 validator-coverage findings, " \
            "engine-dependent — informational): #{warned.join(', ')}"
