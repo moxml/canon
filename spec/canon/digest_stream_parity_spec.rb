@@ -12,11 +12,13 @@ require "yaml"
 # XML families (the streaming lane is the SAX-fed C14N writer):
 # * DTD internal subset (26 docs): the leptris streaming SAX feed does
 #   not parse internal DTD subsets (element/attlist/entity
-#   declarations); the in-memory lane rides libxml2, which does.
+#   declarations); the in-memory lane rides libxml2, which does
+#   (leptris/leptris-ruby#801).
 # * malformed namespace input (namespaces/err_2, err_3, err_10,
 #   err_11): libxml2 recovers, the streaming SAX feed refuses.
 # * non-ASCII element name (japancrlf.xml): the leptris streaming SAX
-#   feed refuses it (its string lane accepts it).
+#   feed refuses it (its string lane accepts it;
+#   leptris/leptris-ruby#801).
 # * PI payload whitespace (c14n/example-1.xml): libxml2 keeps the raw
 #   payload spacing; the SAX event carries it normalized.
 # * libxml2 namespace-prefix quirk (namespaces/err_0, err_8 — native
@@ -25,7 +27,7 @@ require "yaml"
 #   attribute.
 # * native C14N long-name defects (bigname.xml truncated at 4095 bytes;
 #   bigname2.xml skipped because the in-memory native lane SIGBUSes —
-#   filed against leptris).
+#   leptris/leptris#2501).
 # * document-level PI ordering (ruby lanes: c14n/example-1, pi2): the
 #   Ruby processor renders the document element first.
 # * undeclared entity (undeclared-entity.xml): libxml2 renders a
@@ -45,11 +47,11 @@ require "yaml"
 # JSON families:
 # * y_number_double_close_to_zero.json: the in-memory strict engine
 #   parses the 78-digit fraction as 0.0; the streaming lane's Float
-#   reads -1e-78.
+#   reads -1e-78 (leptris/yeptris#1962).
 # * i_number_huge_exp.json: the in-memory engine wraps the huge
 #   exponent to 0.0; the streaming lane's Float overflows and rejects
-#   as non-finite (the same rejection the in-memory lane applies to
-#   overflow numbers).
+#   as non-finite — the same rejection the in-memory lane applies to
+#   overflow numbers (leptris/yeptris#1962).
 module StreamDigestParity
   module_function
 
