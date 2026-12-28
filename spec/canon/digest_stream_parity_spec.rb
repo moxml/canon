@@ -52,6 +52,9 @@ require "yaml"
 #   exponent to 0.0; the streaming lane's Float overflows and rejects
 #   as non-finite — the same rejection the in-memory lane applies to
 #   overflow numbers (leptris/yeptris#1962).
+# * i_structure_500_nested_arrays.json: ledgered dynamically on engine
+#   builds whose nesting guard caps below 500 (the mingw builds refuse
+#   a 500-deep array where the Unix builds accept 999).
 module StreamDigestParity
   module_function
 
@@ -124,6 +127,26 @@ module StreamDigestParity
       found[verdict] << entry[:id] unless AGREEING.include?(verdict)
     end
     [found, counts]
+  end
+
+  # The in-memory JSON engine's nesting guard is build-dependent: the
+  # mingw (Windows) build refuses a 500-deep array where the Unix
+  # builds accept 999. The streaming writer's guard is the Unix value
+  # (JsonStream::MAX_DEPTH); on a lower-capped build the corpus's
+  # 500-deep case is an engine refusal, not a divergence.
+  def json_ledger
+    ledger = JSON_LEDGER
+    return ledger if engine_json_accepts_depth_500?
+
+    ledger.merge(in_memory_raise: ledger[:in_memory_raise] +
+                                  %w[i_structure_500_nested_arrays.json])
+  end
+
+  def engine_json_accepts_depth_500?
+    Canon.format_json("#{'[' * 500}#{']' * 500}")
+    true
+  rescue StandardError
+    false
   end
 
   def xml_lane
@@ -207,8 +230,13 @@ end
 RSpec.describe "streaming digest corpus parity" do
   def expect_ledger(found, ledger, label)
     %i[diff stream_raise in_memory_raise].each do |kind|
-      expect(found[kind]).to match_array(ledger[kind]),
-                             "#{label} #{kind} diverges from the ledger"
+      extra = found[kind] - ledger[kind]
+      missing = ledger[kind] - found[kind]
+      expect(extra).to be_empty,
+                       "#{label} #{kind}: unexpected #{extra.inspect}"
+      expect(missing).to be_empty,
+                         "#{label} #{kind}: stale ledger entries " \
+                         "#{missing.inspect}"
     end
   end
 
@@ -237,7 +265,7 @@ RSpec.describe "streaming digest corpus parity" do
 
     it "matches the in-memory digest on every non-ledgered case" do
       found, counts = StreamDigestParity.classify(cases, :json)
-      expect_ledger(found, StreamDigestParity::JSON_LEDGER, :json)
+      expect_ledger(found, StreamDigestParity.json_ledger, :json)
       expect(counts[:same]).to be > 90
     end
   end

@@ -299,16 +299,21 @@ RSpec.describe Canon::Digest do
         end
     end
 
-    it "matches the engine's nesting depth limit and streams deep arrays" do
-      depth = 999
-      open_brackets = "[" * depth
-      close_brackets = "]" * depth
-      doc = "#{open_brackets}1#{close_brackets}"
+    it "streams deep arrays and enforces its nesting guard" do
+      doc = "#{'[' * 200}1#{']' * 200}"
       expect(described_class.digest_io(StringIO.new(doc), :json))
         .to eq(described_class.digest(doc, :json))
-      too_deep = "#{'[' * 1000}1#{']' * 1000}"
+
+      guard = Canon::Digest::JsonStream::MAX_DEPTH
+      deepest = "#{'[' * (guard - 1)}1#{']' * (guard - 1)}"
+      expect(described_class.digest_io(StringIO.new(deepest), :json))
+        .to match(/\A[0-9a-f]{64}\z/)
+      too_deep = "#{'[' * guard}1#{']' * guard}"
       expect { described_class.digest_io(StringIO.new(too_deep), :json) }
         .to raise_error(Canon::ValidationError)
+      # The in-memory engine's guard is build-dependent (the mingw
+      # builds cap lower): it refuses the guard-depth document on
+      # every build.
       expect { described_class.digest(too_deep, :json) }
         .to raise_error(Canon::ValidationError)
     end
