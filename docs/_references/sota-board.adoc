@@ -11,11 +11,11 @@ page states why.
 
 [cols="1,3"]
 |===
-| Generated | 2026-12-28T03:03:56Z
-| Machine | Apple M1 Max — macOS 14.1.1
-| Ruby | 4.0.7
-| Engines | moxml 0.6.84, leptris 1.10.18.0, yeptris 0.6.120.0
-| Tools | ruby: 4.0.7; nokogiri: 1.20.0; libxml2 (nokogiri): 2.13.9; xmllint: xmllint: using libxml version 20913; python: Python 3.10.5; lxml: 4.9.0; xmldiff: present; jcs: 0.3.0; canonicaljson: 2.0.0
+| Generated | 2026-12-28T08:29:38Z
+| Machine | AMD EPYC 9V74 80-Core Processor — Ubuntu 26.04.1 LTS
+| Ruby | 3.3.14
+| Engines | moxml 0.6.85, leptris 1.10.19.0, yeptris 0.6.120.0
+| Tools | ruby: 3.3.14; nokogiri: 1.20.0; libxml2 (nokogiri): 2.13.9; xmllint: xmllint: using libxml version 21502; python: Python 3.14.4; lxml: 6.2.1; xmldiff: present; jcs: 0.3.0; canonicaljson: 2.0.0
 |===
 
 Documents (same text through every lane; generated deterministically):
@@ -24,6 +24,7 @@ Documents (same text through every lane; generated deterministically):
 |===
 | Kind | Bytes | Documents
 | xml | 6664, 113438, 1171314, 12078969 | fixture: isodoc-figures-spec-1-prex.xml; 100 KB; 1 MB; 10 MB
+| stream | 1281068435 | 1 GB
 | json | 123452, 1282521, 13301583 | 100 KB; 1 MB; 10 MB
 | yaml | 117724, 1223007 | 100 KB; 1 MB
 | compare | 158, 113438, 113438, 113438, 1171314, 1171314, 1171314 | fixture: scenario1 actual vs expected; 100 KB identical; 100 KB similar; 100 KB different; 1 MB identical; 1 MB similar; 1 MB different
@@ -37,16 +38,16 @@ Each lane includes its parse. lxml ships C14N 2.0 (`method="c14n2"`), not C14N 1
 |===
 | Document | canon (leptris native C14N 1.1) | nokogiri (libxml2 C14N 1.1) | lxml c14n2 (Python) | xmllint --c14n11 (process) | canon (leptris native C14N 1.1) vs best competitor
 
-| fixture: isodoc-figures-spec-1-prex.xml | 3893 | 2619 | 439 | 54.3 | 1.49x
-| 100 KB | 186 | 142 | 24.0 | 61.0 | 1.31x
-| 1 MB | 23.4 | 10.1 | 0.737 | 11.4 | 2.31x
-| 10 MB | 1.389 | 0.713 | 0.125 | 0.655 | 1.95x
+| fixture: isodoc-figures-spec-1-prex.xml | 13523 | 7991 | 1510 | 363 | 1.69x
+| 100 KB | 806 | 336 | 54.6 | 243 | 2.40x
+| 1 MB | 72.9 | 33.8 | 5.427 | 31.7 | 2.16x
+| 10 MB | 6.586 | 3.171 | 0.538 | 3.242 | 2.08x
 |===
 
-* fixture: isodoc-figures-spec-1-prex.xml: canon leads (1.5x)
-* 100 KB: canon leads (1.3x)
-* 1 MB: canon leads (2.3x)
-* 10 MB: canon leads (1.9x)
+* fixture: isodoc-figures-spec-1-prex.xml: canon leads (1.7x)
+* 100 KB: canon leads (2.4x)
+* 1 MB: canon leads (2.2x)
+* 10 MB: canon leads (2.1x)
 
 == canonical SHA-256 digest
 
@@ -56,16 +57,34 @@ Each lane is parse + canonicalize + SHA-256. The libxml2 lane is Nokogiri's C14N
 |===
 | Document | canon (Canon::Digest) | libxml2 canonical bytes + OpenSSL | canon (Canon::Digest) vs best competitor
 
-| fixture: isodoc-figures-spec-1-prex.xml | 2370 | 1974 | 1.20x
-| 100 KB | 133 | 71.7 | 1.85x
-| 1 MB | 15.5 | 6.169 | 2.52x
-| 10 MB | 1.142 | 0.672 | 1.70x
+| fixture: isodoc-figures-spec-1-prex.xml | 12549 | 8502 | 1.48x
+| 100 KB | 727 | 331 | 2.19x
+| 1 MB | 70.6 | 33.6 | 2.10x
+| 10 MB | 6.333 | 2.985 | 2.12x
 |===
 
-* fixture: isodoc-figures-spec-1-prex.xml: canon leads (1.2x)
-* 100 KB: canon leads (1.8x)
-* 1 MB: canon leads (2.5x)
-* 10 MB: canon leads (1.7x)
+* fixture: isodoc-figures-spec-1-prex.xml: canon leads (1.5x)
+* 100 KB: canon leads (2.2x)
+* 1 MB: canon leads (2.1x)
+* 10 MB: canon leads (2.1x)
+
+== streaming canonical digest
+
+Each lane is parse + canonicalize + SHA-256. `digest_file` reads the document in 64 KB chunks through the SAX-fed streaming C14N writer and never holds it; the in-memory lanes hold the document and its tree. The 1 GB row is a single timed pass of the streaming lane only — the in-memory lanes' trees need gigabytes of memory, which is the row's point.
+
+[cols="2,1,1,1,1"]
+|===
+| Document | canon (Digest.digest_io, streaming) | canon (Canon::Digest, in-memory) | libxml2 canonical bytes + OpenSSL | canon (Digest.digest_io, streaming) vs best competitor
+
+| fixture: isodoc-figures-spec-1-prex.xml | 1281 | 12689 | 8039 | 0.10x
+| 10 MB | 0.570 | 6.193 | 3.180 | 0.09x
+| 1 GB | 0.006 | n/a | n/a | —
+|===
+
+* fixture: isodoc-figures-spec-1-prex.xml: canon trails (0.101x of the best competitor)
+* 10 MB: canon trails (0.092x of the best competitor)
+
+the streaming lane runs the canonical writer on SAX events one chunk at a time in Ruby, while the in-memory lanes canonicalize a built tree in C — streaming trades throughput for constant memory. At 1 GB only the streaming lane runs.
 
 == JSON canonical form (RFC 8785)
 
@@ -75,14 +94,14 @@ canon and jcs implement RFC 8785 (JCS: keys sorted by UTF-16 code units, ECMA-26
 |===
 | Document | canon (Canon::Json::JCS) | jcs (Python) | canonicaljson (Python) | canon (Canon::Json::JCS) vs best competitor
 
-| 100 KB | 1.705 | 2.898 | 47.9 | 0.04x
-| 1 MB | 0.141 | 1.242 | 6.416 | 0.02x
-| 10 MB | 0.015 | 0.042 | 0.922 | 0.02x
+| 100 KB | 16.9 | 85.9 | 468 | 0.04x
+| 1 MB | 1.588 | 8.226 | 40.7 | 0.04x
+| 10 MB | 0.160 | 0.780 | 3.756 | 0.04x
 |===
 
 * 100 KB: canon trails (0.036x of the best competitor)
-* 1 MB: canon trails (0.022x of the best competitor)
-* 10 MB: canon trails (0.016x of the best competitor)
+* 1 MB: canon trails (0.039x of the best competitor)
+* 10 MB: canon trails (0.043x of the best competitor)
 
 canon's JCS lane is a strict pure-Ruby validator + serializer (duplicate-key detection, ECMA-262 number formatting); the Python references parse with CPython's C json module and emit through compiled code — the gap is the interpreter, not the algorithm.
 
@@ -94,11 +113,11 @@ The Ruby field has no canonical YAML: Psych load + dump is the raw engine baseli
 |===
 | Document | canon (Canon.format_yaml) | psych load + dump | canon (Canon.format_yaml) vs best competitor
 
-| 100 KB | 6.604 | 4.008 | 1.65x
-| 1 MB | 0.849 | 0.486 | 1.75x
+| 100 KB | 22.2 | 11.3 | 1.95x
+| 1 MB | 1.859 | 1.119 | 1.66x
 |===
 
-* 100 KB: canon leads (1.6x)
+* 100 KB: canon leads (2.0x)
 * 1 MB: canon leads (1.7x)
 
 == comparison
@@ -109,20 +128,20 @@ Identical, similar (1 in 500 values changed) and different (1 in 20 values chang
 |===
 | Document | canon DOM | canon semantic | xmldiff (Python) | canon DOM vs best competitor
 
-| fixture: scenario1 actual vs expected | 1165 | 1461 | 2357 | 0.49x
-| 100 KB identical | 125735 | 127230 | 0.325 | 387417.46x
-| 100 KB similar | 0.643 | 0.728 | 0.321 | 2.00x
-| 100 KB different | 1.048 | 0.833 | 0.033 | 31.66x
-| 1 MB identical | 6027 | 6599 | 0.100 | 60439.67x
-| 1 MB similar | 0.454 | n/a | n/a | —
-| 1 MB different | 0.268 | n/a | n/a | —
+| fixture: scenario1 actual vs expected | 2182 | 2941 | 8808 | 0.25x
+| 100 KB identical | 455821 | 442491 | 7.975 | 57156.08x
+| 100 KB similar | 5.794 | 4.059 | 3.780 | 1.53x
+| 100 KB different | 5.806 | 3.031 | 0.239 | 24.26x
+| 1 MB identical | 41957 | 41544 | 0.217 | 193278.10x
+| 1 MB similar | 0.529 | n/a | n/a | —
+| 1 MB different | 0.526 | n/a | n/a | —
 |===
 
-* fixture: scenario1 actual vs expected: canon trails (0.494x of the best competitor)
-* 100 KB identical: canon leads (387417.5x)
-* 100 KB similar: canon leads (2.0x)
-* 100 KB different: canon leads (31.7x)
-* 1 MB identical: canon leads (60439.7x)
+* fixture: scenario1 actual vs expected: canon trails (0.248x of the best competitor)
+* 100 KB identical: canon leads (57156.1x)
+* 100 KB similar: canon leads (1.5x)
+* 100 KB different: canon leads (24.3x)
+* 1 MB identical: canon leads (193278.1x)
 
 identical pairs short-circuit in every engine (the gap is parse overhead); on changed pairs the DOM comparator is O(n) and the semantic tree diff and xmldiff are quadratic signature/edit matching (experimental lane — the DOM comparator is the product lane).
 
