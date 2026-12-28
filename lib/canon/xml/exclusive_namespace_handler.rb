@@ -41,8 +41,9 @@ module Canon
       # An explicit xmlns="" declaration is the XML-namespaces
       # undeclaration: the XPath data model has no namespace node for
       # an empty default (XPath 1.0 §5.4). The shared data model keeps
-      # the empty-URI default node for the C14N 1.1 lane, so the
-      # exclusive law drops it here.
+      # the empty-URI default node for the processors, so the exclusive
+      # law drops it here (the C14N 1.1 NamespaceHandler applies the
+      # same filter).
       def renderable_namespaces(element)
         utilized = visibly_utilized_prefixes(element)
         included = element.in_node_set?

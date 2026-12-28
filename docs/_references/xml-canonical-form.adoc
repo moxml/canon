@@ -25,16 +25,16 @@ One guard routes a document to the Ruby processor: document-level PIs
 (native serializes them in REC 2.1 document order, the Ruby lane's
 order is root-first — the W3C 3.1 example rides the native lane).
 
-An explicit empty default-namespace declaration (`xmlns=""`) keeps
-the released C14N 1.1 canonical form: the element renders `xmlns=""`.
-REC-xml-c14n11 and libxml2 omit the declaration where no ancestor
-carries a default binding, because the XPath data model has no
-namespace node for an empty default (XPath 1.0 §5.4). The bytes are
-pinned by the canon-rs cross-runtime identity gate against the
-released gem, so changing them is a coordinated cross-runtime change
-and the family is tracked upstream (leptris#2498, libleptris native
-C14N 1.1). The exclusive processor already applies the data-model
-rule (see §2.2).
+An explicit empty default-namespace declaration (`xmlns=""`) follows
+the XPath data model (XPath 1.0 §5.4): there is no namespace node for
+an empty default, so the declaration renders only as the REC §2.3
+`xmlns=""` undeclaration — on an element whose nearest in-node-set
+ancestor carries a non-empty default binding — and is omitted where no
+ancestor carries a default binding (W3C C14N 1.1 example 3.3's `e6`
+renders `xmlns:a` only). Both lanes implement the rule (the native
+lane through libleptris 1.10.21, leptris#2498; the Ruby processor in
+`NamespaceHandler`). The bytes are pinned by the canon-rs cross-runtime
+identity gate against the released gem.
 
 Subset canonicalization (`C14n.canonicalize_subset(xml, xpath,
 with_comments:)`) evaluates the focused XPath engine
@@ -84,9 +84,9 @@ in the node-set, and the nearest output ancestor that visibly utilizes
 the default namespace has a default namespace node in the node-set;
 with #default present, the Canonical XML rule applies. An explicit
 `xmlns=""` declaration is the XML-namespaces undeclaration and gives
-no default namespace node (XPath 1.0 §5.4); the exclusive handler
-drops the empty-URI default node the shared data model keeps for the
-C14N 1.1 lane.
+no default namespace node (XPath 1.0 §5.4); the shared data model keeps
+the empty-URI default node for the processors, and both namespace
+handlers drop it from the rendered declarations.
 
 Attributes in the XML namespace (xml:lang, xml:space, xml:base) are
 not imported into orphan nodes of a subset and no xml:base fixup is

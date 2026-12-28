@@ -10,10 +10,19 @@ require "yaml"
 # fails on a finding beyond the ledger and on a stale ledger entry.
 #
 # XML families (the streaming lane is the SAX-fed C14N writer):
-# * DTD internal subset (26 docs): the leptris streaming SAX feed does
-#   not parse internal DTD subsets (element/attlist/entity
-#   declarations); the in-memory lane rides libxml2, which does
-#   (leptris/leptris-ruby#801).
+# * DTD internal subset: the leptris streaming SAX feed did not parse
+#   internal DTD subsets (element/attlist/entity declarations;
+#   leptris/leptris-ruby#801); leptris 1.10.21.0 (leptris#2505) closed
+#   the feed gap, and the previously stream-raised subset documents
+#   now agree or land in the entity-marker family below.
+# * entity references in C14N (canon#428): the in-memory lane parses
+#   through moxml, whose entity-marker preprocessing leaves
+#   ￼﻿<key>name; markers (and double-escaped character
+#   references) in the native C14N bytes and drops entity text on the
+#   Ruby lane; the streaming SAX lane expands the entity text. Affects
+#   bigentname.xml, boundaries1.xml, c14n/example-4.xml,
+#   c14n/example-5.xml, ent_738805.xml, entity-in-ns-uri.xml,
+#   issue655.xml.
 # * malformed namespace input (namespaces/err_2, err_3, err_10,
 #   err_11): libxml2 recovers, the streaming SAX feed refuses.
 # * non-ASCII element name (japancrlf.xml): the leptris streaming SAX
@@ -25,9 +34,6 @@ require "yaml"
 #   lane): libxml2's C14N reads an `xmlns…`-prefixed attribute name as
 #   a namespace declaration; the streaming lane treats it as an
 #   attribute.
-# * native C14N long-name defects (bigname.xml truncated at 4095 bytes;
-#   bigname2.xml skipped because the in-memory native lane SIGBUSes —
-#   leptris/leptris#2501).
 # * duplicate expanded-name attributes (namespaces/err_9.xml — Windows
 #   native lane only): the invalid document's equal (URI, local) sort
 #   keys tie-break differently under the Windows libc qsort.
@@ -177,37 +183,35 @@ module StreamDigestParity
   end
 
   XML_STREAM_RAISE = %w[
-    bigentname.xml boundaries1.xml c14n/example-3.xml c14n/example-4.xml
-    c14n/example-5.xml c14n/example-7.xml c14n/example-8.xml
-    c14n/test-0.xml c14n/test-1.xml c14n/test-3.xml
-    c14n/xmlbase-c14n11spec-102.xml c14n/xmlbase-c14n11spec2-102.xml
-    comment6.xml def-xml-attr.xml defattr.xml defattr2.xml
-    ent_738805.xml entity-in-ns-uri.xml eve.xml intsubset.xml
-    intsubset2.xml issue626.xml issue643.xml issue655.xml
-    japancrlf.xml namespaces/err_10.xml namespaces/err_11.xml
-    namespaces/err_2.xml namespaces/err_3.xml xinclude/docids.xml
-    xinclude/ids.xml
+    namespaces/err_10.xml namespaces/err_11.xml namespaces/err_2.xml
+    namespaces/err_3.xml
   ].freeze
 
   XML_LEDGERS = {
     native: {
-      skip: %w[bigname2.xml],
-      diff: %w[bigname.xml c14n/example-1.xml namespaces/err_0.xml
+      skip: [],
+      diff: %w[bigentname.xml boundaries1.xml c14n/example-1.xml
+               c14n/example-4.xml c14n/example-5.xml ent_738805.xml
+               entity-in-ns-uri.xml issue655.xml namespaces/err_0.xml
                namespaces/err_8.xml undeclared-entity.xml],
       stream_raise: XML_STREAM_RAISE,
       in_memory_raise: [],
     }.freeze,
     ruby_moxml: {
       skip: [],
-      diff: %w[c14n/example-1.xml namespaces/err_8.xml
+      diff: %w[bigentname.xml boundaries1.xml c14n/example-1.xml
+               c14n/example-4.xml c14n/example-5.xml ent_738805.xml
+               entity-in-ns-uri.xml issue655.xml namespaces/err_8.xml
                namespaces/err_9.xml pi2.xml undeclared-entity.xml],
       stream_raise: XML_STREAM_RAISE,
       in_memory_raise: %w[namespaces/err_0.xml],
     }.freeze,
     ruby_nokogiri: {
       skip: [],
-      diff: %w[c14n/example-1.xml namespaces/err_1.xml
-               namespaces/err_9.xml pi2.xml undeclared-entity.xml],
+      diff: %w[bigentname.xml boundaries1.xml c14n/example-1.xml
+               c14n/example-4.xml c14n/example-5.xml ent_738805.xml
+               issue655.xml namespaces/err_1.xml namespaces/err_9.xml
+               pi2.xml undeclared-entity.xml],
       stream_raise: XML_STREAM_RAISE,
       in_memory_raise: [],
     }.freeze,

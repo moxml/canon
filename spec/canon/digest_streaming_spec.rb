@@ -211,6 +211,11 @@ RSpec.describe Canon::Digest do
         .to eq('<a xmlns="urn:d"><b xmlns=""></b><c></c></a>')
     end
 
+    it "omits a superfluous xmlns=\"\" when no ancestor has a default" do
+      expect(c14n_bytes('<r xmlns=""><a/><inner xmlns="urn:i"/></r>'))
+        .to eq('<r><a></a><inner xmlns="urn:i"></inner></r>')
+    end
+
     it "never declares the xml namespace" do
       expect(c14n_bytes('<r xml:lang="en" xml:space="preserve"/>'))
         .to eq('<r xml:lang="en" xml:space="preserve"></r>')
