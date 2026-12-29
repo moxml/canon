@@ -14,6 +14,14 @@ module Canon
         # @param differences [Array] Array to append differences to
         # @return [Symbol] Comparison result
         def self.compare(node1, node2, opts, differences)
+          # Identical namespace-node arrays (the shared per-scope array
+          # from TreeBuilder's cache) declare the same bindings.
+          if node1.is_a?(Canon::Xml::Nodes::ElementNode) &&
+              node2.is_a?(Canon::Xml::Nodes::ElementNode) &&
+              node1.namespace_nodes.equal?(node2.namespace_nodes)
+            return Comparison::EQUIVALENT
+          end
+
           ns_decls1 = extract_declarations(node1)
           ns_decls2 = extract_declarations(node2)
 
@@ -62,15 +70,9 @@ module Canon
         NO_DECLARATIONS = {}.freeze
 
         def self.extract_declarations(node)
-          declarations = {}
-
           if node.is_a?(Canon::Xml::Node)
             if node.namespace_nodes
-              return declarations.empty? ? NO_DECLARATIONS : declarations if
-                extract_from_namespace_nodes(node.namespace_nodes,
-                                             declarations).empty?
-
-              return declarations
+              return extract_from_namespace_nodes(node.namespace_nodes)
             end
 
             raw_attrs = node.attribute_nodes
@@ -78,6 +80,7 @@ module Canon
             raw_attrs = node.attributes
           end
 
+          declarations = {}
           if raw_attrs.is_a?(Array)
             extract_from_array_attributes(raw_attrs, declarations)
           else
@@ -87,21 +90,22 @@ module Canon
           declarations.empty? ? NO_DECLARATIONS : declarations
         end
 
-        # Extract from Canon::Xml::Node namespace_nodes
+        # Extract from Canon::Xml::Node namespace_nodes. The hash is
+        # allocated only when a real declaration exists: most elements
+        # carry only the implicit xml binding.
         #
         # @param namespace_nodes [Array] Array of NamespaceNode objects
-        # @param declarations [Hash] Output hash to populate
-        # @return [Hash] Declarations hash
-        def self.extract_from_namespace_nodes(namespace_nodes, declarations)
+        # @return [Hash] Declarations hash (NO_DECLARATIONS when none)
+        def self.extract_from_namespace_nodes(namespace_nodes)
+          declarations = nil
           namespace_nodes.each do |ns|
             # Skip the implicit xml namespace (always present)
             next if ns.prefix == "xml" && ns.uri == "http://www.w3.org/XML/1998/namespace"
 
-            prefix = ns.prefix || ""
-            declarations[prefix] = ns.uri
+            (declarations ||= {})[ns.prefix || ""] = ns.uri
           end
 
-          declarations
+          declarations || NO_DECLARATIONS
         end
 
         # Extract from array-format attributes

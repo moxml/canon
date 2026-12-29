@@ -80,6 +80,12 @@ RSpec.describe "XML digest-gate fast path" do
     expect(Canon::Xml::DigestGate.certify(junk, junk.dup)).to be_nil
   end
 
+  it "keeps formatting-only equivalence on small documents" do
+    expect(equivalent?(compact_doc, pretty_doc)).to be true
+    changed = compact_doc.sub("Content 1", "CHANGED")
+    expect(equivalent?(compact_doc, changed)).to be false
+  end
+
   it "serves verbose equivalent results through the gate" do
     result = equivalent?(compact_doc, pretty_doc, verbose: true)
     expect(result.differences).to be_empty

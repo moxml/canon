@@ -29,6 +29,9 @@ module Canon
       HTML_PRESERVE_SYMBOLS = HTML_PRESERVE_ELEMENTS.map(&:to_sym).freeze
       HTML_COLLAPSE_SYMBOLS = HTML_COLLAPSE_ELEMENTS.map(&:to_sym).freeze
 
+      # Element classifications that preserve structural whitespace.
+      PRESERVING_CLASSIFICATIONS = %i[preserve collapse].freeze
+
       # The resolved element sets depend only on match_opts, which is
       # resolved once per comparison — but classification runs per node,
       # so the sets are memoized per match_opts object (identity-keyed;
@@ -50,6 +53,7 @@ module Canon
         # entry).
         def classify_element(element, match_opts)
           return :strip unless element
+          return :strip unless whitespace_elements_configured?(match_opts)
           return :strip unless node_name(element)
 
           cache = classification_map(match_opts)
@@ -66,6 +70,31 @@ module Canon
           classification
         end
 
+        # True when any whitespace-element list participates in the
+        # ancestor classification: a format with built-in default lists
+        # (HTML) or a configured preserve/collapse/strip list. With no
+        # list in play the ancestor walk always answers :strip — the
+        # per-comparison caches and walk are skipped entirely.
+        def whitespace_elements_configured?(match_opts)
+          return false unless match_opts
+
+          case match_opts[:format]
+          when :html, :html4, :html5
+            return true
+          end
+
+          list = match_opts[:preserve_whitespace_elements]
+          return true if list && !list.empty?
+
+          list = match_opts[:collapse_whitespace_elements]
+          return true if list && !list.empty?
+
+          list = match_opts[:strip_whitespace_elements]
+          return true if list && !list.empty?
+
+          false
+        end
+
         # Check if an element is whitespace-sensitive based on configuration.
         def element_sensitive?(node, opts)
           match_opts = opts[:match_opts]
@@ -78,11 +107,12 @@ module Canon
             return user_config_sensitive?(parent, match_opts)
           end
 
-          return true if xml_space_preserve?(parent)
-          return false if xml_space_default?(parent)
+          space = xml_space_value(parent)
+          return true if space == "preserve"
+          return false if space == "default"
 
           classification = classify_element(parent, match_opts)
-          %i[preserve collapse].include?(classification)
+          PRESERVING_CLASSIFICATIONS.include?(classification)
         end
 
         # Check if whitespace-only text node should be filtered
@@ -106,8 +136,9 @@ module Canon
                                           match_opts) ? :preserve : :strip
           end
 
-          return :preserve if xml_space_preserve?(parent)
-          return :strip if xml_space_default?(parent)
+          space = xml_space_value(parent)
+          return :preserve if space == "preserve"
+          return :strip if space == "default"
 
           classify_element(parent, match_opts)
         end
@@ -115,12 +146,17 @@ module Canon
         # Check if structural whitespace is preserved (not stripped) for an element.
         def whitespace_preserved?(element, match_opts)
           if respect_xml_space?(match_opts)
-            return true  if xml_space_preserve?(element)
-            return false if xml_space_default?(element)
+            space = xml_space_value(element)
+            return true  if space == "preserve"
+            return false if space == "default"
           end
 
+          # No list configured: classify_element answers :strip for every
+          # element, which is neither :preserve nor :collapse.
+          return false unless whitespace_elements_configured?(match_opts)
+
           classification = classify_element(element, match_opts)
-          %i[preserve collapse].include?(classification)
+          PRESERVING_CLASSIFICATIONS.include?(classification)
         end
 
         def resolved_preserve_elements(match_opts)
@@ -323,28 +359,25 @@ module Canon
           end
         end
 
-        def xml_space_preserve?(element)
+        # The xml:space declaration on +element+ ("preserve", "default"),
+        # or nil when absent. Canon elements scan their attribute nodes
+        # (prefix-resolved to the xml namespace); backend nodes read the
+        # qualified attribute. One scan answers both the preserve and the
+        # default question.
+        def xml_space_value(element)
           if element.is_a?(Canon::Xml::Nodes::ElementNode)
-            element.attribute_nodes.any? do |attr|
-              attr.name == "space" &&
-                attr.namespace_uri == "http://www.w3.org/XML/1998/namespace" &&
-                attr.value == "preserve"
-            end
-          else
-            Canon::XmlParsing.attribute_value(element,
-                                              "xml:space") == "preserve"
-          end
-        end
+            attrs = element.attribute_nodes
+            return nil if attrs.empty?
 
-        def xml_space_default?(element)
-          if element.is_a?(Canon::Xml::Nodes::ElementNode)
-            element.attribute_nodes.any? do |attr|
-              attr.name == "space" &&
-                attr.namespace_uri == "http://www.w3.org/XML/1998/namespace" &&
-                attr.value == "default"
+            attrs.each do |attr|
+              next unless attr.name == "space" &&
+                attr.namespace_uri == "http://www.w3.org/XML/1998/namespace"
+
+              return attr.value
             end
+            nil
           else
-            Canon::XmlParsing.attribute_value(element, "xml:space") == "default"
+            Canon::XmlParsing.attribute_value(element, "xml:space")
           end
         end
 

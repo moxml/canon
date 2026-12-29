@@ -32,10 +32,12 @@ differences)
         end
 
         # Check if nodes should be excluded
-        return Comparison::EQUIVALENT if node_excluded?(node1, opts) &&
-          node_excluded?(node2, opts)
+        excluded1 = node_excluded?(node1, opts)
+        excluded2 = node_excluded?(node2, opts)
 
-        if node_excluded?(node1, opts) || node_excluded?(node2, opts)
+        return Comparison::EQUIVALENT if excluded1 && excluded2
+
+        if excluded1 || excluded2
           add_difference(node1, node2, Comparison::MISSING_NODE,
                          Comparison::MISSING_NODE, :text_content, opts,
                          differences)

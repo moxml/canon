@@ -104,6 +104,14 @@ module Canon
       # --- Noise classification ---
 
       def self.noise_dimension_for(node)
+        if node.is_a?(Canon::Xml::Nodes::TextNode)
+          text = node.value
+          return :whitespace_adjacency if !text.empty? &&
+            text.match?(Canon::Xml::WhitespacePolicy::STRIP_ONLY)
+
+          return nil
+        end
+
         if whitespace_only_text?(node)
           :whitespace_adjacency
         elsif comment_node?(node)
@@ -157,6 +165,10 @@ module Canon
               else
                 XmlParsing.text_content(node).to_s
               end
+
+        # No CR means no line-end to normalize — skip the gsub and its
+        # string copy on the common case (called per text node pair).
+        return raw unless raw.include?("\r")
 
         raw.gsub(/\r\n?/, "\n")
       end

@@ -149,11 +149,53 @@ module Canon
       # Public: true when both lists pair positionally (equal length,
       # equal name/ns/identity at every index). ChildComparison uses
       # this to skip MatchResult allocation on the common same-structure
-      # path.
+      # path. Class-level with the default identity attrs: no matcher
+      # instance is allocated per parent element.
       def self.positionally_paired?(elems1, elems2)
         return false if elems1.length != elems2.length || elems1.empty?
 
-        new.paired_positionally?(elems1, elems2)
+        pairwise_corresponding_with?(elems1, elems2, DEFAULT_IDENTITY_ATTRS)
+      end
+
+      # True when every position pairs elements with equal name,
+      # namespace URI, and identity value under +identity_attrs+
+      # (nil-safe).
+      def self.pairwise_corresponding_with?(elems1, elems2, identity_attrs)
+        i = 0
+        count = elems1.length
+        while i < count
+          elem1 = elems1[i]
+          elem2 = elems2[i]
+          return false unless elem1.name == elem2.name &&
+            elem1.namespace_uri == elem2.namespace_uri &&
+            extract_identity_from(elem1, identity_attrs) ==
+              extract_identity_from(elem2, identity_attrs)
+
+          i += 1
+        end
+        true
+      end
+
+      # First identity-attribute value of +elem+ under +identity_attrs+,
+      # or nil. Attribute-free elements skip the scan.
+      def self.extract_identity_from(elem, identity_attrs)
+        attrs = elem.attribute_nodes
+        return nil if attrs.empty?
+
+        identity_count = identity_attrs.length
+        i = 0
+        while i < identity_count
+          attr_name = identity_attrs[i]
+          j = 0
+          attr_count = attrs.length
+          while j < attr_count
+            return attrs[j].value if attrs[j].name == attr_name
+
+            j += 1
+          end
+          i += 1
+        end
+        nil
       end
 
       # Instance form of .positionally_paired?
@@ -297,12 +339,8 @@ module Canon
       # True when every position pairs elements with equal name,
       # namespace URI, and identity value (nil-safe).
       def pairwise_corresponding?(elems1, elems2)
-        elems1.each_index.all? do |i|
-          e1 = elems1[i]
-          e2 = elems2[i]
-          e1.name == e2.name && e1.namespace_uri == e2.namespace_uri &&
-            extract_identity(e1) == extract_identity(e2)
-        end
+        self.class.pairwise_corresponding_with?(elems1, elems2,
+                                                @identity_attrs)
       end
 
       # Record the positional pairing as :matched MatchResults,
@@ -487,26 +525,9 @@ module Canon
         map
       end
 
-      # Extract identity from element attributes. Index loops, not
-      # find/detect blocks — Enumerable#find allocates ~3 objects per
-      # call on CRuby 3.4 and this runs per element (both sides) on
-      # every comparison level.
+      # Extract identity from element attributes.
       def extract_identity(elem)
-        attrs = elem.attribute_nodes
-        i = 0
-        identity_count = @identity_attrs.length
-        while i < identity_count
-          attr_name = @identity_attrs[i]
-          j = 0
-          attr_count = attrs.length
-          while j < attr_count
-            return attrs[j].value if attrs[j].name == attr_name
-
-            j += 1
-          end
-          i += 1
-        end
-        nil
+        self.class.extract_identity_from(elem, @identity_attrs)
       end
     end
   end
