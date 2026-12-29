@@ -60,6 +60,21 @@ RSpec.describe "Semantic Diff Integration" do
         )
         expect(result).to be true
       end
+
+      it "treats top-level layout whitespace as equivalent, like DOM" do
+        spaced = <<~HTML
+          <html><body>
+            <p>a</p>
+            <p>b</p>
+          </body></html>
+        HTML
+        compact = "<html><body><p>a</p><p>b</p></body></html>"
+
+        expect(Canon::Comparison.equivalent?(spaced, compact,
+                                             format: :html)).to be true
+        expect(Canon::Comparison.equivalent?(spaced, compact, format: :html,
+                                                              diff_algorithm: :semantic)).to be true
+      end
     end
 
     context "with JSON documents" do
@@ -102,6 +117,17 @@ RSpec.describe "Semantic Diff Integration" do
           match: { attribute_order: :ignore }
         )
         expect(result).to be true
+      end
+
+      it "keeps prefixed and unprefixed attributes distinct under reordering" do
+        with_prefix = '<root xmlns:p="urn:p" p:class="a" class="b"/>'
+        reordered = '<root xmlns:p="urn:p" class="b" p:class="a"/>'
+        swapped = '<root xmlns:p="urn:p" class="a" p:class="b"/>'
+
+        expect(Canon::Comparison.equivalent?(with_prefix, reordered,
+                                             diff_algorithm: :semantic)).to be true
+        expect(Canon::Comparison.equivalent?(with_prefix, swapped,
+                                             diff_algorithm: :semantic)).to be false
       end
 
       it "can detect element structure changes" do
