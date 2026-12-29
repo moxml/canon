@@ -1,0 +1,66 @@
+# Canon-level differential fuzzing nightly (moxml/canon#435): a seeded,
+# structure-aware generated corpus runs the engine-lane, formatter
+# idempotency, determinism, streaming-digest and comparator-verdict
+# properties. Each night gets a fresh date-derived seed; a failure
+# prints the seed, case index and exact input for offline reproduction
+# (CANON_FUZZ_SEED=... CANON_FUZZ_CASE=... bundle exec rake fuzz:canon),
+# and the YAML report plus failing inputs are uploaded as an artifact.
+name: fuzz
+
+permissions:
+  contents: read
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "Seed (default: UTC date YYYYMMDD)"
+        required: false
+        default: ""
+      iterations:
+        description: "Iterations per format/property"
+        required: false
+        default: "1000"
+
+jobs:
+  fuzz:
+    name: canon differential fuzz
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+
+      - name: Compute the nightly seed
+        id: seed
+        shell: bash
+        run: |
+          seed="${{ github.event.inputs.seed }}"
+          if [ -z "$seed" ]; then
+            seed="$(date -u +%Y%m%d)"
+          fi
+          echo "seed=${seed}" >> "$GITHUB_OUTPUT"
+
+      - name: Run the differential fuzz harness
+        env:
+          CANON_FUZZ_SEED: ${{ steps.seed.outputs.seed }}
+          CANON_FUZZ_ITERATIONS: ${{ github.event.inputs.iterations || '1000' }}
+          CANON_FUZZ_REPORT: tmp/fuzz-report.yml
+        run: bundle exec rake fuzz:canon
+
+      - name: Upload the fuzz report and failing inputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: canon-fuzz-report
+          path: |
+            tmp/fuzz-report.yml
+            tmp/fuzz-failures/
+          if-no-files-found: ignore
+          retention-days: 30

@@ -129,9 +129,15 @@ module Canon
           # false mismatches that prevent the entire subtree from matching due
           # to prefix closure constraints.
           attributes = {}
-          element.attributes.each do |name, attr|
+          element.attribute_nodes.each do |attr|
             # Skip xmlns namespace declarations for HTML (but keep regular attributes)
             # This prevents false mismatches caused by parser-added namespace declarations
+            prefix = attr.namespace&.prefix
+            name = if prefix && !prefix.empty?
+                     "#{prefix}:#{attr.name}"
+                   else
+                     attr.name
+                   end
             next if name.start_with?("xmlns")
 
             attributes[name] = attr.value
@@ -266,8 +272,16 @@ module Canon
             source_node: root_node,
           )
 
-          # Add all children of the RootNode to the TreeNode root
+          # Add all children of the RootNode to the TreeNode root.
+          # Top-level whitespace-only text is layout whitespace between
+          # fragment children (full HTML documents parse as WHATWG
+          # fragments, so body content sits at the root): drop it the
+          # same way the element walk does, so canonical formatting
+          # whitespace is not read as an inserted text node
+          # (moxml/canon#435).
           root_node.children.each do |child|
+            next if whitespace_only_text?(child)
+
             child_tree = to_tree(child)
             tree_root.add_child(child_tree) if child_tree
           end
@@ -377,13 +391,15 @@ module Canon
         # @param element_node [Canon::Xml::Nodes::ElementNode] Element node
         # @return [Hash] Attributes hash (preserves order, filters xmlns)
         def extract_canon_attributes(element_node)
-          # Canon::Xml::Nodes::ElementNode has attribute_nodes array
+          # Canon::Xml::Nodes::ElementNode has attribute_nodes array.
+          # Key by qname so prefixed attributes sharing a local name do
+          # not collide (same fix as XMLAdapter, moxml/canon#435).
           attrs = {}
           element_node.attribute_nodes.each do |attr|
             # Skip xmlns attributes for HTML (like Nokogiri path)
             next if attr.name.start_with?("xmlns")
 
-            attrs[attr.name] = attr.value
+            attrs[attr.qname] = attr.value
           end
           attrs
         end

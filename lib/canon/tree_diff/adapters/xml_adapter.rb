@@ -119,8 +119,8 @@ module Canon
           # This ensures attribute order doesn't affect hash matching
           # (matches behavior of attribute_order: :ignore in match options)
           attributes = {}
-          element.attributes.each do |name, attr|
-            attributes[name] = attr.value
+          element.attribute_nodes.each do |attr|
+            attributes[nokogiri_attribute_name(attr)] = attr.value
           end
           # Sort attributes by key to normalize order
           attributes = attributes.sort.to_h
@@ -333,13 +333,28 @@ module Canon
         # @param element_node [Canon::Xml::Nodes::ElementNode] Element node
         # @return [Hash] Attributes hash sorted by key
         def extract_canon_attributes(element_node)
-          # Canon::Xml::Nodes::ElementNode has attribute_nodes array
+          # Canon::Xml::Nodes::ElementNode has attribute_nodes array.
+          # Key by qname, not local name: p:class and class are
+          # different attributes (namespace_prefix: significant), and
+          # a local-name key would collide them — which value survived
+          # depended on document order, so an attribute-order shuffle
+          # flipped the semantic verdict (moxml/canon#435).
           attrs = {}
           element_node.attribute_nodes.each do |attr|
-            attrs[attr.name] = attr.value
+            attrs[attr.qname] = attr.value
           end
           # Sort attributes by key to normalize order
           attrs.sort.to_h
+        end
+
+        # QName of a Nokogiri attribute (namespace prefix when present).
+        def nokogiri_attribute_name(attr)
+          prefix = attr.namespace&.prefix
+          if prefix && !prefix.empty?
+            "#{prefix}:#{attr.name}"
+          else
+            attr.name
+          end
         end
       end
     end
