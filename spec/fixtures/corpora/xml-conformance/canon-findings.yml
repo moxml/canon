@@ -14,14 +14,11 @@
 # 2026-12-28: the SAX internal-DTD-subset and attribute-normalization
 # fixes (leptris 1.10.21.0, leptris#2505) resolved the two xmlbase
 # entries (the ATTLIST xml:space/id defaults now parse on the SAX
-# lane) and surfaced two upstream gaps on the moxml lane:
-# - boundaries1.xml: the pretty-printer's noblanks parse drops the
-#   whitespace-only text node after a CDATA section in mixed content
-#   (leptris#2511; libxml2/Nokogiri keep it).
-# - entity-in-ns-uri.xml: the DOM namespace declaration href does not
-#   decode character references (leptris#2510), so the formatted
-#   output carries the double-escaped value where the source (SAX
-#   lane, normalized) decodes.
-inequivalent:
-- boundaries1.xml (moxml)
-- entity-in-ns-uri.xml (moxml)
+# lane).
+#
+# 2026-12-29: leptris 1.10.22.0 fixed the two upstream gaps that the
+# moxml lane had surfaced - the noblanks mixed-content whitespace node
+# (leptris#2511) and the namespace declaration href character-reference
+# decoding (leptris#2510) - so boundaries1.xml and entity-in-ns-uri.xml
+# compare equivalent again and the ledger is empty.
+inequivalent: []
