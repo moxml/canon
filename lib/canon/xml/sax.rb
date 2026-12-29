@@ -22,6 +22,15 @@ module Canon
       autoload :MoxmlDriver, "canon/xml/sax/moxml_driver"
       autoload :Probe, "canon/xml/sax/probe"
 
+      # Marker for a builder that accepts the leptris SAX callback
+      # protocol directly — the builder's own method names are the
+      # engine's (start_element/end_element/characters/comment/
+      # cdata_block/processing_instruction/error(message, line,
+      # column)), and attribute pairs arrive in source order with
+      # namespace declarations inline. parse_io drives the leptris
+      # parser on such a builder without the namespace bridge.
+      module DirectHandler; end
+
       class << self
         # A leading UTF-8 BOM is legal (XML 1.0 §2.2 / Annex F) and the
         # DOM lane skips it, but the leptris SAX engine rejects it
@@ -61,6 +70,8 @@ module Canon
         def parse_io(io, builder)
           if Canon::XmlParsing.moxml_adapter_name == :nokogiri
             NokogiriDriver.new(builder).parse_io(io)
+          elsif builder.is_a?(DirectHandler)
+            MoxmlDriver.parse_io_direct(NormalizingIO.new(io), builder)
           else
             MoxmlDriver.new(builder).parse_io(NormalizingIO.new(io))
           end
@@ -106,7 +117,7 @@ module Canon
           end
 
           def prepare(chunk)
-            data = chunk.b
+            data = chunk.encoding.ascii_compatible? ? chunk : chunk.b
             if @first
               @first = false
               data = data.byteslice(3..) || +"".b if
@@ -120,6 +131,9 @@ module Canon
               @carry_cr = true
               data = data.byteslice(0, data.bytesize - 1)
             end
+            return data unless data.include?("\r")
+
+            data = data.b unless data.encoding == Encoding::BINARY
             data.gsub(/\r\n?/n, "\n")
           end
         end
