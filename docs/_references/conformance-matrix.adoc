@@ -14,7 +14,7 @@ run; the docs workflow regenerates it on `main`.
 
 [cols="1,3"]
 |===
-| Generated | 2026-12-28T23:34:36Z
+| Generated | 2026-12-29T16:16:48Z
 | Ruby | 4.0.7 on arm64-darwin23
 | XML lane | moxml / leptris
 | YAML lane | yeptris
@@ -33,6 +33,7 @@ the gate's own RSpec example count, and row qualifiers.
 
 | XML Conformance (libxml2 instance corpus) | xml: moxml | 191 | 187 | inequivalent: 2 | 3/3 | parser-rejected: 2
 | JSONTestSuite | json: yeptris (strict surface) | 318 | 316 | strict duplicate-key rejection: 2 | 4/4 | —
+| json-csc (RFC 8785 JCS reference vectors) | json: Canon::Json::JCS | 6 | 6 | — | 13/13 | outhex/ cross-checked; no refusal cases in the vector set
 | yaml-test-suite | yaml: yeptris | 277 | 215 | validator_rejected: 38; non_idempotent: 10; inequivalent: 14 | 78/78 | validator_rejected is informational (engine-dependent coverage); error-tagged cases exercised separately
 | RFC 8785 (JCS) vectors | — | 37 | 37 | — | 37/37 | example-counted gate
 | W3C C14N 1.1 examples | — | 2 | 2 | — | 2/2 | example-counted gate
@@ -59,9 +60,10 @@ finding beyond the ledger and on any stale entry.
 
 * Corpora: `spec/fixtures/corpora/` — the libxml2 XML instance
   corpus (MIT), JSONTestSuite (MIT), yaml-test-suite (MIT), the
-  W3C C14N 1.1 examples (`spec/fixtures/c14n/`) and the RFC 8785
-  vectors in `spec/canon/json/jcs_spec.rb`. Licence files are
-  vendored alongside the corpora.
+  RFC 8785 (JCS) reference vectors from json-canonicalization
+  (Apache-2.0), the W3C C14N 1.1 examples (`spec/fixtures/c14n/`)
+  and the RFC 8785 worked example in `spec/canon/json/jcs_spec.rb`.
+  Licence files are vendored alongside the corpora.
 * Gates: `spec/canon/corpora/*_spec.rb`, `spec/canon/json/jcs_spec.rb`,
   `spec/canon/xml/c14n_w3c_examples_spec.rb` — each records its row
   through `spec/support/conformance_registry.rb`.

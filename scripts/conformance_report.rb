@@ -17,6 +17,7 @@ class ConformanceReport
   GATE_SPECS = %w[
     spec/canon/corpora/xml_conformance_spec.rb
     spec/canon/corpora/json_test_suite_spec.rb
+    spec/canon/corpora/json_csc_spec.rb
     spec/canon/corpora/yaml_test_suite_spec.rb
     spec/canon/json/jcs_spec.rb
     spec/canon/xml/c14n_w3c_examples_spec.rb
@@ -28,6 +29,7 @@ class ConformanceReport
   SUITE_SPECS = {
     "XML Conformance (libxml2 instance corpus)" => "xml_conformance_spec.rb",
     "JSONTestSuite" => "json_test_suite_spec.rb",
+    "json-csc (RFC 8785 JCS reference vectors)" => "json_csc_spec.rb",
     "yaml-test-suite" => "yaml_test_suite_spec.rb",
   }.freeze
 
@@ -228,9 +230,10 @@ class ConformanceReport
       "",
       "* Corpora: `spec/fixtures/corpora/` — the libxml2 XML instance",
       "  corpus (MIT), JSONTestSuite (MIT), yaml-test-suite (MIT), the",
-      "  W3C C14N 1.1 examples (`spec/fixtures/c14n/`) and the RFC 8785",
-      "  vectors in `spec/canon/json/jcs_spec.rb`. Licence files are",
-      "  vendored alongside the corpora.",
+      "  RFC 8785 (JCS) reference vectors from json-canonicalization",
+      "  (Apache-2.0), the W3C C14N 1.1 examples (`spec/fixtures/c14n/`)",
+      "  and the RFC 8785 worked example in `spec/canon/json/jcs_spec.rb`.",
+      "  Licence files are vendored alongside the corpora.",
       "* Gates: `spec/canon/corpora/*_spec.rb`, `spec/canon/json/jcs_spec.rb`,",
       "  `spec/canon/xml/c14n_w3c_examples_spec.rb` — each records its row",
       "  through `spec/support/conformance_registry.rb`.",
