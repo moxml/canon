@@ -182,6 +182,45 @@ RSpec.describe Canon::Xml::C14n do
       end
     end
 
+    context "internal DTD entity references" do
+      let(:entity_doc) { %(<!DOCTYPE d [<!ENTITY e "hello">]><d>&e;</d>) }
+
+      it "expands entity references in text on the default lane" do
+        result = described_class.canonicalize(entity_doc)
+        expect(result).to eq("<d>hello</d>")
+        expect(result).not_to include("\uFFFC")
+      end
+
+      it "expands entity references in text on the Ruby processor lane" do
+        previous = ENV.fetch("CANON_C14N_BACKEND", nil)
+        ENV["CANON_C14N_BACKEND"] = "ruby"
+        expect(described_class.canonicalize(entity_doc)).to eq("<d>hello</d>")
+      ensure
+        ENV["CANON_C14N_BACKEND"] = previous
+      end
+
+      it "expands entity references in attribute values" do
+        input = %(<!DOCTYPE d [<!ENTITY e "hello">]><d a="x&e;y"/>)
+        expect(described_class.canonicalize(input))
+          .to eq('<d a="xhelloy"></d>')
+      end
+
+      it "expands adjacent and nested entity references" do
+        input = %(<!DOCTYPE d [<!ENTITY a "A"><!ENTITY b "&a;B">]><d>&b; &b;!</d>)
+        expect(described_class.canonicalize(input)).to eq("<d>AB AB!</d>")
+      end
+
+      it "declines entity-bearing documents in the native lane" do
+        expect(described_class.native_canonicalize(entity_doc, false)).to be_nil
+      end
+
+      it "expands entity references in subset canonicalization" do
+        input = %(<!DOCTYPE d [<!ENTITY e "hello">]><d><a>&e;</a></d>)
+        expect(described_class.canonicalize_subset(input, "//a"))
+          .to eq("<a>hello</a>")
+      end
+    end
+
     context "error handling" do
       it "raises error for relative namespace URIs" do
         input = '<root xmlns:bad="relative/uri"/>'
