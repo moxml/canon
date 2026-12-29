@@ -15,14 +15,25 @@ require "yaml"
 #   leptris/leptris-ruby#801); leptris 1.10.21.0 (leptris#2505) closed
 #   the feed gap, and the previously stream-raised subset documents
 #   now agree or land in the entity-marker family below.
-# * entity references in C14N (canon#428): the in-memory lane parses
-#   through moxml, whose entity-marker preprocessing leaves
-#   ￼﻿<key>name; markers (and double-escaped character
-#   references) in the native C14N bytes and drops entity text on the
-#   Ruby lane; the streaming SAX lane expands the entity text. Affects
-#   bigentname.xml, boundaries1.xml, c14n/example-4.xml,
+# * entity references in C14N (canon#428): the in-memory lanes now
+#   expand internal-DTD entity references (C14n routes entity-bearing
+#   documents through the SAX builder, whose parse sees the engine's
+#   expanded character data, and the native lane guards them to that
+#   processor). The entity-marker family (bigentname.xml,
 #   c14n/example-5.xml, ent_738805.xml, entity-in-ns-uri.xml,
-#   issue655.xml.
+#   undeclared-entity.xml) agrees. Three documents the family used to
+#   cover remain ledgered under their own causes:
+#   - boundaries1.xml: document-level PI ordering (as example-1/pi2)
+#     plus the SAX text-node boundary after CDATA;
+#   - c14n/example-4.xml: attribute-value whitespace at the SAX seam —
+#     the streaming writer cannot tell a literal attribute newline
+#     from one a character reference produced and normalizes both,
+#     while the DOM lanes preserve the character references;
+#   - issue655.xml: entity replacement text holding a character
+#     reference (`&#xA;`) — the in-memory processor decodes it
+#     (rendering `&#xA;`), the streaming SAX event carries the
+#     literal text (rendered `&amp;#xA;`); libxml2 normalizes it to
+#     a space (upstream entity-value char-ref handling).
 # * malformed namespace input (namespaces/err_2, err_3, err_10,
 #   err_11): libxml2 recovers, the streaming SAX feed refuses.
 # * non-ASCII element name (japancrlf.xml): the leptris streaming SAX
@@ -190,28 +201,24 @@ module StreamDigestParity
   XML_LEDGERS = {
     native: {
       skip: [],
-      diff: %w[bigentname.xml boundaries1.xml c14n/example-1.xml
-               c14n/example-4.xml c14n/example-5.xml ent_738805.xml
-               entity-in-ns-uri.xml issue655.xml namespaces/err_0.xml
-               namespaces/err_8.xml undeclared-entity.xml],
+      diff: %w[boundaries1.xml c14n/example-1.xml c14n/example-4.xml
+               issue655.xml namespaces/err_0.xml namespaces/err_8.xml],
       stream_raise: XML_STREAM_RAISE,
       in_memory_raise: [],
     }.freeze,
     ruby_moxml: {
       skip: [],
-      diff: %w[bigentname.xml boundaries1.xml c14n/example-1.xml
-               c14n/example-4.xml c14n/example-5.xml ent_738805.xml
-               entity-in-ns-uri.xml issue655.xml namespaces/err_8.xml
-               namespaces/err_9.xml pi2.xml undeclared-entity.xml],
+      diff: %w[boundaries1.xml c14n/example-1.xml c14n/example-4.xml
+               issue655.xml namespaces/err_8.xml namespaces/err_9.xml
+               pi2.xml],
       stream_raise: XML_STREAM_RAISE,
       in_memory_raise: %w[namespaces/err_0.xml],
     }.freeze,
     ruby_nokogiri: {
       skip: [],
-      diff: %w[bigentname.xml boundaries1.xml c14n/example-1.xml
-               c14n/example-4.xml c14n/example-5.xml ent_738805.xml
+      diff: %w[boundaries1.xml c14n/example-1.xml c14n/example-4.xml
                issue655.xml namespaces/err_1.xml namespaces/err_9.xml
-               pi2.xml undeclared-entity.xml],
+               pi2.xml],
       stream_raise: XML_STREAM_RAISE,
       in_memory_raise: [],
     }.freeze,

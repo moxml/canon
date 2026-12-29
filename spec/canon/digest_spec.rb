@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "open3"
+require "rbconfig"
+require "stringio"
 
 RSpec.describe Canon::Digest do
   describe ".digest" do
@@ -52,6 +55,23 @@ RSpec.describe Canon::Digest do
     it "treats XML element order as significant" do
       expect(Canon.digest_xml("<r><a/><b/></r>"))
         .not_to eq(Canon.digest_xml("<r><b/><a/></r>"))
+    end
+
+    it "is deterministic across processes for entity-bearing documents" do
+      doc = %(<!DOCTYPE d [<!ENTITY e "hello">]><d>&e;</d>)
+      script = <<~RUBY
+        require "canon"
+        print Canon.digest_xml(ARGV.fetch(0))
+      RUBY
+      stdout, stderr, status = Open3.capture3(
+        RbConfig.ruby, "-I", File.expand_path("../../lib", __dir__),
+        "-e", script, doc
+      )
+
+      expect(status.success?).to be(true), stderr
+      expect(stdout).to eq(Canon.digest_xml(doc))
+      expect(Canon.digest_xml(doc))
+        .to eq(described_class.digest_io(StringIO.new(doc), :xml))
     end
   end
 end

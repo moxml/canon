@@ -44,4 +44,9 @@ RSpec.describe "xml-canonical-form document review" do
     expect(Canon::Xml::C14n.canonicalize_subset(%(<root><x id="1">t</x></root>), "//@id"))
       .to eq(' id="1"')
   end
+
+  it "exercises the entity-expansion law the doc states" do
+    expect(Canon::Xml::C14n.canonicalize(%(<!DOCTYPE d [<!ENTITY e "hello">]><d>&e;</d>)))
+      .to eq("<d>hello</d>")
+  end
 end

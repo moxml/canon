@@ -15,11 +15,48 @@ module Canon
         end
 
         # Build XPath data model
-        root_node = DataModel.from_xml(xml)
+        root_node = c14n_data_model(xml)
 
         # Process to canonical form
         processor = Processor.new(with_comments: with_comments)
         processor.process(root_node)
+      end
+
+      # Canonical XML requires entity references expanded to their
+      # replacement text (REC-xml-c14n11 §2.3). moxml's DOM adapters
+      # preserve non-standard entity references instead — the leptris
+      # adapter rewrites them to in-band `\uFFFC<key>name;` markers
+      # before parsing (Moxml::Entity), and its `:keep` mode leaves
+      # EntityReference nodes — so the record stream and wrapper walk
+      # see marker text or an unexpanded reference, not the text. The
+      # SAX builder is the canon-owned parse that sees the engine's
+      # expanded character data (the same parse the streaming digest
+      # lane rides): route documents carrying non-standard entity
+      # references through it. Documents without them keep the DOM
+      # path.
+      def self.c14n_data_model(xml)
+        normalized = DataModel.normalize_encoding(xml)
+        if entity_references?(normalized)
+          SaxBuilder.parse(normalized)
+        else
+          DataModel.from_xml(normalized)
+        end
+      end
+
+      # True when the document carries a non-standard named entity
+      # reference (`&name;`, other than the five XML predefined
+      # entities) somewhere — the condition under which moxml's
+      # marker pipeline rewrites the source. Moxml's own predicate is
+      # the single source of truth so the routing matches the
+      # preprocessing exactly; numeric character references and the
+      # predefined entities never trigger it.
+      def self.entity_references?(xml)
+        return false unless xml.is_a?(String)
+        return false unless xml.valid_encoding?
+
+        Moxml::Entity.nonstandard_entity?(xml)
+      rescue EncodingError
+        false
       end
 
       # leptris' C-side C14N 1.1 — 23x faster than the Ruby processor
@@ -43,6 +80,15 @@ module Canon
         return nil unless Canon::XmlBackend.moxml? &&
           Canon::XmlParsing.moxml_adapter_name == :leptris
         return nil unless native_c14n_available?
+
+        # Entity-bearing documents route to the Ruby processor: the
+        # native lane parses through moxml, whose entity-marker
+        # preprocessing leaves `\uFFFC<key>name;` markers in the
+        # native tree that the C canonicalizer serializes
+        # (canon#428). The Ruby lane's SAX-builder parse sees the
+        # engine's expanded character data — the same parse the
+        # streaming digest lane rides — so the lanes agree.
+        return nil if entity_references?(xml)
 
         validate_relative_namespaces!(xml)
 
@@ -127,7 +173,7 @@ module Canon
       # @param with_comments [Boolean] Include comments in canonical form
       # @return [String] Canonical form in UTF-8
       def self.canonicalize_subset(xml, xpath, with_comments: false)
-        root_node = DataModel.from_xml(xml)
+        root_node = c14n_data_model(xml)
 
         # Evaluate XPath and mark the node-set (the C14N marking law:
         # matched nodes and their descendants; the root always rides)

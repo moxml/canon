@@ -24,6 +24,17 @@ raise `Canon::Error` on both lanes.
 One guard routes a document to the Ruby processor: document-level PIs
 (native serializes them in REC 2.1 document order, the Ruby lane's
 order is root-first — the W3C 3.1 example rides the native lane).
+Documents carrying non-standard entity references (`&name;` other
+than the five XML predefined entities) also take the Ruby processor:
+REC xml-c14n11 §2.3 replaces entity references with their replacement
+text, and the SAX builder's parse (`SaxBuilder`) sees the engine's
+expanded character data — the same parse the streaming digest lane
+rides — whereas moxml's DOM adapters preserve entity references (the
+leptris adapter rewrites them to in-band `\uFFFC<key>name;` markers
+before parsing), which the native C14N serializer would render and
+the record-stream walk would drop. Entity references in text and
+attribute values expand identically on the native and Ruby lanes and
+in the streaming digest writer.
 
 An explicit empty default-namespace declaration (`xmlns=""`) follows
 the XPath data model (XPath 1.0 §5.4): there is no namespace node for
