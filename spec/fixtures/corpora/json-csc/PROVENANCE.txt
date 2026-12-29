@@ -1,0 +1,30 @@
+Provenance of the json-csc corpus
+=================================
+
+RFC 8785 (JSON Canonicalization Scheme, JCS) reference test vectors
+from the cyberphone/json-canonicalization repository:
+
+  testdata/input/*.json   (arrays, french, structures, unicode,
+                           values, weird)
+  testdata/output/*.json  (the expected canonical bytes for each input)
+  testdata/outhex/*.txt   (the same expected output in space-separated
+                           hexadecimal byte notation)
+
+Source: https://github.com/cyberphone/json-canonicalization, commit
+32a48195b9b20fe67b1795e39e4509f14d860b45 (2026-10-11), fetched
+2026-12-30. The upstream LICENSE (Apache License 2.0 notice, Copyright
+2018 Anders Rundgren) is vendored verbatim as Copyright alongside.
+
+The six name pairs are the complete testdata/input and testdata/output
+set at that commit; the upstream harnesses iterate testdata/input and
+look up the matching file name in testdata/output. All six inputs are
+valid I-JSON documents (some carry a trailing newline as insignificant
+whitespace); the expected outputs are the exact canonical bytes and
+carry no trailing newline. outhex/ is the same expected output
+expressed in hexadecimal byte notation and is cross-checked against
+output/ by the gate (spec/canon/corpora/json_csc_spec.rb).
+
+The ES6 number serialization test file (es6testfile100m.txt.gz, 100
+million values, published as a separate release asset) is not
+vendored; the values vector and spec/canon/json/jcs_spec.rb cover the
+ECMA-262 Number::toString boundary cases.
