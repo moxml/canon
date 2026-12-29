@@ -321,10 +321,12 @@ module Canon
           end
 
           # Check if nodes should be excluded
-          return Comparison::EQUIVALENT if node_excluded?(n1, opts) &&
-            node_excluded?(n2, opts)
+          excluded1 = node_excluded?(n1, opts)
+          excluded2 = node_excluded?(n2, opts)
 
-          if node_excluded?(n1, opts) || node_excluded?(n2, opts)
+          return Comparison::EQUIVALENT if excluded1 && excluded2
+
+          if excluded1 || excluded2
             add_difference(n1, n2, Comparison::MISSING_NODE,
                            Comparison::MISSING_NODE, :text_content, opts, differences)
             return Comparison::MISSING_NODE
@@ -368,6 +370,13 @@ module Canon
         # @param node2 [Object] Second node
         # @return [Boolean] true if exactly one node is a comment
         def comment_vs_non_comment_comparison?(node1, node2)
+          # For Canon nodes the comment test is purely node_type: the
+          # backend type dispatch (and its check_children branch) never
+          # matches a Canon::Xml::Node. XOR is exact and O(1).
+          if node1.is_a?(Canon::Xml::Node) && node2.is_a?(Canon::Xml::Node)
+            return (node1.node_type == :comment) ^ (node2.node_type == :comment)
+          end
+
           node1_comment = XmlNodeComparison
             .comment_node?(node1, check_children: true)
           node2_comment = XmlNodeComparison
@@ -450,6 +459,13 @@ module Canon
           text1 = node_text(n1)
           text2 = node_text(n2)
 
+          # Identical text satisfies every behavior (:ignore always
+          # matches, :normalize short-circuits equal strings, :strict is
+          # equality) and the whitespace-sensitive override only
+          # tightens toward :strict. No difference is recorded for equal
+          # text under any behavior.
+          return Comparison::EQUIVALENT if text1 == text2
+
           # Use match options
           match_opts = opts[:match_opts]
           behavior = match_opts[:text_content]
@@ -460,9 +476,6 @@ module Canon
           if sensitive_element
             behavior = :strict
           end
-
-          # Check if raw content differs
-          raw_differs = text1 != text2
 
           # Check if matches according to behavior
           whitespace_type = match_opts[:whitespace_type] || :strict
@@ -491,8 +504,9 @@ module Canon
           dimension = :text_content
 
           # Create DiffNode in verbose mode when raw content differs
-          # This ensures informative diffs are created even for :ignore/:normalize
-          if raw_differs && opts[:verbose]
+          # (reaching here means the raw text differs). This ensures
+          # informative diffs are created even for :ignore/:normalize
+          if opts[:verbose]
             add_difference(n1, n2, Comparison::UNEQUAL_TEXT_CONTENTS,
                            Comparison::UNEQUAL_TEXT_CONTENTS, dimension,
                            opts, differences)
@@ -510,6 +524,11 @@ module Canon
         # For :collapse classification, whitespace differences ARE acceptable
         # (they are detected as formatting-only by DiffClassifier).
         def should_preserve_whitespace_strictly?(n1, n2, opts)
+          # With no whitespace-element list configured the classification
+          # is :strip for every element — skip the per-node walk.
+          return false unless WhitespaceSensitivity
+            .whitespace_elements_configured?(opts[:match_opts])
+
           # Check both n1 and n2 - if either is in a preserve whitespace element, preserve strictly
           [n1, n2].each do |node|
             next unless Canon::XmlParsing.xml_node?(node) || node.is_a?(Canon::Xml::Node)

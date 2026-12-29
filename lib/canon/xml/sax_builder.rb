@@ -26,6 +26,11 @@ module Canon
       # consumers only iterate them.
       NO_NAMESPACE_DECLS = [].freeze
       EMPTY_NS_HASH = {}.freeze
+      # Initial in-scope namespace bindings: the xml namespace is prebound
+      # at the base (XML Namespaces 3). Shared frozen so the identity-keyed
+      # namespace-node cache in Canon::Xml::Context hits across parses
+      # instead of building one NamespaceNode array per document.
+      INITIAL_NAMESPACES = { "xml" => "http://www.w3.org/XML/1998/namespace" }.freeze
       # Parse XML string and return Canon::Xml::Node tree
       #
       # @param xml_string [String] XML content to parse
@@ -287,10 +292,13 @@ strip_doctype: false)
       # Reorder root children so document element comes first
       # followed by PIs and comments (outside document element)
       def reorder_children(root)
-        doc_element = root.children.find { |c| c.node_type == :element }
+        children = root.children
+        return if children.length <= 1
+
+        doc_element = children.find { |c| c.node_type == :element }
         return unless doc_element
 
-        other_children = root.children.reject { |c| c.node_type == :element }
+        other_children = children.reject { |c| c.node_type == :element }
         root.children = [doc_element] + other_children
       end
 
@@ -300,9 +308,7 @@ strip_doctype: false)
       #
       # @return [Hash] Namespace prefix => URI mapping
       def build_initial_namespaces
-        {
-          "xml" => "http://www.w3.org/XML/1998/namespace",
-        }
+        INITIAL_NAMESPACES
       end
 
       # Build namespace hash from declarations array

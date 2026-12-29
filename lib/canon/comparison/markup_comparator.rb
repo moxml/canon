@@ -11,6 +11,11 @@ module Canon
     # Format-specific comparators (XmlComparator, HtmlComparator)
     # inherit from this class and add format-specific behavior.
     class MarkupComparator
+      # HTML format spellings (comment/whitespace filtering rules apply).
+      HTML_FORMATS = %i[html html4 html5].freeze
+      # Node kinds that the exclusion rules can act on.
+      EXCLUDABLE_KINDS = %i[text comment].freeze
+
       class << self
         # Add a difference to the differences array.
         #
@@ -80,8 +85,21 @@ module Canon
           return false if node.nil?
 
           return true if opts[:ignore_nodes]&.include?(node)
-          return true if opts[:ignore_comments] && comment_node?(node)
-          return true if opts[:ignore_text_nodes] && text_node?(node)
+
+          # Type dispatch: only text and comment nodes can be excluded by
+          # the rules below. Canon nodes answer their kind directly;
+          # elements, root, PIs and CDATA are never excluded.
+          canon = node.is_a?(Canon::Xml::Node)
+          if canon
+            kind = node.node_type
+            return false unless EXCLUDABLE_KINDS.include?(kind)
+          end
+
+          is_comment = canon ? kind == :comment : comment_node?(node)
+          return true if opts[:ignore_comments] && is_comment
+
+          is_text = canon ? kind == :text : text_node?(node)
+          return true if opts[:ignore_text_nodes] && is_text
 
           # Check match options
           match_opts = opts[:match_opts]
@@ -91,22 +109,21 @@ module Canon
           # HTML: Filter comments to avoid spurious differences from zip pairing
           #       BUT only when not in verbose mode (verbose needs differences recorded)
           # XML: Don't filter comments (allow informative differences to be recorded)
-          if match_opts[:comments] == :ignore && comment_node?(node)
+          if match_opts[:comments] == :ignore && is_comment
             # In verbose mode, don't filter comments - we want to record the differences
             return false if opts[:verbose]
 
             # Only filter comments for HTML, not XML (when not verbose)
-            format = opts[:format] || match_opts[:format]
-            if %i[html html4 html5].include?(format)
-              return true
-            end
+            return true if html_format?(opts[:format] || match_opts[:format])
           end
 
           # Strip whitespace-only text nodes based on parent element configuration.
           # Use preserve_whitespace_elements / strip_whitespace_elements to control.
           # Blacklist (strip) > preserve > collapse > format defaults.
-          return false unless text_node?(node) && node.parent
-          return false unless MatchOptions.whitespace_only?(node_text(node))
+          return false unless is_text && node.parent
+
+          text = node_text(node)
+          return false unless MatchOptions.whitespace_only?(text)
 
           # NBSP (U+00A0) is never insignificant whitespace —
           # it always renders as a visible non-breaking space.
@@ -114,14 +131,14 @@ module Canon
           # For XML with whitespace_type: :strict: preserve NBSP nodes so
           # different Unicode whitespace types remain distinguishable.
           format = opts[:format] || match_opts[:format]
+          html = html_format?(format)
           whitespace_type = match_opts[:whitespace_type] || :strict
-          if (%i[html html4
-                 html5].include?(format) || whitespace_type == :strict) && WhitespaceSensitivity.contains_nbsp?(node_text(node))
+          if (html || whitespace_type == :strict) &&
+              WhitespaceSensitivity.contains_nbsp?(text)
             return false
           end
 
-          if %i[html html4
-                html5].include?(format) && WhitespaceSensitivity.inline_whitespace_significant?(node)
+          if html && WhitespaceSensitivity.inline_whitespace_significant?(node)
             # Whitespace between inline element siblings is semantically
             # significant (renders as a visible gap) and must not be stripped.
             return false
@@ -139,10 +156,15 @@ module Canon
           # :preserve elements are always left unchanged.
           if match_opts[:_pretty_print_side_active]
             ws_class = WhitespaceSensitivity.classify_text_node(node, opts)
-            return true if ws_class == :collapse && node_text(node).start_with?("\n")
+            return true if ws_class == :collapse && text.start_with?("\n")
           end
 
           false
+        end
+
+        # HTML format predicate for the whitespace/comment filtering rules.
+        def html_format?(format)
+          HTML_FORMATS.include?(format)
         end
 
         # Check if two nodes are the same type

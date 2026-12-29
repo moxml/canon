@@ -80,6 +80,10 @@ module Canon
       # so this driver recombines them as inline "xmlns"/"xmlns:prefix"
       # pairs to match the builder's engine-neutral protocol.
       class MoxmlDriver < Moxml::SAX::Handler
+        # Shared empty attribute list for the attribute-less, declaration-less
+        # element fast path.
+        NO_ATTRIBUTES = [].freeze
+
         # Drive a builder that implements the leptris SAX callback
         # protocol directly (Canon::Xml::Sax::DirectHandler): the
         # parser calls the builder without a bridge. Parse errors
@@ -111,6 +115,11 @@ module Canon
         end
 
         def on_start_element(name, attributes = {}, namespaces = {})
+          if attributes.empty? && namespaces.empty?
+            @builder.start_element(name, NO_ATTRIBUTES)
+            return
+          end
+
           attrs = attributes.to_a
           namespaces.each do |prefix, uri|
             attrs << if prefix.nil? || prefix.empty?

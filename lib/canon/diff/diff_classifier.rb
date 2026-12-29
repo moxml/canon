@@ -37,7 +37,8 @@ module Canon
         # EXCEPTION: If the text node is inside a whitespace-sensitive element
         # (:preserve or :collapse), don't dismiss as serialization formatting
         # because whitespace presence is meaningful in those elements.
-        if !inside_whitespace_sensitive_element?(diff_node) &&
+        if diff_node.dimension == :text_content &&
+            !inside_whitespace_sensitive_element?(diff_node) &&
             XmlSerializationFormatter.serialization_formatting?(diff_node)
           diff_node.formatting = true
           diff_node.normative = false
