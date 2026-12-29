@@ -24,76 +24,119 @@ module Canon
     # start_element(name, attrs), end_element(name), characters(text),
     # cdata(text), comment(text), processing_instruction(name, data),
     # error(message).
+    #
+    # Bytes are assembled in a fixed-size write buffer and handed to
+    # the sink in large chunks: the sink's per-call bookkeeping and
+    # method dispatch is the streaming writer's single largest cost on
+    # a many-small-events document, and one buffered chunk per 64 KB
+    # costs the same bounded memory as the sink's own buffer.
     class C14nStream
+      include Canon::Xml::Sax::DirectHandler
+
       XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace"
       INITIAL_SCOPE = { "xml" => XML_NAMESPACE }.freeze
       WHITESPACE_ONLY = Canon::Xml::WhitespacePolicy::STRIP_ONLY
       ATTRIBUTE_WHITESPACE = /[\t\n\r]/
+      ATTRIBUTE_ESCAPABLE = /[&<"\t\n\r]/
+      TEXT_ESCAPABLE = Canon::Xml::CharacterEncoder::TEXT_ESCAPABLE
       URI_SCHEME = %r{\A[a-zA-Z][a-zA-Z0-9+.-]*:}
       LEADING_WHITESPACE = /\A[ \t\r\n]+/
+      WRITE_BUFFER = 65_536
+      SPACE = 0x20
 
       def initialize(sink)
         @sink = sink
         @encoder = Canon::Xml::CharacterEncoder.new
-        @scopes = [INITIAL_SCOPE]
+        @scope = INITIAL_SCOPE
+        @scope_depth = 0
+        @scope_stack = []
         @depth = 0
         @root_seen = false
         @errors = []
         @fatal_error = nil
-        @pending_text = nil
-        @writing_text = false
+        @text = nil
+        @out = +""
+        @regular_attrs = []
+        @output_started = false
       end
 
       def start_element(name, attributes = [])
         return if @fatal_error
 
-        close_text_node
-        if attributes.empty?
-          @scopes.push(@scopes.last)
-          before_root_element
-          @depth += 1
-          @sink << "<" << name << ">"
-          return
+        @text = nil
+        out = @out
+        if !@root_seen && @depth.zero?
+          out << "\n" if @output_started
+          @root_seen = true
+          @output_started = true
         end
-
-        inherited = @scopes.last
-        declarations, regular = split_attributes(attributes)
-        scope = inherited
-        rendered = nil
-        if declarations
-          declarations.each_value { |uri| validate_namespace!(uri) }
-          scope = inherited.merge(declarations)
-          rendered = render_namespaces(declarations, inherited)
-        end
-        @scopes.push(scope)
-        before_root_element
         @depth += 1
-        @sink << open_tag(name, rendered, regular, scope)
-      end
-
-      # A document-level processing instruction before the document
-      # element is separated from it by LF (the native C14N lane's
-      # document-order rendering).
-      def before_root_element
-        return unless @depth.zero? && !@root_seen
-
-        @sink << "\n" if @sink.bytes.positive?
-        @root_seen = true
+        if attributes.empty?
+          out << "<" << name << ">"
+        else
+          write_attributed_tag(out, name, attributes)
+        end
+        if out.bytesize >= WRITE_BUFFER
+          @sink << out
+          out.clear
+        end
       end
 
       def end_element(name)
         return if @fatal_error
 
-        close_text_node
+        @text = nil
+        if @scope_depth == @depth
+          @scope_depth, @scope = @scope_stack.pop
+        end
         @depth -= 1
-        @scopes.pop
-        @sink << "</#{name}>"
+        out = @out
+        out << "</" << name << ">"
+        if out.bytesize >= WRITE_BUFFER
+          @sink << out
+          out.clear
+        end
       end
 
+      # Text-node state machine: a text node begins with the first
+      # character-data event after markup and ends at the next markup
+      # event. While the node is whitespace-only it stays pending (and
+      # is dropped if it never gains content); the first non-blank
+      # chunk flushes the pending prefix and everything after writes
+      # through. Document-level text is never output.
+      #
+      # @text holds the whole state in one variable: nil (closed),
+      # true (writing through) or the pending whitespace buffer.
       def characters(text)
         return if @fatal_error
+        return if text.nil? || text.empty? || @depth.zero?
 
-        append_text(text)
+        out = @out
+        state = @text
+        if state.nil?
+          byte = text.getbyte(0)
+          if byte <= SPACE && text.match?(WHITESPACE_ONLY)
+            @text = text.dup
+            return
+          end
+          @text = true
+          out << (text.match?(TEXT_ESCAPABLE) ? @encoder.encode_text(text) : text)
+        elsif state == true
+          out << (text.match?(TEXT_ESCAPABLE) ? @encoder.encode_text(text) : text)
+        else
+          byte = text.getbyte(0)
+          if byte <= SPACE && text.match?(WHITESPACE_ONLY)
+            state << text
+            return
+          end
+          @text = true
+          state << text
+          out << @encoder.encode_text(state)
+        end
+        if out.bytesize >= WRITE_BUFFER
+          @sink << out
+          out.clear
+        end
       end
 
       def cdata(text)
@@ -102,9 +145,9 @@ module Canon
         # CDATA is its own character-data node boundary: the in-memory
         # lanes (record stream and libxml2 alike) drop a whitespace-only
         # CDATA section without merging it into the neighbouring text.
-        close_text_node
-        append_text(text)
-        close_text_node
+        @text = nil
+        characters(text)
+        @text = nil
       end
 
       # Comments are excluded from the digest's canonical form
@@ -112,25 +155,35 @@ module Canon
       def comment(_text)
         return if @fatal_error
 
-        close_text_node
+        @text = nil
       end
 
       def processing_instruction(name, data)
         return if @fatal_error
 
-        close_text_node
+        @text = nil
         payload = data.to_s.sub(LEADING_WHITESPACE, "")
-        out = +""
-        out << "\n" if @depth.zero? && @sink.bytes.positive?
+        out = @out
+        if @depth.zero?
+          out << "\n" if @output_started
+          @output_started = true
+        end
         out << "<?" << name
         out << " " << payload unless payload.empty?
         out << "?>"
-        @sink << out
+        if out.bytesize >= WRITE_BUFFER
+          @sink << out
+          out.clear
+        end
       end
 
-      def error(message)
+      # The leptris SAX error callback carries source position; the
+      # engine-neutral protocol's error(message) is the first argument.
+      def error(message, _line = 0, _column = 0)
         @errors << message.to_s
       end
+
+      alias cdata_block cdata
 
       def warning(_message); end
 
@@ -141,28 +194,22 @@ module Canon
           raise Canon::ValidationError.new(@errors.first, format: :xml)
         end
 
+        flush_output
         nil
       end
 
       def hexdigest
+        flush_output
         @sink.hexdigest
       end
 
       private
 
-      def split_attributes(attributes)
-        declarations = nil
-        regular = nil
-        attributes.each do |attr_name, value|
-          if attr_name == "xmlns"
-            (declarations ||= {})[""] = value
-          elsif attr_name.start_with?("xmlns:")
-            (declarations ||= {})[attr_name[6..]] = value
-          else
-            (regular ||= []) << [attr_name, value]
-          end
-        end
-        [declarations, regular]
+      def flush_output
+        return if @out.empty?
+
+        @sink << @out
+        @out.clear
       end
 
       # Recorded, not raised: an exception thrown inside a native FFI
@@ -202,39 +249,130 @@ module Canon
         entries
       end
 
-      def open_tag(name, rendered, regular, scope)
-        out = +"<" << name
+      # An element carrying attributes: split namespace declarations
+      # from the regular attributes, open the element's namespace
+      # scope, and render the tag — declarations first in prefix order,
+      # then the attribute axis sorted by (namespace URI, local name)
+      # with document order as the tiebreak (two prefixes for one URI
+      # are invalid XML but libxml2 keeps both, in order). Unprefixed
+      # attributes carry the empty namespace URI, so the common
+      # all-unprefixed, already-sorted case emits in one pass without
+      # building or sorting entries.
+      def write_attributed_tag(out, name, attributes)
+        inherited = @scope
+        declarations = nil
+        regular = @regular_attrs
+        regular.clear
+        plain = true
+        sorted = true
+        previous = nil
+        attributes.each do |pair|
+          attr_name = pair[0]
+          if attr_name.start_with?("xmlns") &&
+              (attr_name.bytesize == 5 || attr_name.getbyte(5) == 58)
+            if attr_name.bytesize == 5
+              (declarations ||= {})[""] = pair[1]
+            else
+              (declarations ||= {})[attr_name[6..]] = pair[1]
+            end
+          else
+            if plain
+              if attr_name.index(":")
+                plain = false
+              else
+                sorted = false if previous && attr_name < previous
+                previous = attr_name
+              end
+            end
+            regular << pair
+          end
+        end
+        scope = inherited
+        rendered = nil
+        if declarations
+          declarations.each_value { |uri| validate_namespace!(uri) }
+          @scope_stack << [@scope_depth, inherited]
+          @scope_depth = @depth
+          scope = inherited.merge(declarations)
+          @scope = scope
+          rendered = render_namespaces(declarations, inherited)
+        end
+        out << "<" << name
         rendered&.each do |prefix_text, uri|
           out << " " << prefix_text << '="' <<
             @encoder.encode_attribute(uri) << '"'
         end
-        if regular
-          out << formatted_attributes(regular, scope)
+        if plain
+          if sorted
+            emit_attributes(out, regular)
+          else
+            emit_attributes(out, sort_plain_attributes(regular))
+          end
+        else
+          emit_namespaced_attributes(out, regular, scope)
         end
         out << ">"
       end
 
-      # Attribute axis: sort by (namespace URI, local name) with
-      # document order as the tiebreak (two prefixes for one URI are
-      # invalid XML but libxml2 keeps both, in order).
-      def formatted_attributes(regular, scope)
-        entries = regular.each_with_index.map do |(attr_name, value), index|
+      # Insertion sort by name — stable (equal names keep document
+      # order) and allocation-free beyond the duplicated array; the
+      # attribute axis of a real element is a handful of names.
+      def sort_plain_attributes(regular)
+        sorted = regular.dup
+        index = 1
+        while index < sorted.size
+          current = sorted[index]
+          cursor = index - 1
+          while cursor >= 0 && sorted[cursor][0] > current[0]
+            sorted[cursor + 1] = sorted[cursor]
+            cursor -= 1
+          end
+          sorted[cursor + 1] = current
+          index += 1
+        end
+        sorted
+      end
+
+      def emit_attributes(out, pairs)
+        pairs.each do |pair|
+          attr_name = pair[0]
+          value = pair[1].to_s
+          out << " " << attr_name << '="'
+          out << if value.match?(ATTRIBUTE_ESCAPABLE)
+                   @encoder.encode_attribute(
+                     normalize_attribute_whitespace(value),
+                   )
+                 else
+                   value
+                 end
+          out << '"'
+        end
+      end
+
+      def emit_namespaced_attributes(out, regular, scope)
+        entries = regular.each_with_index.map do |pair, index|
+          attr_name = pair[0]
           colon = attr_name.index(":")
           if colon
             uri = scope[attr_name[0...colon]].to_s
-            [uri, attr_name[(colon + 1)..], index, attr_name, value]
+            [uri, attr_name[(colon + 1)..], index, attr_name, pair[1]]
           else
-            ["", attr_name, index, attr_name, value]
+            ["", attr_name, index, attr_name, pair[1]]
           end
         end
         entries.sort_by! { |uri, local, index, _, _| [uri, local, index] }
-        out = +""
         entries.each do |_, _, _, attr_name, value|
-          out << " " << attr_name << '="' <<
-            @encoder.encode_attribute(normalize_attribute_whitespace(value.to_s)) <<
-            '"'
+          value = value.to_s
+          out << " " << attr_name << '="'
+          out << if value.match?(ATTRIBUTE_ESCAPABLE)
+                   @encoder.encode_attribute(
+                     normalize_attribute_whitespace(value),
+                   )
+                 else
+                   value
+                 end
+          out << '"'
         end
-        out
       end
 
       # XML 1.0 §3.3.3 attribute-value normalization: literal
@@ -247,35 +385,6 @@ module Canon
         return value unless value.match?(ATTRIBUTE_WHITESPACE)
 
         value.tr("\t\n\r", "   ")
-      end
-
-      # Text-node state machine: a text node begins with the first
-      # character-data event after markup and ends at the next markup
-      # event. While the node is whitespace-only it stays pending (and
-      # is dropped if it never gains content); the first non-blank
-      # chunk flushes the pending prefix and everything after writes
-      # through. Document-level text is never output.
-      def append_text(text)
-        return if text.nil? || text.empty? || @depth.zero?
-
-        if @writing_text
-          @sink << @encoder.encode_text(text)
-        elsif text.match?(WHITESPACE_ONLY)
-          (@pending_text ||= +"") << text
-        elsif @pending_text
-          @writing_text = true
-          combined = @pending_text + text
-          @pending_text = nil
-          @sink << @encoder.encode_text(combined)
-        else
-          @writing_text = true
-          @sink << @encoder.encode_text(text)
-        end
-      end
-
-      def close_text_node
-        @pending_text = nil
-        @writing_text = false
       end
     end
   end
