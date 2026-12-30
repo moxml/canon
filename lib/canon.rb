@@ -14,6 +14,7 @@ module Canon
   autoload :DiffFormatter, "canon/diff_formatter"
   autoload :Digest, "canon/digest"
   autoload :Json, "canon/json"
+  autoload :Native, "canon/native"
   autoload :Patch, "canon/patch"
 
   SUPPORTED_FORMATS = %i[xml yaml json html html4 html5 string].freeze

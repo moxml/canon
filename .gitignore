@@ -26,3 +26,9 @@ _site
 .lycheecache
 
 /target/
+
+# Native Rust extension build outputs (magnus 0.9.5 engine)
+/ext/canon_native/target/
+/lib/canon/native/*.bundle
+/lib/canon/native/*.so
+/lib/canon/native/*.dll
