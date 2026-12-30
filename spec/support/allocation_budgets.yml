@@ -15,11 +15,16 @@
 # Re-baseline with CANON_BUDGET_UPDATE=1 bundle exec rspec
 # spec/canon/allocation_budgets_spec.rb (after verifying the delta
 # is intentional and updating the entry's comment).
-format_xml: 50
+# moxml 0.6.90 parse-front allocations (catalog option scrubbing,
+# StrictWF admission probe, document source assignment) add 4
+# objects per parse on the reference lane: format_xml 54, parse_xml
+# 36 observed, re-baselined with ~10% headroom.
+# re-baselined 2026-12-31: format_xml: 50 -> 60; parse_xml: 32 -> 40
+format_xml: 60
 format_json: 50
 format_yaml: 152
 format_html: 237
-parse_xml: 32
+parse_xml: 40
 equiv_xml: 507
 equiv_json: 74
 equiv_yaml: 105

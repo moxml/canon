@@ -54,6 +54,11 @@ require "yaml"
 # * duplicate expanded-name attributes (namespaces/err_9.xml — Windows
 #   native lane only): the invalid document's equal (URI, local) sort
 #   keys tie-break differently under the Windows libc qsort.
+# * duplicate expanded-name attributes (namespaces/err_9.xml — native
+#   lane since moxml 0.6.90): moxml's StrictWF strict-parse
+#   pre-validator rejects the Namespaces-WF violation, so the native
+#   C14N lane falls back to the Ruby processor and reports the same
+#   recovery shape as the ruby_moxml lane (one of the two attributes).
 # * document-level PI ordering (ruby lanes: c14n/example-1, pi2): the
 #   Ruby processor renders the document element first.
 # * undeclared entity (undeclared-entity.xml): libxml2 renders a
@@ -172,11 +177,28 @@ module StreamDigestParity
   # across libc qsort implementations: for namespaces/err_9.xml (invalid
   # XML — two attributes with the same expanded name) the Windows build
   # emits b:err before a:err where the Unix builds keep document order.
+  # The strict parse may also refuse the document outright (moxml
+  # 0.6.90 StrictWF): the native lane then falls back to the Ruby
+  # processor, whose recovery shape differs from the streaming lane's
+  # on every platform. Probe the fallback so the entry drops when the
+  # engine accepts the document again.
   def xml_ledger(lane)
     ledger = XML_LEDGERS.fetch(lane)
-    return ledger unless lane == :native && Gem.win_platform?
+    return ledger unless lane == :native
 
-    ledger.merge(diff: ledger[:diff] + %w[namespaces/err_9.xml])
+    extra = []
+    extra << "namespaces/err_9.xml" if native_falls_back_on_err_9?
+    extra << "namespaces/err_9.xml" if Gem.win_platform?
+    return ledger if extra.empty?
+
+    ledger.merge(diff: (ledger[:diff] + extra).uniq)
+  end
+
+  def native_falls_back_on_err_9?
+    source = File.read(File.join(XML_ROOT, "namespaces/err_9.xml"))
+    Canon::Xml::C14n.native_canonicalize(source, false).nil?
+  rescue StandardError
+    false
   end
 
   def xml_lane
