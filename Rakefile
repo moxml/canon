@@ -41,4 +41,35 @@ end
 
 Dir.glob("lib/tasks/**/*.rake").each { |r| load r }
 
+namespace :native do
+  desc "Build the magnus 0.9.5 Rust extension and install the shared object"
+  task :build do
+    require "fileutils"
+    require "rbconfig"
+
+    ext_dir = File.expand_path("ext/canon_native", __dir__)
+    Dir.chdir(ext_dir) { sh "cargo", "build", "--release", "--locked" }
+
+    profile_dir = File.join(ext_dir, "target", "release")
+    candidates = %w[dylib so dll].map do |ext|
+      File.join(profile_dir, "libcanon_native.#{ext}")
+    end
+    candidates << File.join(profile_dir, "canon_native.dll")
+    source = candidates.find { |path| File.file?(path) }
+    abort "native:build: built library not found under #{profile_dir}" unless source
+
+    dest_dir = File.expand_path("lib/canon/native", __dir__)
+    FileUtils.mkdir_p(dest_dir)
+    dest = File.join(dest_dir, "canon_native.#{RbConfig::CONFIG['DLEXT']}")
+    FileUtils.cp(source, dest)
+    puts "native:build: installed #{dest}"
+  end
+
+  desc "Run the native extension specs (builds first unless CANON_NATIVE_SKIP_BUILD=1)"
+  task :spec do
+    Rake::Task["native:build"].invoke unless ENV["CANON_NATIVE_SKIP_BUILD"] == "1"
+    sh "bundle exec rspec spec/canon/native_spec.rb spec/canon/native_differential_spec.rb"
+  end
+end
+
 task default: %i[spec rubocop]

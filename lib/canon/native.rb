@@ -1,0 +1,124 @@
+# frozen_string_literal: true
+
+require "rbconfig"
+
+module Canon
+  # The magnus 0.9.5 native Rust engine (canon-rs behind the Canon Ruby
+  # API), mirroring Moxml::Native.
+  #
+  # Loading this file always succeeds: when the compiled extension is
+  # present it is required and defines the module functions; when it is
+  # absent `available?` is false and every entry point raises
+  # NotBuiltError with build instructions. The rest of Canon does not
+  # require this file (it is autoloaded on first reference), so the gem
+  # remains loadable and fully functional on the pure-Ruby implementation
+  # without the extension.
+  #
+  # Native entry points (all take a format as Symbol or String):
+  #
+  #   Canon::Native.version
+  #   Canon::Native.canonical_form(format, content, with_comments: false)
+  #   Canon::Native.canonical_bytes(format, content)
+  #   Canon::Native.canonical_digest(format, content)
+  #   Canon::Native.ruby_canonical_form(format, content)
+  #   Canon::Native.ruby_canonical_digest(format, content)
+  #   Canon::Native.jcs_canonicalize(content)
+  #   Canon::Native.equivalent(format, first, second, profile: "default")
+  #   Canon::Native.diff(format, first, second, profile: "default")
+  module Native
+    # Raised when the native extension was not built or cannot be loaded.
+    class NotBuiltError < StandardError; end
+
+    BUILD_HINT = <<~TEXT.freeze
+      The Canon::Native Rust engine is not built or could not be loaded.
+      Build it from the repository root with:
+
+        bundle exec rake native:build
+
+      (or: cd ext/canon_native && cargo build --release, then copy the
+      resulting shared library to lib/canon/native/canon_native.#{RbConfig::CONFIG['DLEXT']}).
+
+      Alternatively point CANON_NATIVE_LIB at a compiled extension file.
+    TEXT
+
+    # Candidate shared objects: an explicit CANON_NATIVE_LIB override,
+    # otherwise the installed path beside this file followed by the
+    # development Cargo output (only when already named for Ruby's
+    # require).
+    def self.extension_candidates
+      override = ENV.fetch("CANON_NATIVE_LIB", nil)
+      return [override] if override && !override.empty?
+
+      dlext = RbConfig::CONFIG["DLEXT"]
+      release = File.expand_path("../../ext/canon_native/target/release", __dir__)
+      [
+        File.join(__dir__, "native", "canon_native.#{dlext}"),
+        File.join(__dir__, "native", "canon_native.so"),
+        File.join(__dir__, "native", "canon_native.bundle"),
+        File.join(release, "canon_native.#{dlext}"),
+        File.join(release, "canon_native.bundle"),
+      ].uniq
+    end
+
+    # Installed only when no compiled extension was loaded: the
+    # absent-extension surface answers `available? == false` and raises
+    # NotBuiltError with the build instructions on use.
+    def self.install_not_built_fallbacks!
+      class << self
+        def available?
+          false
+        end
+
+        def version
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def canonical_form(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def canonical_bytes(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def canonical_digest(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def ruby_canonical_form(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def ruby_canonical_digest(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def jcs_canonicalize(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def equivalent(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def diff(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+      end
+    end
+  end
+end
+
+native_path = Canon::Native.extension_candidates.find { |path| File.file?(path) }
+loaded = false
+if native_path
+  begin
+    require native_path
+    loaded = true
+  rescue LoadError => e
+    raise Canon::Native::NotBuiltError,
+          "Canon::Native failed to load #{native_path}: #{e.message}\n\n" \
+          "#{Canon::Native::BUILD_HINT}"
+  end
+end
+Canon::Native.install_not_built_fallbacks! unless loaded
