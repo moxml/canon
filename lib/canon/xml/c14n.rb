@@ -40,7 +40,8 @@ module Canon
         # blank runs in one tree pass (WhitespacePolicy.prune_ignorable_blanks):
         # the per-element classification the native lane's `noblanks: true`
         # parse applies (libxml2 areBlanks / libleptris DROP_WS_TEXT — a
-        # blank run survives after text or as an element's only content).
+        # blank run survives after text, as an element's only content, or
+        # under an inherited xml:space="preserve").
         model = if entity_references?(normalized)
                   SaxBuilder.parse(normalized, preserve_whitespace: true)
                 else

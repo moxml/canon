@@ -11,7 +11,8 @@ module Canon
     # dropped under the same per-element classification as the
     # in-memory lanes (libxml2 XML_PARSE_NOBLANKS / libleptris
     # DROP_WS_TEXT: a blank run survives when its element already has a
-    # text child, or when it is the element's only content — see
+    # text child, when it is the element's only content, or while the
+    # element is under an inherited xml:space="preserve" — see
     # #close_text); comments are not rendered; document-level
     # processing instructions are emitted in document order, separated
     # by LF.
@@ -19,14 +20,15 @@ module Canon
     # The whole-document inclusive form is byte-identical to the
     # in-memory C14N 1.1 lane outside the ledgered cases recorded in
     # spec/canon/digest_stream_parity_spec.rb (the subset-only C14N 1.1
-    # rules — xml:base fixup, inherited xml:lang/xml:space, xml:id —
-    # never apply to a whole document; PI payload whitespace arrives
-    # normalized from the SAX seam; the SAX seam cannot tell a literal
-    # attribute newline from one a character reference produced, so
-    # attribute whitespace normalizes either way; the SAX seam cannot
-    # tell a whitespace run a character reference produced from a
-    # literal one, so a character-reference blank run between element
-    # children follows the literal-run rule).
+    # apex-attribute rules — xml:base fixup, inherited xml:lang/xml:space
+    # rendering, xml:id — never apply to a whole document; xml:space is
+    # consulted by the blank-run classification in both lanes; PI
+    # payload whitespace arrives normalized from the SAX seam; the SAX
+    # seam cannot tell a literal attribute newline from one a character
+    # reference produced, so attribute whitespace normalizes either
+    # way; the SAX seam cannot tell a whitespace run a character
+    # reference produced from a literal one, so a character-reference
+    # blank run between element children follows the literal-run rule).
     #
     # SAX events follow the engine-neutral Canon::Xml::Sax protocol:
     # start_element(name, attrs), end_element(name), characters(text),
@@ -61,9 +63,12 @@ module Canon
         @depth = 0
         # Per-open-element whitespace classification state (parallel to
         # the element stack, indexed by depth - 1): whether the element
-        # has a text-node child, and whether it has any child at all.
+        # has a text-node child, whether it has any child at all, and
+        # the effective xml:space preserve state inherited from its
+        # ancestors (until the element's own xml:space sets it).
         @has_text = []
         @has_children = []
+        @space_preserve = []
         @root_seen = false
         @errors = []
         @fatal_error = nil
@@ -89,9 +94,11 @@ module Canon
         @has_text << false
         @has_children << false
         if attributes.empty?
+          @space_preserve << (@space_preserve.last || false)
           out << "<" << name << ">"
         else
           write_attributed_tag(out, name, attributes)
+          @space_preserve << xml_space_preserve(attributes)
         end
         if out.bytesize >= WRITE_BUFFER
           @sink << out
@@ -105,6 +112,7 @@ module Canon
         close_text(true)
         @has_text.pop
         @has_children.pop
+        @space_preserve.pop
         if @scope_depth == @depth
           @scope_depth, @scope = @scope_stack.pop
         end
@@ -243,13 +251,17 @@ module Canon
       # Close the pending character-data node at a markup boundary and
       # classify a whitespace-only run the way the in-memory lanes do
       # (libxml2 XML_PARSE_NOBLANKS's areBlanks heuristic, as
-      # implemented by libleptris DROP_WS_TEXT): the run is dropped
+      # implemented by libleptris DROP_WS_TEXT and
+      # WhitespacePolicy.prune_ignorable_blanks): the run is dropped
       # only while its element is element-only content. It survives
-      # when the element already has a text child (the engine's
-      # mixed-content state), or when the run is the element's only
-      # content and the markup is that element's end tag (a
-      # whitespace-only leaf such as `<spec>\n</spec>`). A run that
-      # became non-blank is already attached and needs no decision.
+      # while the element is under an inherited xml:space="preserve"
+      # (until a descendant sets xml:space="default"), when the element
+      # already has a text child (the engine's mixed-content state), or
+      # when the run is the element's only content and the markup is
+      # that element's end tag (a whitespace-only leaf such as
+      # `<spec>\n</spec>`). A run that became non-blank is already
+      # attached and needs no decision; a run kept under preserve
+      # counts as text for the mixed-content state.
       #
       # @param before_end_tag [Boolean] the markup is the closing tag
       #   of the current element
@@ -260,7 +272,7 @@ module Canon
         return if @depth.zero?
 
         depth = @depth - 1
-        return unless @has_text[depth] ||
+        return unless @space_preserve[depth] || @has_text[depth] ||
           (before_end_tag && !@has_children[depth])
 
         @has_text[depth] = true
@@ -274,6 +286,32 @@ module Canon
 
         @sink << out
         out.clear
+      end
+
+      # Effective xml:space state for the element being opened. Attribute
+      # names arrive lexically prefixed from the SAX transport, so the
+      # binding is resolved through the element's in-scope namespaces
+      # (@scope, already updated with the element's own declarations by
+      # #write_attributed_tag): an xml:space attribute with value
+      # "preserve" forces preservation, "default" ends inherited
+      # preservation, and any other value (or no attribute) inherits the
+      # parent's effective state.
+      def xml_space_preserve(attributes)
+        inherited = @space_preserve.last || false
+        attributes.each do |pair|
+          attr_name = pair[0]
+          colon = attr_name.index(":")
+          next unless colon
+          next unless attr_name[(colon + 1)..] == "space"
+          next unless @scope[attr_name[0...colon]] == XML_NAMESPACE
+
+          value = pair[1].to_s
+          return true if value == "preserve"
+          return false if value == "default"
+
+          return inherited
+        end
+        inherited
       end
 
       # A non-blank chunk attached (or finished) the current text node:
