@@ -16,10 +16,16 @@ libleptris' native C14N 1.1 (`native_canonicalize`, ~23x the Ruby
 processor); `CANON_C14N_BACKEND=ruby` forces the Ruby processor
 (`Processor` + `NamespaceHandler`), which also serves `with_comments:
 true` and every subset request. The native parse runs `noblanks: true`
-and the Ruby parse drops whitespace-only text nodes — the *compact
-bytes* product: two documents differing only in inter-element
-whitespace produce the same canonical form. Relative namespace URIs
-raise `Canon::Error` on both lanes.
+and the Ruby and streaming lanes apply the same per-element blank-run
+classification as the native parse (libxml2 `XML_PARSE_NOBLANKS` /
+libleptris `DROP_WS_TEXT`): a whitespace-only text node is dropped
+only as indentation between elements, and survives when an earlier
+sibling text node exists (mixed content) or when the element's sole
+child is that blank run (a whitespace-only leaf such as
+`<spec>\n</spec>`). Two documents differing only in inter-element
+indentation produce the same canonical form; whitespace the data
+model carries as content is preserved. Relative namespace URIs raise
+`Canon::Error` on both lanes.
 
 One guard routes a document to the Ruby processor: document-level PIs
 (native serializes them in REC 2.1 document order, the Ruby lane's

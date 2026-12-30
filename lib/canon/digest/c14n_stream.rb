@@ -7,9 +7,14 @@ module Canon
     # rendered on the element where it first comes into scope and
     # omitted where it repeats the nearest rendered ancestor's value;
     # attributes sort by (namespace URI, local name); character data
-    # coalesces across parser chunks with whitespace-only text nodes
-    # dropped; comments are not rendered; document-level processing
-    # instructions are emitted in document order, separated by LF.
+    # coalesces across parser chunks; whitespace-only text nodes are
+    # dropped under the same per-element classification as the
+    # in-memory lanes (libxml2 XML_PARSE_NOBLANKS / libleptris
+    # DROP_WS_TEXT: a blank run survives when its element already has a
+    # text child, or when it is the element's only content — see
+    # #close_text); comments are not rendered; document-level
+    # processing instructions are emitted in document order, separated
+    # by LF.
     #
     # The whole-document inclusive form is byte-identical to the
     # in-memory C14N 1.1 lane outside the ledgered cases recorded in
@@ -18,7 +23,10 @@ module Canon
     # never apply to a whole document; PI payload whitespace arrives
     # normalized from the SAX seam; the SAX seam cannot tell a literal
     # attribute newline from one a character reference produced, so
-    # attribute whitespace normalizes either way).
+    # attribute whitespace normalizes either way; the SAX seam cannot
+    # tell a whitespace run a character reference produced from a
+    # literal one, so a character-reference blank run between element
+    # children follows the literal-run rule).
     #
     # SAX events follow the engine-neutral Canon::Xml::Sax protocol:
     # start_element(name, attrs), end_element(name), characters(text),
@@ -51,6 +59,11 @@ module Canon
         @scope_depth = 0
         @scope_stack = []
         @depth = 0
+        # Per-open-element whitespace classification state (parallel to
+        # the element stack, indexed by depth - 1): whether the element
+        # has a text-node child, and whether it has any child at all.
+        @has_text = []
+        @has_children = []
         @root_seen = false
         @errors = []
         @fatal_error = nil
@@ -63,14 +76,18 @@ module Canon
       def start_element(name, attributes = [])
         return if @fatal_error
 
-        @text = nil
+        close_text(false)
         out = @out
         if !@root_seen && @depth.zero?
           out << "\n" if @output_started
           @root_seen = true
           @output_started = true
+        elsif @depth.positive?
+          @has_children[@depth - 1] = true
         end
         @depth += 1
+        @has_text << false
+        @has_children << false
         if attributes.empty?
           out << "<" << name << ">"
         else
@@ -85,7 +102,9 @@ module Canon
       def end_element(name)
         return if @fatal_error
 
-        @text = nil
+        close_text(true)
+        @has_text.pop
+        @has_children.pop
         if @scope_depth == @depth
           @scope_depth, @scope = @scope_stack.pop
         end
@@ -100,10 +119,11 @@ module Canon
 
       # Text-node state machine: a text node begins with the first
       # character-data event after markup and ends at the next markup
-      # event. While the node is whitespace-only it stays pending (and
-      # is dropped if it never gains content); the first non-blank
-      # chunk flushes the pending prefix and everything after writes
-      # through. Document-level text is never output.
+      # event. While the node is whitespace-only it stays pending until
+      # the boundary decides whether it survives (#close_text); the
+      # first non-blank chunk attaches the node (element has a text
+      # child) and flushes the pending prefix, and everything after
+      # writes through. Document-level text is never output.
       #
       # @text holds the whole state in one variable: nil (closed),
       # true (writing through) or the pending whitespace buffer.
@@ -120,6 +140,7 @@ module Canon
             return
           end
           @text = true
+          attach_text
           out << (text.match?(TEXT_ESCAPABLE) ? @encoder.encode_text(text) : text)
         elsif state == true
           out << (text.match?(TEXT_ESCAPABLE) ? @encoder.encode_text(text) : text)
@@ -130,6 +151,7 @@ module Canon
             return
           end
           @text = true
+          attach_text
           state << text
           out << @encoder.encode_text(state)
         end
@@ -139,29 +161,42 @@ module Canon
         end
       end
 
+      # CDATA is its own character-data node: a blank run inside it is
+      # literal content (the in-memory lanes keep a whitespace-only
+      # CDATA section verbatim), and a CDATA child is not a text child
+      # for the blank-run classification (`last_child.text?` is false
+      # in the engine, so a following blank run does not count as
+      # adjacent to text).
       def cdata(text)
         return if @fatal_error
 
-        # CDATA is its own character-data node boundary: the in-memory
-        # lanes (record stream and libxml2 alike) drop a whitespace-only
-        # CDATA section without merging it into the neighbouring text.
-        @text = nil
-        characters(text)
-        @text = nil
+        close_text(false)
+        mark_child
+        return if text.nil? || text.empty? || @depth.zero?
+
+        out = @out
+        out << (text.match?(TEXT_ESCAPABLE) ? @encoder.encode_text(text) : text)
+        if out.bytesize >= WRITE_BUFFER
+          @sink << out
+          out.clear
+        end
       end
 
       # Comments are excluded from the digest's canonical form
-      # (with_comments: false) — the event only closes the text node.
+      # (with_comments: false) — the event closes the text node and is
+      # a child for the blank-run classification.
       def comment(_text)
         return if @fatal_error
 
-        @text = nil
+        close_text(false)
+        mark_child
       end
 
       def processing_instruction(name, data)
         return if @fatal_error
 
-        @text = nil
+        close_text(false)
+        mark_child
         payload = data.to_s.sub(LEADING_WHITESPACE, "")
         out = @out
         if @depth.zero?
@@ -204,6 +239,58 @@ module Canon
       end
 
       private
+
+      # Close the pending character-data node at a markup boundary and
+      # classify a whitespace-only run the way the in-memory lanes do
+      # (libxml2 XML_PARSE_NOBLANKS's areBlanks heuristic, as
+      # implemented by libleptris DROP_WS_TEXT): the run is dropped
+      # only while its element is element-only content. It survives
+      # when the element already has a text child (the engine's
+      # mixed-content state), or when the run is the element's only
+      # content and the markup is that element's end tag (a
+      # whitespace-only leaf such as `<spec>\n</spec>`). A run that
+      # became non-blank is already attached and needs no decision.
+      #
+      # @param before_end_tag [Boolean] the markup is the closing tag
+      #   of the current element
+      def close_text(before_end_tag)
+        state = @text
+        @text = nil
+        return unless state.is_a?(String)
+        return if @depth.zero?
+
+        depth = @depth - 1
+        return unless @has_text[depth] ||
+          (before_end_tag && !@has_children[depth])
+
+        @has_text[depth] = true
+        @has_children[depth] = true
+        out = @out
+        # Whitespace is usually spaces/tabs/newlines; a kept CR (from
+        # `&#xD;`, the only way a literal CR reaches the text lane) must
+        # serialize as the character reference C14N 1.1 §2.3 prescribes.
+        out << (state.match?(TEXT_ESCAPABLE) ? @encoder.encode_text(state) : state)
+        return unless out.bytesize >= WRITE_BUFFER
+
+        @sink << out
+        out.clear
+      end
+
+      # A non-blank chunk attached (or finished) the current text node:
+      # the element now has a text child.
+      def attach_text
+        depth = @depth - 1
+        @has_text[depth] = true
+        @has_children[depth] = true
+      end
+
+      # Mark a non-text child (element, CDATA, comment, PI) on the
+      # open parent element.
+      def mark_child
+        return if @depth.zero?
+
+        @has_children[@depth - 1] = true
+      end
 
       def flush_output
         return if @out.empty?
@@ -268,8 +355,13 @@ module Canon
         previous = nil
         attributes.each do |pair|
           attr_name = pair[0]
+          # A namespace declaration is "xmlns" or "xmlns:" followed by a
+          # non-empty prefix. The malformed name "xmlns:" (empty prefix)
+          # is not a declaration: libxml2 and the Ruby lane keep it as a
+          # literal unprefixed attribute (namespaces/err_1.xml).
           if attr_name.start_with?("xmlns") &&
-              (attr_name.bytesize == 5 || attr_name.getbyte(5) == 58)
+              (attr_name.bytesize == 5 ||
+               (attr_name.bytesize > 6 && attr_name.getbyte(5) == 58))
             if attr_name.bytesize == 5
               (declarations ||= {})[""] = pair[1]
             else
@@ -277,7 +369,8 @@ module Canon
             end
           else
             if plain
-              if attr_name.index(":")
+              colon = attr_name.index(":")
+              if colon && colon < attr_name.bytesize - 1
                 plain = false
               else
                 sorted = false if previous && attr_name < previous

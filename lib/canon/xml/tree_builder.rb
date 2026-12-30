@@ -135,11 +135,12 @@ module Canon
       end
 
       # Build a text node; `keep` comes from WhitespacePolicy (the
-      # caller knows the policy and parent context).
-      def text(content, keep:, original: content)
+      # caller knows the policy and parent context). `cdata` marks a
+      # node parsed from a CDATA section.
+      def text(content, keep:, original: content, cdata: false)
         return nil unless keep
 
-        Nodes::TextNode.new(value: content, original: original)
+        Nodes::TextNode.new(value: content, original: original, cdata: cdata)
       end
 
       def comment(content)

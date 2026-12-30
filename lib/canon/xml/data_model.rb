@@ -210,7 +210,18 @@ inherited_namespaces: nil)
             element.add_child(built) if built
           end
           element
-        when Nokogiri::XML::Text, Nokogiri::XML::CDATA
+        # Nokogiri::XML::CDATA is a Text subclass: the CDATA branch
+        # must precede the Text branch.
+        when Nokogiri::XML::CDATA
+          TreeBuilder::DEFAULT.text(node.content,
+                                    keep: WhitespacePolicy.keep_dom_text?(
+                                      node.content,
+                                      preserve_whitespace: preserve_whitespace,
+                                      element_parent: node.parent.is_a?(Nokogiri::XML::Element),
+                                    ),
+                                    original: node.to_xml,
+                                    cdata: true)
+        when Nokogiri::XML::Text
           TreeBuilder::DEFAULT.text(node.content,
                                     keep: WhitespacePolicy.keep_dom_text?(
                                       node.content,
@@ -314,12 +325,19 @@ preserve_whitespace: false)
                      qname, prefix, namespace_uri, namespaces, attributes,
                      depth, frame_depths, frame_nodes, own_namespaces
                    )
-                 when :text, :cdata
+                 when :text
                    content = text.to_s
                    TreeBuilder::DEFAULT.text(content,
                                              keep: WhitespacePolicy.keep_dom_text?(
                                                content, preserve_whitespace: preserve_whitespace
                                              ))
+                 when :cdata
+                   content = text.to_s
+                   TreeBuilder::DEFAULT.text(content,
+                                             keep: WhitespacePolicy.keep_dom_text?(
+                                               content, preserve_whitespace: preserve_whitespace
+                                             ),
+                                             cdata: true)
                  when :comment
                    TreeBuilder::DEFAULT.comment(text)
                  when :processing_instruction
@@ -406,13 +424,21 @@ inherited_namespaces: nil)
             element.add_child(built) if built
           end
           element
-        when Moxml::Text, Moxml::Cdata
+        when Moxml::Text
           TreeBuilder::DEFAULT.text(node.content,
                                     keep: WhitespacePolicy.keep_dom_text?(
                                       node.content,
                                       preserve_whitespace: preserve_whitespace,
                                       element_parent: node.parent.is_a?(Moxml::Element),
                                     ))
+        when Moxml::Cdata
+          TreeBuilder::DEFAULT.text(node.content,
+                                    keep: WhitespacePolicy.keep_dom_text?(
+                                      node.content,
+                                      preserve_whitespace: preserve_whitespace,
+                                      element_parent: node.parent.is_a?(Moxml::Element),
+                                    ),
+                                    cdata: true)
         when Moxml::Comment
           TreeBuilder::DEFAULT.comment(node.content)
         when Moxml::ProcessingInstruction

@@ -36,11 +36,18 @@ module Canon
       # path.
       def self.c14n_data_model(xml)
         normalized = DataModel.normalize_encoding(xml)
-        if entity_references?(normalized)
-          SaxBuilder.parse(normalized)
-        else
-          DataModel.from_xml(normalized)
-        end
+        # Keep every text node through the parse and drop the ignorable
+        # blank runs in one tree pass (WhitespacePolicy.prune_ignorable_blanks):
+        # the per-element classification the native lane's `noblanks: true`
+        # parse applies (libxml2 areBlanks / libleptris DROP_WS_TEXT — a
+        # blank run survives after text or as an element's only content).
+        model = if entity_references?(normalized)
+                  SaxBuilder.parse(normalized, preserve_whitespace: true)
+                else
+                  DataModel.from_xml(normalized, preserve_whitespace: true)
+                end
+        WhitespacePolicy.prune_ignorable_blanks(model)
+        model
       end
 
       # True when the document carries a non-standard named entity
