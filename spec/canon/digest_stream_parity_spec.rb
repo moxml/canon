@@ -39,12 +39,18 @@ require "yaml"
 # * non-ASCII element name (japancrlf.xml): the leptris streaming SAX
 #   feed refuses it (its string lane accepts it;
 #   leptris/leptris-ruby#801).
-# * PI payload whitespace (c14n/example-1.xml): libxml2 keeps the raw
-#   payload spacing; the SAX event carries it normalized.
-# * libxml2 namespace-prefix quirk (namespaces/err_0, err_8 — native
-#   lane): libxml2's C14N reads an `xmlns…`-prefixed attribute name as
-#   a namespace declaration; the streaming lane treats it as an
-#   attribute.
+# * PI payload whitespace (c14n/example-1.xml): the native lane emits a
+#   trailing LF after the last epilog PI; the streaming writer matches
+#   libxml2 (leading LF only, no trailing LF).
+# * empty CDATA section (emptycdata.xml): the streaming SAX feed emits
+#   no cdata event for `<![CDATA[]]>` (the in-memory lanes keep an
+#   empty CDATA child, which blocks the whitespace-only-leaf rule and
+#   drops the surrounding newlines); the streaming lane sees the two
+#   newlines as one pending text run and keeps it.
+# * libxml2 namespace-prefix quirk (namespaces/err_8 — native lane):
+#   libxml2's C14N reads an `xmlns…`-prefixed attribute name as a
+#   namespace declaration; the streaming lane applies the xml-prefix
+#   fixed binding and omits the rebinding.
 # * duplicate expanded-name attributes (namespaces/err_9.xml — Windows
 #   native lane only): the invalid document's equal (URI, local) sort
 #   keys tie-break differently under the Windows libc qsort.
@@ -65,13 +71,6 @@ require "yaml"
 #   container-tag documents differ: !!omap (J7PZ) and !!set (2XXW).
 #
 # JSON families:
-# * y_number_double_close_to_zero.json: the in-memory strict engine
-#   parses the 78-digit fraction as 0.0; the streaming lane's Float
-#   reads -1e-78 (leptris/yeptris#1962).
-# * i_number_huge_exp.json: the in-memory engine wraps the huge
-#   exponent to 0.0; the streaming lane's Float overflows and rejects
-#   as non-finite — the same rejection the in-memory lane applies to
-#   overflow numbers (leptris/yeptris#1962).
 # * i_structure_500_nested_arrays.json: ledgered dynamically on engine
 #   builds whose nesting guard caps below 500 (the mingw builds refuse
 #   a 500-deep array where the Unix builds accept 999).
@@ -202,31 +201,31 @@ module StreamDigestParity
     native: {
       skip: [],
       diff: %w[boundaries1.xml c14n/example-1.xml c14n/example-4.xml
-               issue655.xml namespaces/err_0.xml namespaces/err_8.xml],
+               emptycdata.xml issue655.xml namespaces/err_8.xml],
       stream_raise: XML_STREAM_RAISE,
       in_memory_raise: [],
     }.freeze,
     ruby_moxml: {
       skip: [],
       diff: %w[boundaries1.xml c14n/example-1.xml c14n/example-4.xml
-               issue655.xml namespaces/err_8.xml namespaces/err_9.xml
-               pi2.xml],
+               emptycdata.xml issue655.xml namespaces/err_8.xml
+               namespaces/err_9.xml pi2.xml],
       stream_raise: XML_STREAM_RAISE,
-      in_memory_raise: %w[namespaces/err_0.xml],
+      in_memory_raise: [],
     }.freeze,
     ruby_nokogiri: {
       skip: [],
       diff: %w[boundaries1.xml c14n/example-1.xml c14n/example-4.xml
-               issue655.xml namespaces/err_1.xml namespaces/err_9.xml
-               pi2.xml],
+               emptycdata.xml issue655.xml namespaces/err_1.xml
+               namespaces/err_9.xml pi2.xml],
       stream_raise: XML_STREAM_RAISE,
       in_memory_raise: [],
     }.freeze,
   }.freeze
 
   JSON_LEDGER = {
-    diff: %w[y_number_double_close_to_zero.json],
-    stream_raise: %w[i_number_huge_exp.json],
+    diff: [],
+    stream_raise: [],
     in_memory_raise: [],
   }.freeze
 

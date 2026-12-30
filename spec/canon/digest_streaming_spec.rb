@@ -238,10 +238,14 @@ RSpec.describe Canon::Digest do
         .to eq('<r a="x y z w"></r>')
     end
 
-    it "drops whitespace-only text and keeps padded text whole" do
-      expect(c14n_bytes("<r>  <x> </x>  </r>")).to eq("<r><x></x></r>")
+    it "classifies whitespace-only text per element like the in-memory lanes" do
+      # Inter-element blanks drop; a whitespace-only leaf keeps its run
+      # (libxml2 XML_PARSE_NOBLANKS / libleptris DROP_WS_TEXT).
+      expect(c14n_bytes("<r>  <x> </x>  </r>")).to eq("<r><x> </x></r>")
       expect(c14n_bytes("<r>  x  </r>")).to eq("<r>  x  </r>")
-      expect(c14n_bytes("<r> <![CDATA[ ]]> </r>")).to eq("<r></r>")
+      # CDATA is literal content: kept even when whitespace-only; the
+      # surrounding blank runs are not adjacent to a text child.
+      expect(c14n_bytes("<r> <![CDATA[ ]]> </r>")).to eq("<r> </r>")
       expect(c14n_bytes("<r><![CDATA[a<b]]>t</r>")).to eq("<r>a&lt;bt</r>")
     end
 

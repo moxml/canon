@@ -209,29 +209,33 @@ strip_doctype: false)
       def characters(string)
         return if string.nil?
 
-        append_text(decode_character_references(string), string)
+        append_text(decode_character_references(string), string, cdata: false)
       end
 
       # Called for CDATA content. CDATA is literal character data:
       # character references inside it are NOT decoded (a literal
       # &#65; stays as written), unlike regular text where they are
       # resolved. Whitespace and adjacency rules match characters so
-      # the two forms of character data build identical trees.
+      # the two forms of character data build identical trees; the
+      # CDATA kind rides the node so the C14N blank-run classification
+      # can tell the two apart (a CDATA section is never a blank run
+      # candidate and does not enter the mixed-content state).
       #
       # @param string [String] CDATA content
       def cdata(string)
         return if string.nil?
 
-        append_text(string, string)
+        append_text(string, string, cdata: true)
       end
 
       # Append character data to the tree: combine with an adjacent
-      # text node if present, else create one (respecting the
-      # whitespace-only skip rules).
+      # text node of the same kind if present, else create one
+      # (respecting the whitespace-only skip rules).
       #
       # @param decoded_string [String] value with character references resolved
       # @param raw_string [String] value as delivered (pre-resolution)
-      def append_text(decoded_string, raw_string)
+      # @param cdata [Boolean] true for a CDATA section
+      def append_text(decoded_string, raw_string, cdata: false)
         parent = @stack.last
 
         # Combine with previous text node if adjacent (SAX can split text content)
@@ -239,7 +243,7 @@ strip_doctype: false)
         # into "foo" and " " callbacks - we need to combine them before deciding
         # whether to skip whitespace
         last_child = parent.children.last
-        if last_child&.node_type == :text
+        if last_child&.node_type == :text && last_child.cdata? == cdata
           # Combine both raw and decoded forms
           last_child.value = last_child.value + decoded_string
           last_child.original = (last_child.original || "") + raw_string
@@ -255,7 +259,9 @@ strip_doctype: false)
                                                       element_parent: parent.node_type == :element)
 
         parent.add_child(
-          TreeBuilder::DEFAULT.text(decoded_string, keep: true, original: raw_string),
+          TreeBuilder::DEFAULT.text(decoded_string, keep: true,
+                                                    original: raw_string,
+                                                    cdata: cdata),
         )
       end
       private :append_text

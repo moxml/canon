@@ -15,14 +15,25 @@ module Canon
           @original = value
         end
 
+        # True when the node came from a CDATA section rather than a
+        # plain text node. Both render identically in C14N, but the
+        # blank-run classification distinguishes them: a CDATA section
+        # is never a whitespace-only run candidate and does not put its
+        # element into the mixed-content state.
+        def cdata?
+          @cdata
+        end
+
         # @param value [String] Decoded text content (entity references resolved)
         # @param original [String, nil] Original text as it appeared in source XML,
         #   with entity references preserved (e.g., "&#x201C;" instead of '"').
         #   If not provided, defaults to value.
-        def initialize(value:, original: nil)
+        # @param cdata [Boolean] True for a CDATA section node.
+        def initialize(value:, original: nil, cdata: false)
           super()
           @value = value
           @original = original || value
+          @cdata = cdata ? true : false
         end
 
         def name

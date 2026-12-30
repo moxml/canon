@@ -56,6 +56,39 @@ element_parent: true)
         !content.match?(SAX_DROPPED)
       end
 
+      # C14N parse rule (libxml2 XML_PARSE_NOBLANKS's areBlanks
+      # heuristic, as libleptris DROP_WS_TEXT implements it): given a
+      # tree built with `preserve_whitespace: true`, drop the
+      # whitespace-only text nodes that are formatting between
+      # elements. A blank text node survives when an earlier sibling is
+      # a text node (the engine's mixed-content state: once character
+      # data has been attached to the element, later blank runs are
+      # content), or when it is the element's only child (a
+      # whitespace-only leaf such as `<spec>\n</spec>`). A CDATA
+      # section is literal content, never a blank-run candidate, and
+      # does not enter the mixed-content state. A blank node dropped
+      # earlier never counts as a child, and `xml:space` is not
+      # consulted — the engine's rule does neither.
+      def prune_ignorable_blanks(node)
+        children = node.children
+        return if children.empty?
+
+        kept = []
+        seen_text = false
+        only_child = children.size == 1
+        children.each do |child|
+          if child.node_type == :text && !child.cdata?
+            blank = child.text_content.match?(SAX_DROPPED)
+            next if blank && !(seen_text || only_child)
+
+            seen_text = true
+          end
+          kept << child
+          prune_ignorable_blanks(child) if child.node_type == :element
+        end
+        node.children = kept if kept.size != children.size
+      end
+
       # HTML conversion rule: whitespace-only text is dropped except in
       # whitespace-sensitive elements (pre/code/textarea/script/style),
       # between inline siblings (semantically significant), and when it
