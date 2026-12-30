@@ -20,9 +20,12 @@ and the Ruby and streaming lanes apply the same per-element blank-run
 classification as the native parse (libxml2 `XML_PARSE_NOBLANKS` /
 libleptris `DROP_WS_TEXT`): a whitespace-only text node is dropped
 only as indentation between elements, and survives when an earlier
-sibling text node exists (mixed content) or when the element's sole
+sibling text node exists (mixed content), when the element's sole
 child is that blank run (a whitespace-only leaf such as
-`<spec>\n</spec>`). Two documents differing only in inter-element
+`<spec>\n</spec>`), or while the element is under an inherited
+`xml:space="preserve"` (inherited from an ancestor until a descendant
+sets `xml:space="default"`; any other value leaves the inherited state
+unchanged). Two documents differing only in inter-element
 indentation produce the same canonical form; whitespace the data
 model carries as content is preserved. Relative namespace URIs raise
 `Canon::Error` on both lanes.

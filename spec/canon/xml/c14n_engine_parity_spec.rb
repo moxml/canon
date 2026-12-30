@@ -1,12 +1,27 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "stringio"
 
 # Native leptris C14N 1.1 vs canon's Ruby processor: byte-identical
 # output is the gate for the native lane in C14n.canonicalize. The
 # lane is DEFAULT since libleptris 1.9.164 (all but one leptris#1015
 # family closed); documents with document-level PIs are guarded back
 # to the Ruby lane inside canonicalize.
+#
+# The xml:space shapes: the blank-run classification honors an
+# inherited xml:space="preserve" until a descendant sets
+# xml:space="default" (libxml2 areBlanks), so the native, Ruby and
+# streaming lanes must agree on them byte-for-byte.
+XML_SPACE_SHAPES = {
+  "xml:space preserve" =>
+    %(<r xml:space="preserve">\n  <a/>\n</r>),
+  "xml:space nested default" =>
+    %(<r xml:space="preserve">\n  <a/>\n  <b xml:space="default">\n    <c/>\n  </b>\n</r>),
+  "xml:space nested override" =>
+    %(<r xml:space="preserve">\n  <a>\n    <b/>\n  </a>\n  <c xml:space="default">\n    <d/>\n  </c>\n</r>),
+}.freeze
+
 CORPUS = {
   "simple doc" => %(<?xml version="1.0"?><root><a>1</a><b>2</b></root>),
   "escapes basic" => %(<r a="&lt;&amp;&quot;">t &amp; u</r>),
@@ -26,7 +41,23 @@ CORPUS = {
   "doc-level comments" => %(<!-- before --><r/><!-- after -->),
   "redundant namespace redeclaration" => %(<root xmlns:a="http://a.com"><child xmlns:a="http://a.com"/></root>),
   "xml namespace omission" => %(<root xmlns:xml="http://www.w3.org/XML/1998/namespace"/>),
+  **XML_SPACE_SHAPES,
 }.freeze
+
+# Records the streaming C14N writer's bytes for the lane-parity
+# assertions (the writer only needs the sink's append interface).
+class C14nParityRecordingSink
+  attr_reader :buffer
+
+  def initialize
+    @buffer = +""
+  end
+
+  def <<(chunk)
+    @buffer << chunk
+    self
+  end
+end
 
 # rubocop:disable-next Style/StringConcatenation -- fixture assembly
 BIG_DOC = '<?xml version="1.0"?><root xmlns="urn:r" xmlns:x="urn:x">' +
@@ -130,6 +161,36 @@ RSpec.describe "C14N engine parity" do
     ensure
       ENV["CANON_C14N_BACKEND"] = old
       Canon::Xml::C14n.reset_native_probe!
+    end
+  end
+
+  describe "xml:space lane parity" do
+    def streaming_canonicalize(xml)
+      sink = C14nParityRecordingSink.new
+      stream = Canon::Digest::C14nStream.new(sink)
+      Canon::Xml::Sax.parse_io(StringIO.new(xml), stream)
+      stream.finish
+      sink.buffer
+    end
+
+    it "keeps blank runs under xml:space=\"preserve\" in the Ruby lane" do
+      expect(ruby_canonicalize(XML_SPACE_SHAPES["xml:space preserve"]))
+        .to eq(%(<r xml:space="preserve">\n  <a></a>\n</r>))
+    end
+
+    it "resets inherited preserve under xml:space=\"default\"" do
+      expect(ruby_canonicalize(XML_SPACE_SHAPES["xml:space nested default"]))
+        .to eq(%(<r xml:space="preserve">\n  <a></a>\n  <b xml:space="default"><c></c></b>\n</r>))
+    end
+
+    XML_SPACE_SHAPES.each do |name, xml|
+      it "agrees across the native, Ruby and streaming lanes for #{name}" do
+        native = Canon::Xml::C14n.native_canonicalize(xml, false)
+        skip "native C14N lane not available" if native.nil?
+
+        expect(native).to eq(ruby_canonicalize(xml))
+        expect(streaming_canonicalize(xml)).to eq(native)
+      end
     end
   end
 end

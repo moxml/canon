@@ -63,15 +63,20 @@ element_parent: true)
       # elements. A blank text node survives when an earlier sibling is
       # a text node (the engine's mixed-content state: once character
       # data has been attached to the element, later blank runs are
-      # content), or when it is the element's only child (a
-      # whitespace-only leaf such as `<spec>\n</spec>`). A CDATA
-      # section is literal content, never a blank-run candidate, and
-      # does not enter the mixed-content state. A blank node dropped
-      # earlier never counts as a child, and `xml:space` is not
-      # consulted — the engine's rule does neither.
-      def prune_ignorable_blanks(node)
+      # content), when it is the element's only child (a
+      # whitespace-only leaf such as `<spec>\n</spec>`), or when the
+      # element is under `xml:space="preserve"` — inherited from an
+      # ancestor until a descendant sets `xml:space="default"` (the
+      # areBlanks xml:space rule). A CDATA section is literal content,
+      # never a blank-run candidate, and does not enter the
+      # mixed-content state. A blank node dropped earlier never counts
+      # as a child; a blank run kept under preserve counts as text for
+      # the mixed-content state.
+      def prune_ignorable_blanks(node, preserve: false)
         children = node.children
         return if children.empty?
+
+        preserve = xml_space_preserve(node, preserve)
 
         kept = []
         seen_text = false
@@ -79,14 +84,34 @@ element_parent: true)
         children.each do |child|
           if child.node_type == :text && !child.cdata?
             blank = child.text_content.match?(SAX_DROPPED)
-            next if blank && !(seen_text || only_child)
+            next if blank && !preserve && !(seen_text || only_child)
 
             seen_text = true
           end
           kept << child
-          prune_ignorable_blanks(child) if child.node_type == :element
+          prune_ignorable_blanks(child, preserve: preserve) if child.node_type == :element
         end
         node.children = kept if kept.size != children.size
+      end
+
+      # Effective xml:space state for +node+: an xml:space attribute on
+      # an element overrides the inherited state ("preserve" true,
+      # "default" false); any other value — or no attribute — inherits.
+      # The document root carries no attributes and inherits. The
+      # attribute is identified by its XML-namespace binding, not its
+      # lexical prefix (the tree's attributes are namespace-resolved).
+      def xml_space_preserve(node, inherited)
+        return inherited unless node.node_type == :element
+
+        node.attribute_nodes.each do |attribute|
+          next unless attribute.xml_attribute? && attribute.name == "space"
+
+          return true if attribute.value == "preserve"
+          return false if attribute.value == "default"
+
+          return inherited
+        end
+        inherited
       end
 
       # HTML conversion rule: whitespace-only text is dropped except in

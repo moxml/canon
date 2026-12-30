@@ -50,4 +50,76 @@ RSpec.describe Canon::Xml::WhitespacePolicy do
       expect(dom_keep?("\r")).to be false
     end
   end
+
+  describe ".prune_ignorable_blanks" do
+    def element_after_prune(xml)
+      root = Canon::Xml::SaxBuilder.parse(xml, preserve_whitespace: true)
+      described_class.prune_ignorable_blanks(root)
+      root.children.find { |child| child.node_type == :element }
+    end
+
+    def child_types(element)
+      element.children.map(&:node_type)
+    end
+
+    it "drops formatting blank runs under the areBlanks rule" do
+      root = element_after_prune("<r>\n  <a/>\n</r>")
+      expect(child_types(root)).to eq([:element])
+    end
+
+    it "keeps blank runs under xml:space=\"preserve\"" do
+      root = element_after_prune(%(<r xml:space="preserve">\n  <a/>\n</r>))
+      expect(child_types(root)).to eq(%i[text element text])
+    end
+
+    it "inherits preserve into descendant elements" do
+      root = element_after_prune(
+        %(<r xml:space="preserve">\n  <a>\n    <b/>\n  </a>\n</r>),
+      )
+      a = root.children.find { |child| child.node_type == :element }
+      expect(child_types(a)).to eq(%i[text element text])
+    end
+
+    it "ends inherited preserve at a descendant xml:space=\"default\"" do
+      root = element_after_prune(
+        %(<r xml:space="preserve">\n  <a/>\n  <b xml:space="default">\n    <c/>\n  </b>\n</r>),
+      )
+      b = root.children.find do |child|
+        child.node_type == :element && child.name == "b"
+      end
+      expect(child_types(root)).to eq(%i[text element text element text])
+      expect(child_types(b)).to eq([:element])
+    end
+
+    it "restores preserve below a default override" do
+      root = element_after_prune(
+        %(<r xml:space="preserve">\n  <b xml:space="default">\n    <c xml:space="preserve">\n      <d/>\n    </c>\n  </b>\n</r>),
+      )
+      b = root.children.find { |child| child.node_type == :element }
+      expect(child_types(b)).to eq([:element])
+      c = b.children.first
+      expect(child_types(c)).to eq(%i[text element text])
+    end
+
+    it "ignores xml:space values other than preserve and default" do
+      ["true", "PRESERVE", "preserve "].each do |value|
+        root = element_after_prune(
+          %(<r xml:space="#{value}">\n  <a/>\n</r>),
+        )
+        expect(child_types(root)).to eq([:element]), value
+      end
+    end
+
+    it "ignores a space attribute outside the XML namespace" do
+      root = element_after_prune(
+        %(<r xmlns:f="urn:f" f:space="preserve">\n  <a/>\n</r>),
+      )
+      expect(child_types(root)).to eq([:element])
+    end
+
+    it "keeps a whitespace-only leaf" do
+      root = element_after_prune("<r>\n</r>")
+      expect(child_types(root)).to eq([:text])
+    end
+  end
 end

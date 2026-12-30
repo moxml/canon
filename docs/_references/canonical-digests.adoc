@@ -66,15 +66,18 @@ lanes claim identity the digest equals `digest(content, format)`.
   rendered on the element where it first comes into scope and
   omitted where it repeats the nearest rendered ancestor's value,
   attributes sort by (namespace URI, local name), whitespace-only
-  text nodes drop, comments are not rendered, and document-level
-  processing instructions emit in document order separated by LF.
+  text nodes drop under the in-memory lanes' per-element blank-run
+  rule (libxml2 areBlanks, including an inherited
+  xml:space="preserve" until a descendant sets xml:space="default"),
+  comments are not rendered, and document-level processing
+  instructions emit in document order separated by LF.
   The profile name is `:c14n10_stream`. C14N 1.1's subset-only
-  rules (xml:base fixup, inherited xml:lang/xml:space, xml:id) do
-  not apply to a whole document, so the inclusive whole-document
-  form matches the in-memory C14N 1.1 lane outside the ledgered
-  cases in `spec/canon/digest_stream_parity_spec.rb` (SAX engine
-  limits: internal DTD subsets, non-ASCII element names on the
-  streaming transport, raw PI payload spacing; literal attribute
+  apex-attribute rules (xml:base fixup, inherited xml:lang/xml:space
+  rendering, xml:id) do not apply to a whole document, so the
+  inclusive whole-document form matches the in-memory C14N 1.1 lane
+  outside the ledgered cases in `spec/canon/digest_stream_parity_spec.rb`
+  (SAX engine limits: internal DTD subsets, non-ASCII element names on
+  the streaming transport, raw PI payload spacing; literal attribute
   whitespace normalizes the same as one a character reference
   produced).
 * *JSON*: one container at a time — objects buffer their members

@@ -249,6 +249,19 @@ RSpec.describe Canon::Digest do
       expect(c14n_bytes("<r><![CDATA[a<b]]>t</r>")).to eq("<r>a&lt;bt</r>")
     end
 
+    it "keeps blank runs under xml:space=\"preserve\" until \"default\"" do
+      expect(c14n_bytes(%(<r xml:space="preserve">\n  <a/>\n</r>)))
+        .to eq(%(<r xml:space="preserve">\n  <a></a>\n</r>))
+      nested = %(<r xml:space="preserve">\n  <a>\n    <b/>\n  </a>) +
+        %(\n  <c xml:space="default">\n    <d/>\n  </c>\n</r>)
+      expect(c14n_bytes(nested))
+        .to eq(%(<r xml:space="preserve">\n  <a>\n    <b></b>\n  </a>) +
+               %(\n  <c xml:space="default"><d></d></c>\n</r>))
+      # Non-preserve values inherit the default rule.
+      expect(c14n_bytes(%(<r xml:space="true">\n  <a/>\n</r>)))
+        .to eq(%(<r xml:space="true"><a></a></r>))
+    end
+
     it "drops comments and renders document-level PIs in document order" do
       expect(c14n_bytes("<?a?><?b  d?><r><!-- gone -->x</r><?c?>"))
         .to eq("<?a?>\n<?b d?>\n<r>x</r>\n<?c?>")
