@@ -39,9 +39,6 @@ require "yaml"
 # * non-ASCII element name (japancrlf.xml): the leptris streaming SAX
 #   feed refuses it (its string lane accepts it;
 #   leptris/leptris-ruby#801).
-# * PI payload whitespace (c14n/example-1.xml): the native lane emits a
-#   trailing LF after the last epilog PI; the streaming writer matches
-#   libxml2 (leading LF only, no trailing LF).
 # * empty CDATA section (emptycdata.xml): the streaming SAX feed emits
 #   no cdata event for `<![CDATA[]]>` (the in-memory lanes keep an
 #   empty CDATA child, which blocks the whitespace-only-leaf rule and
@@ -60,7 +57,10 @@ require "yaml"
 #   C14N lane falls back to the Ruby processor and reports the same
 #   recovery shape as the ruby_moxml lane (one of the two attributes).
 # * document-level PI ordering (ruby lanes: c14n/example-1, pi2): the
-#   Ruby processor renders the document element first.
+#   Ruby processor renders the document element first. The native lane
+#   matched the streaming writer on c14n/example-1 once leptris#2592
+#   shipped (leptris 1.10.31.0: no trailing LF after the last epilog
+#   PI; the streaming writer matches libxml2).
 # * undeclared entity (undeclared-entity.xml): libxml2 renders a
 #   replacement character; the streaming lane emits the literal text.
 # * malformed namespace recovery (namespaces/err_1, err_9 — ruby
@@ -222,7 +222,7 @@ module StreamDigestParity
   XML_LEDGERS = {
     native: {
       skip: [],
-      diff: %w[boundaries1.xml c14n/example-1.xml c14n/example-4.xml
+      diff: %w[boundaries1.xml c14n/example-4.xml
                emptycdata.xml issue655.xml namespaces/err_8.xml],
       stream_raise: XML_STREAM_RAISE,
       in_memory_raise: [],
