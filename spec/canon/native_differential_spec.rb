@@ -3,7 +3,7 @@
 require "spec_helper"
 require "digest"
 
-# Differential parity between the magnus native engine (canon-rs 0.1.5)
+# Differential parity between the magnus native engine (canon-rs 0.1.7)
 # and the pure-Ruby implementation it falls back to. Samples are the
 # shared conformance corpus cases (canon-rs tests/fixtures) and the
 # repository's fixture files; every example skips cleanly when the
@@ -68,20 +68,9 @@ RSpec.describe "Canon::Native differential parity" do
     end
   end
 
-  # canon-rs 0.1.5's C14N pre-strip drops every whitespace-only text
-  # segment (`strip_whitespace_only_text`), while Ruby canon keeps a
-  # blank run that follows character data in mixed content (libxml2
-  # areBlanks). These two XHTML fixtures carry such a run; the
-  # divergence is tracked as a canon-rs follow-up.
-  xml_mixed_content_blank_divergence = %w[
-    isodoc-blockquotes-expected.xml
-    isodoc-figures-spec-2-prex.xml
-  ].freeze
-
   describe "XML fixture parity" do
     Dir.glob(File.join(NativeParityFixtures::ROOT, "xml/*.xml")).each do |path|
       name = File.basename(path)
-      next if xml_mixed_content_blank_divergence.include?(name)
 
       it "matches Ruby C14N and digest for #{name}" do
         xml = File.read(path)
@@ -100,23 +89,12 @@ RSpec.describe "Canon::Native differential parity" do
     end
   end
 
-  # canon-rs 0.1.5 always emits an XML declaration for the XHTML branch
-  # of Format::Html and refuses one XHTML fixture's parse, while Ruby
-  # canon emits a declaration only when the input carried one; those
-  # XHTML fixtures are tracked as a canon-rs follow-up. The fixtures
-  # below are the HTML fixtures whose canonical forms already agree.
-  html_fixtures = %w[
-    isodoc-cleanup-spec-1.html
-    isodoc-cleanup-spec-4.html
-    isodoc-cleanup-spec-5.html
-    isodoc-section-names-actual.html
-    isodoc-section-names-expected.html
-  ].freeze
-
   describe "HTML fixture parity" do
-    html_fixtures.each do |name|
+    Dir.glob(File.join(NativeParityFixtures::ROOT, "html/*.html")).each do |path|
+      name = File.basename(path)
+
       it "matches Ruby for #{name}" do
-        html = File.read(File.join(NativeParityFixtures::ROOT, "html", name))
+        html = File.read(path)
         canonical = Canon.format_html(html)
 
         expect(native.canonical_form(:html, html)).to eq(canonical)
@@ -198,6 +176,28 @@ RSpec.describe "Canon::Native differential parity" do
         expect(native.canonical_digest(:html, input))
           .to eq(Digest::SHA256.hexdigest(form))
       end
+    end
+
+    it "keeps xml:space=preserve blank runs like Ruby" do
+      input = %(<r xml:space="preserve">\n  <a/>\n</r>)
+      form = "<r xml:space=\"preserve\">\n  <a></a>\n</r>"
+
+      expect(Canon::Xml::C14n.canonicalize(input)).to eq(form)
+      expect(native.canonical_form(:xml, input)).to eq(form)
+      expect(native.ruby_canonical_form(:xml, input)).to eq(form)
+      expect(native.canonical_digest(:xml, input))
+        .to eq(Digest::SHA256.hexdigest(form))
+      expect(native.ruby_canonical_digest(:xml, input))
+        .to eq(Canon.digest_xml(input))
+
+      override = %(<r xml:space="preserve">\n  <b xml:space="default">\n) +
+        %(    <c/>\n  </b>\n</r>)
+      expect(Canon::Xml::C14n.canonicalize(override)).to eq(
+        "<r xml:space=\"preserve\">\n  <b xml:space=\"default\"><c></c></b>\n</r>",
+      )
+      expect(native.canonical_form(:xml, override)).to eq(
+        Canon::Xml::C14n.canonicalize(override),
+      )
     end
 
     xml_equivalence_cases = [

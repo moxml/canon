@@ -16,7 +16,7 @@ magnus = { version = "=0.9.5", features = ["rb-sys"] }
 # The vendored engines compile leptris and yeptris from their bundled
 # sources (a C compiler is the only requirement; no cmake, no system
 # install, no LEPTRIS_LIB_PATH/YEPTRIS_LIB_PATH).
-canon-rs = { version = "=0.1.5", default-features = false, features = ["vendored"] }
+canon-rs = { version = "=0.1.7", default-features = false, features = ["vendored"] }
 
 [profile.release]
 opt-level = 3

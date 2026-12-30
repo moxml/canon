@@ -60,9 +60,9 @@ dependencies = [
 
 [[package]]
 name = "canon-rs"
-version = "0.1.5"
+version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e29151bbfd2c95224ab0dfba3abd2ea5ab2b1ab71d17158f8c6e651ba63ca69"
+checksum = "4caf7c45bac7fbec0e12b34cccb3f9e20542cde4fa1c179ad242c8658124ece3"
 dependencies = [
  "leptris",
  "serde_json",
