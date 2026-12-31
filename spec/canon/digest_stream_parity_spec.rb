@@ -41,6 +41,27 @@ RSpec.describe "streaming digest corpus parity" do
     it "vendored the corpus of all four engine lanes" do
       expect(cases.count).to eq(191)
     end
+
+    # moxml/canon#482: the XML streaming digest rides the canon-rs
+    # chunk-fed C14N writer under the native extension (the pure-Ruby
+    # SAX writer without it). The native lane must keep the existing
+    # streaming outputs byte-for-byte: every corpus document yields the
+    # same digest, or both lanes refuse.
+    it "keeps the native XML streaming lane byte-identical to the pure-Ruby lane" do
+      skip "Canon::Native extension not available (run: bundle exec rake native:build)" unless Canon::Native.available?
+
+      cases.each do |entry|
+        native = StreamDigestParity.attempt do
+          Canon::Digest.digest_io(StringIO.new(entry[:source]), :xml,
+                                  native: true)
+        end
+        pure = StreamDigestParity.attempt do
+          Canon::Digest.digest_io(StringIO.new(entry[:source]), :xml,
+                                  native: false)
+        end
+        expect(native).to eq(pure), entry[:id]
+      end
+    end
   end
 
   describe "JSONTestSuite corpus" do
@@ -61,6 +82,25 @@ RSpec.describe "streaming digest corpus parity" do
       ledger = StreamDigestParity::YAML_LEDGERS.fetch(lane)
       found, = StreamDigestParity.classify(cases, :yaml)
       expect_ledger(found, ledger, "yaml #{lane}")
+    end
+
+    # moxml/canon#482: the canon-rs chunked YAML stream diverges from
+    # canon's streaming YAML writer on the yaml-test-suite corpus, so
+    # the default `native: :auto` lane keeps the pure-Ruby writer; the
+    # corpus parity ledger above stays pinned to the pure-Ruby bytes.
+    it "keeps the pure-Ruby YAML streaming writer by default" do
+      skip "Canon::Native extension not available (run: bundle exec rake native:build)" unless Canon::Native.available?
+
+      cases.each do |entry|
+        default = StreamDigestParity.attempt do
+          Canon::Digest.digest_io(StringIO.new(entry[:source]), :yaml)
+        end
+        pure = StreamDigestParity.attempt do
+          Canon::Digest.digest_io(StringIO.new(entry[:source]), :yaml,
+                                  native: false)
+        end
+        expect(default).to eq(pure), entry[:id]
+      end
     end
   end
 end

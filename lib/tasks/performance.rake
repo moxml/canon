@@ -30,6 +30,12 @@ namespace :performance do
     bench.print_report(bench.run)
   end
 
+  desc "Benchmark the canon-rs native fast paths against the pure-Ruby lanes (moxml/canon#482)"
+  task :fast_paths do
+    require_relative "../../scripts/fast_paths_bench"
+    FastPathsBench.new.run
+  end
+
   desc "Regenerate the SOTA board page (docs/_references/sota-board.adoc)"
   task :board do
     require "fileutils"

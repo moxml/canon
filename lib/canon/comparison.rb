@@ -414,11 +414,25 @@ module Canon
           end
         end
 
-        # Delegate parsing to comparators (reuses existing preprocessing).
-        doc1, doc2 = Pipeline.parse_pair(obj1, obj2, format1, match_opts_hash)
-
         # Normalize format for TreeDiff (html4/html5 -> html).
         tree_diff_format = normalize_format_for_tree_diff(format1)
+
+        # Native semantic fast path (boolean callers): the canon-rs engine
+        # answers `equivalent?` directly when the inputs and resolved
+        # options are inside the parity contract, before the Ruby parse and
+        # tree build. Any native refusal or canon-rs-only matcher phase
+        # falls through to the Ruby pipeline below.
+        native_option = resolved.fetch(:native, :auto)
+        Canon::Native.enabled?(native_option) if resolved.key?(:native)
+        unless resolved[:verbose]
+          native_equivalent = native_semantic_equivalent(
+            obj1, obj2, tree_diff_format, match_opts_hash, native_option
+          )
+          return native_equivalent unless native_equivalent.nil?
+        end
+
+        # Delegate parsing to comparators (reuses existing preprocessing).
+        doc1, doc2 = Pipeline.parse_pair(obj1, obj2, format1, match_opts_hash)
 
         # Create TreeDiff integrator for the format.
         # CRITICAL: Use match_opts_hash (resolved options with profile)
@@ -428,8 +442,16 @@ module Canon
           options: match_opts_hash,
         )
 
-        # Perform diff.
-        tree_diff_result = integrator.diff(doc1, doc2)
+        # Native semantic fast path: canon-rs supplies the matching result
+        # when the input is inside the parity contract (String sources,
+        # the default resolved match options, no canon-rs-only matcher
+        # phase); Ruby's OperationDetector and OperationConverter still
+        # build the operations and DiffNodes. `native: false` forces the
+        # pure-Ruby matcher, `native: true` forces the native lane.
+        tree_diff_result = native_semantic_diff(
+          obj1, obj2, doc1, doc2, format1, integrator, match_opts_hash,
+          native_option
+        ) || integrator.diff(doc1, doc2)
 
         # Extract only match-related keys for OperationConverter and
         # SemanticTreeMatchStrategy. These components expect match
@@ -856,6 +878,38 @@ module Canon
       end
 
       private
+
+      # The native engine's boolean semantic answer when the input is
+      # inside the parity contract, or nil to use the Ruby pipeline.
+      def native_semantic_equivalent(obj1, obj2, format, match_opts_hash,
+                                     native_option)
+        default_options = resolve_match_options(format, { format: format })
+        Canon::TreeDiff::NativeMatcher.equivalent(
+          obj1, obj2, format: format, options: match_opts_hash,
+                      default_options: default_options, native: native_option
+        )
+      end
+
+      # Runs the native semantic matcher when the input is inside the
+      # parity contract. Returns the diff result hash or nil when the
+      # caller must use the pure-Ruby matcher.
+      def native_semantic_diff(obj1, obj2, doc1, doc2, format, integrator,
+                               match_opts_hash, native_option)
+        return nil unless obj1.is_a?(String) && obj2.is_a?(String)
+
+        default_options = resolve_match_options(format, { format: format })
+        unless Canon::TreeDiff::NativeMatcher.eligible?(
+          format: format, options: match_opts_hash,
+          default_options: default_options
+        )
+          return nil
+        end
+
+        Canon::TreeDiff::NativeMatcher.new(
+          integrator: integrator, format: format, options: match_opts_hash,
+          native: native_option
+        ).diff(doc1, doc2, obj1, obj2)
+      end
 
       # The custom profiles this Ractor resolves against: the main Ractor's
       # published registry — a shareable module ivar, so every worker reads

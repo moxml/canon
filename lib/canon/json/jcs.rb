@@ -21,8 +21,22 @@ module Canon
 
       # @param json [String, Hash, Array] an I-JSON document or an
       #   already-parsed Ruby object graph
+      # @param native [Symbol, Boolean] :auto, true or false — the
+      #   canon-rs native engine ({Canon::Native.jcs_canonicalize})
+      #   serves String inputs as the fast path when the magnus
+      #   extension is loaded; `native: false` forces the pure-Ruby
+      #   lane and `native: true` forces the native lane. Any native
+      #   failure falls back to the pure-Ruby lane for `:auto`, so
+      #   refusals keep this library's exception classes and messages.
       # @return [String] the RFC 8785 canonical form
-      def canonicalize(json)
+      def canonicalize(json, native: :auto)
+        if json.is_a?(String) && Canon::Native.enabled?(native)
+          begin
+            return Canon::Native.jcs_canonicalize(json)
+          rescue StandardError
+            raise if native == true
+          end
+        end
         doc = json.is_a?(String) ? parse_document(json) : json
         serialize(doc)
       end

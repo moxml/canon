@@ -155,12 +155,26 @@ module Canon
     # Returns the RFC 8949 Section 4.2.1 deterministic encoding of any
     # well-formed CBOR input.
     #
+    # The canon-rs native engine ({Canon::Native.cbor_canonical_form})
+    # serves as the fast path when the magnus extension is loaded and
+    # +input+ is a String; `native: false` forces the pure-Ruby lane,
+    # `native: true` forces the native lane, and `native: :auto` (the
+    # default) uses native when available. Any native failure falls back
+    # to the pure-Ruby lane, so refusals keep this library's exception
+    # classes and messages exactly.
+    #
     # @param input [String] the CBOR bytes
+    # @param native [Symbol, Boolean] :auto, true or false
     # @return [String] the canonical bytes (ASCII-8BIT)
     # @raise [CborParseError, CborDuplicateKeyError, CborEncodeError, Canon::SizeLimitExceededError]
     #   as {parse} and {encode_deterministic}
-    def canonical_form(input)
-      Encoder.encode_deterministic(parse(input))
+    def canonical_form(input, native: :auto)
+      ok, value = native_attempt(native, input) do
+        Canon::Native.cbor_canonical_form(input)
+      end
+      return value if ok
+
+      pure_canonical_form(input)
     end
 
     # Lowercase hex digest of the deterministic encoding of +input+
@@ -168,11 +182,20 @@ module Canon
     #
     # @param input [String] the CBOR bytes
     # @param algorithm [String, Symbol] any OpenSSL digest name
+    # @param native [Symbol, Boolean] :auto, true or false
     # @return [String] the hex digest of the canonical bytes
     # @raise [CborParseError, CborDuplicateKeyError, CborEncodeError, Canon::SizeLimitExceededError]
     #   as {canonical_form}
-    def canonical_digest(input, algorithm: DEFAULT_ALGORITHM)
-      OpenSSL::Digest.new(algorithm.to_s).hexdigest(canonical_form(input))
+    def canonical_digest(input, algorithm: DEFAULT_ALGORITHM,
+                         native: :auto)
+      digest = OpenSSL::Digest.new(algorithm.to_s)
+      if sha256_digest?(digest)
+        ok, value = native_attempt(native, input) do
+          Canon::Native.cbor_canonical_digest(input)
+        end
+        return value if ok
+      end
+      digest.hexdigest(canonical_form(input, native: native))
     end
 
     # True when two CBOR documents are equivalent: they have the same
@@ -180,22 +203,81 @@ module Canon
     #
     # @param first [String] the first CBOR document
     # @param second [String] the second CBOR document
+    # @param native [Symbol, Boolean] :auto, true or false
     # @return [Boolean]
     # @raise [CborParseError, CborDuplicateKeyError, Canon::SizeLimitExceededError]
     #   for malformed CBOR input
-    def equivalent?(first, second)
-      Comparison.equivalent?(first, second)
+    def equivalent?(first, second, native: :auto)
+      if first.is_a?(String) && second.is_a?(String)
+        ok, value = native_attempt(native, first) do
+          Canon::Native.cbor_equivalent(first, second)
+        end
+        return value if ok
+      end
+      pure_canonical_form(first) == pure_canonical_form(second)
     end
 
     # Structured comparison of two CBOR documents over the data model.
     #
     # @param first [String] the first CBOR document
     # @param second [String] the second CBOR document
+    # @param native [Symbol, Boolean] :auto, true or false
     # @return [DiffResult] the differences in deterministic document order
     # @raise [CborParseError, CborDuplicateKeyError, Canon::SizeLimitExceededError]
     #   for malformed CBOR input
-    def diff(first, second)
+    def diff(first, second, native: :auto)
+      if first.is_a?(String) && second.is_a?(String)
+        ok, value = native_attempt(native, first) do
+          Canon::Native.cbor_diff(first, second)
+        end
+        return native_diff_result(value) if ok
+      end
       Comparison.diff(first, second)
     end
+
+    # The pure-Ruby canonical form, independent of the engine option.
+    def pure_canonical_form(input)
+      Encoder.encode_deterministic(parse(input))
+    end
+
+    # Runs the native block when the engine option selects it and
+    # +input+ is a String. Returns `[true, result]` on success; on a
+    # native failure returns `[false, nil]` for `:auto` (the caller
+    # falls back to the pure-Ruby lane for exact Ruby error semantics)
+    # and re-raises for explicit `native: true`.
+    def native_attempt(native, input)
+      return [false, nil] unless input.is_a?(String)
+      return [false, nil] unless Canon::Native.enabled?(native)
+
+      begin
+        [true, yield]
+      rescue StandardError
+        raise if native == true
+
+        [false, nil]
+      end
+    end
+
+    def sha256_digest?(digest)
+      digest.name.to_s.downcase.delete("-") == "sha256"
+    end
+
+    # Builds the Ruby {DiffResult} from the native `{ "equivalent",
+    # "differences" }` payload.
+    def native_diff_result(payload)
+      differences = payload.fetch("differences").map do |entry|
+        Difference.new(
+          path: entry.fetch("path"),
+          kind: entry.fetch("kind").to_sym,
+          message: entry.fetch("message"),
+          value_a: entry["value_a"],
+          value_b: entry["value_b"],
+        )
+      end
+      DiffResult.new(differences)
+    end
+
+    private_class_method :native_attempt, :sha256_digest?,
+                         :native_diff_result
   end
 end

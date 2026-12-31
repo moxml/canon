@@ -429,4 +429,97 @@ RSpec.describe Canon::Digest do
         .to eq(described_class.digest(doc, :xml))
     end
   end
+
+  describe "native streaming fast path (moxml/canon#482)" do
+    before do
+      skip "Canon::Native extension not available (run: bundle exec rake native:build)" unless Canon::Native.available?
+    end
+
+    it "matches the pure-Ruby streaming digest for XML and YAML" do
+      xml = STREAM_DIGEST_XML_SAMPLE
+      expect(described_class.digest_io(StringIO.new(xml), :xml,
+                                       native: true))
+        .to eq(described_class.digest_io(StringIO.new(xml), :xml,
+                                         native: false))
+      expect(described_class.digest_io(StringIO.new(xml), :xml))
+        .to eq(described_class.digest(xml, :xml))
+
+      yaml_doc = STREAM_DIGEST_YAML_SAMPLE
+      expect(described_class.digest_io(StringIO.new(yaml_doc), :yaml,
+                                       native: true))
+        .to eq(described_class.digest_io(StringIO.new(yaml_doc), :yaml,
+                                         native: false))
+      expect(described_class.digest_io(StringIO.new(yaml_doc), :yaml))
+        .to eq(described_class.digest(yaml_doc, :yaml))
+    end
+
+    it "is independent of the chunk boundaries" do
+      xml = STREAM_DIGEST_XML_SAMPLE
+      stream = Canon::Native::DigestStream.new(:xml)
+      xml.b.each_byte { |byte| stream.update(byte.chr) }
+      expect(stream.finish)
+        .to eq(described_class.digest_io(StringIO.new(xml), :xml,
+                                         native: false))
+    end
+
+    it "accepts other OpenSSL digest algorithms on the native XML lane" do
+      xml = STREAM_DIGEST_XML_SAMPLE
+      expected = OpenSSL::Digest.new("sha512")
+        .hexdigest(described_class.canonical_form(xml, :xml))
+      expect(described_class.digest_io(StringIO.new(xml), :xml,
+                                       algorithm: "sha512", native: true))
+        .to eq(expected)
+      expect(described_class.digest_io(StringIO.new(xml), :xml,
+                                       algorithm: "sha512", native: false))
+        .to eq(expected)
+    end
+
+    it "serves digest_file through the native lane" do
+      Tempfile.create("canon-native-stream") do |file|
+        file.write(STREAM_DIGEST_XML_SAMPLE)
+        file.flush
+        expect(described_class.digest_file(file.path, :xml, native: true))
+          .to eq(described_class.digest_file(file.path, :xml, native: false))
+        expect(described_class.digest_file(file.path, :xml))
+          .to eq(described_class.digest(STREAM_DIGEST_XML_SAMPLE, :xml))
+      end
+    end
+
+    it "raises ValidationError on the native XML lane for malformed XML" do
+      expect do
+        described_class.digest_io(StringIO.new("<r><unclosed></r>"), :xml,
+                                  native: true)
+      end.to raise_error(Canon::ValidationError)
+      expect do
+        described_class.digest_io(StringIO.new('<r xmlns:p="relative"/>'),
+                                  :xml, native: true)
+      end.to raise_error(Canon::Error, /Relative namespace URI/)
+    end
+
+    it "keeps the pure-Ruby streaming writer for JSON" do
+      json = STREAM_DIGEST_JSON_SAMPLE
+      expect(described_class.digest_io(StringIO.new(json), :json))
+        .to eq(described_class.digest(json, :json))
+      expect do
+        described_class.digest_io(StringIO.new(json), :json, native: true)
+      end.to raise_error(Canon::Error,
+                         /native streaming is not available for :json/)
+    end
+
+    it "rejects an unsupported native option" do
+      expect do
+        described_class.digest_io(StringIO.new(STREAM_DIGEST_XML_SAMPLE),
+                                  :xml, native: :nope)
+      end.to raise_error(Canon::Error, /Unsupported native option/)
+    end
+
+    it "rejects a second finish on a native stream" do
+      stream = Canon::Native::CanonicalStream.new(:xml)
+      stream.update("<r/>")
+      stream.finish
+      expect { stream.finish }.to raise_error(RuntimeError, /already finished/)
+      expect { stream.update("<r/>") }
+        .to raise_error(RuntimeError, /already finished/)
+    end
+  end
 end

@@ -603,4 +603,117 @@ RSpec.describe Canon::Rdfc do
       end.to raise_error(Canon::RdfcError)
     end
   end
+
+  describe "native engine fast path (moxml/canon#482)" do
+    before do
+      skip "Canon::Native extension not available (run: bundle exec rake native:build)" unless Canon::Native.available?
+    end
+
+    def diff_shape(result)
+      [
+        result.equivalent?,
+        result.differences.map do |difference|
+          [difference.graph, difference.kind, difference.statement,
+           difference.message]
+        end,
+      ]
+    end
+
+    it "matches the pure-Ruby lane across the W3C RDFC-1.0 eval corpus" do
+      compared = 0
+      poisoned = %w[test074 test075]
+      fixture_inputs.each do |test|
+        next if poisoned.include?(test)
+
+        input = read_fixture("#{test}-in.nq")
+        pure = described_class.canonicalize(input, native: false)
+        expect(described_class.canonicalize(input, native: true))
+          .to eq(pure), test
+        expect(described_class.canonicalize(input)).to eq(pure), test
+        expect(described_class.canonical_digest(input, native: true))
+          .to eq(sha256_hex(pure)), test
+        expect(described_class.canonical_digest(input))
+          .to eq(sha256_hex(pure)), test
+        expect(described_class.canonicalize_with_identifiers(input)
+          .canonical_nquads).to eq(pure), test
+        compared += 1
+      end
+      expect(compared).to eq(63)
+    end
+
+    it "keeps the pure-Ruby refusal for the test074 poison dataset" do
+      poison = read_fixture("test074-in.nq")
+      pure_error = nil
+      begin
+        described_class.canonicalize(poison, native: false)
+      rescue Canon::RdfcError => e
+        pure_error = e
+      end
+      expect(pure_error).not_to be_nil
+      expect { described_class.canonicalize(poison) }
+        .to raise_error(pure_error.class, pure_error.message)
+    end
+
+    it "matches the pure-Ruby lane on equivalence and diff shapes" do
+      cases = [
+        ["<urn:s> <urn:p> \"a\" .\n", "<urn:s> <urn:p> \"b\" .\n"],
+        ["_:a <urn:p> \"a\" .\n_:a <urn:q> \"b\" .\n",
+         "_:x <urn:p> \"a\" .\n"],
+        ["", "<urn:s> <urn:p> <urn:o> .\n"],
+        ["_:a <urn:p> _:b .\n_:b <urn:p> \"x\" .\n",
+         "_:y <urn:p> _:z .\n_:z <urn:p> \"x\" .\n"],
+      ]
+      cases.each do |first, second|
+        expect(described_class.equivalent?(first, second, native: true))
+          .to eq(described_class.equivalent?(first, second, native: false))
+        expect(diff_shape(described_class.diff(first, second, native: true)))
+          .to eq(diff_shape(described_class.diff(first, second, native: false)))
+        expect(diff_shape(described_class.diff(first, second)))
+          .to eq(diff_shape(described_class.diff(first, second, native: false)))
+      end
+    end
+
+    it "keeps the pure-Ruby refusals for malformed N-Quads and bad inputs" do
+      ["<urn:s> <urn:p> <urn:o>", "<urn:s> <urn:p> \"x\"@ .",
+       "_:a.. <urn:p> <urn:o> ."].each do |input|
+        pure_error = nil
+        begin
+          described_class.canonicalize(input, native: false)
+        rescue Canon::NQuadsParseError => e
+          pure_error = e
+        end
+        expect(pure_error).not_to be_nil
+        expect { described_class.canonicalize(input) }
+          .to raise_error(pure_error.class, pure_error.message)
+      end
+      expect { described_class.canonicalize(123) }
+        .to raise_error(Canon::NQuadsParseError, /must be a String/)
+      expect { described_class.canonicalize("\xff".b) }
+        .to raise_error(Canon::NQuadsParseError, /not valid UTF-8/)
+    end
+
+    it "keeps the pure-Ruby lane for an explicit work budget" do
+      shared = read_fixture("test044-in.nq")
+      expect do
+        described_class.canonicalize(shared, max_deep_iterations: 0,
+                                             native: true)
+      end.to raise_error(Canon::RdfcError, /Hash N-Degree Quads iterations/)
+      expect(described_class.canonicalize(shared, max_deep_iterations: 1_000_000,
+                                                  native: true))
+        .to eq(described_class.canonicalize(shared, native: false))
+    end
+
+    it "refuses non-SHA-256 digests before the native lane" do
+      input = "<urn:s> <urn:p> <urn:o> .\n"
+      expect do
+        described_class.canonical_digest(input, algorithm: "sha384",
+                                                native: true)
+      end.to raise_error(Canon::RdfcError, /SHA-256/)
+    end
+
+    it "validates the native option" do
+      expect { described_class.canonicalize("", native: :nope) }
+        .to raise_error(Canon::Error, /Unsupported native option/)
+    end
+  end
 end

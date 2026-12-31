@@ -195,16 +195,32 @@ module Canon
     class << self
       # The RDFC-1.0 canonical N-Quads form of an N-Quads document.
       #
+      # The canon-rs native engine ({Canon::Native.rdfc_canonicalize})
+      # serves as the fast path when the magnus extension is loaded, the
+      # input is a String and no explicit Hash N-Degree Quads work budget
+      # is requested; `native: false` forces the pure-Ruby lane,
+      # `native: true` forces the native lane, and `native: :auto` (the
+      # default) uses native when available. Any native failure falls
+      # back to the pure-Ruby lane, so refusals keep this library's
+      # exception classes and messages exactly.
+      #
       # @param input [String] a strict N-Quads document
       # @param max_deep_iterations [Integer, nil] Hash N-Degree Quads
       #   work budget; `nil` (the default) caps it at the cube of the
       #   number of blank nodes sharing a first-degree hash
+      # @param native [Symbol, Boolean] :auto, true or false
       # @return [String] canonical N-Quads in code point order
       # @raise [Canon::NQuadsParseError] malformed N-Quads
       # @raise [Canon::RdfcError] work budget exhausted
       # @raise [Canon::SizeLimitExceededError] past {MAX_QUADS} or
       #   {MAX_RECURSION_DEPTH}
-      def canonicalize(input, max_deep_iterations: nil)
+      def canonicalize(input, max_deep_iterations: nil, native: :auto)
+        if max_deep_iterations.nil?
+          ok, value = native_attempt(native, input) do
+            Canon::Native.rdfc_canonicalize(input)
+          end
+          return value if ok
+        end
         canonicalize_with_identifiers(
           input, max_deep_iterations: max_deep_iterations
         ).canonical_nquads
@@ -212,6 +228,9 @@ module Canon
 
       # Canonicalizes an N-Quads document and returns both the canonical
       # N-Quads form and the issued identifiers map.
+      #
+      # This is always the pure-Ruby lane: the issued identifiers map is
+      # a Ruby-side artifact with no canon-rs counterpart.
       #
       # @param input [String] a strict N-Quads document
       # @param max_deep_iterations [Integer, nil] Hash N-Degree Quads
@@ -236,19 +255,26 @@ module Canon
       # @param input [String] a strict N-Quads document
       # @param algorithm [String, Symbol] `"sha256"` (RDFC-1.0 specifies
       #   SHA-256; other algorithms are refused)
+      # @param native [Symbol, Boolean] :auto, true or false
       # @return [String] 64 lowercase hex characters
       # @raise [Canon::NQuadsParseError] malformed N-Quads
       # @raise [Canon::RdfcError] work budget exhausted or unsupported
       #   algorithm
       # @raise [Canon::SizeLimitExceededError] past a hazard limit
-      def canonical_digest(input, algorithm: DEFAULT_ALGORITHM)
+      def canonical_digest(input, algorithm: DEFAULT_ALGORITHM,
+                           native: :auto)
         normalized = algorithm.to_s.downcase.delete("-")
         unless normalized == DEFAULT_ALGORITHM
           raise Canon::RdfcError,
                 "RDFC-1.0 uses SHA-256; unsupported digest algorithm: " \
                 "#{algorithm.inspect}"
         end
-        sha256_hex(canonicalize(input))
+        ok, value = native_attempt(native, input) do
+          Canon::Native.rdfc_canonical_digest(input)
+        end
+        return value if ok
+
+        sha256_hex(canonicalize(input, native: false))
       end
 
       # True when two N-Quads documents describe equivalent RDF
@@ -258,11 +284,17 @@ module Canon
       #
       # @param first [String] first N-Quads document
       # @param second [String] second N-Quads document
+      # @param native [Symbol, Boolean] :auto, true or false
       # @return [Boolean] dataset equivalence
       # @raise [Canon::NQuadsParseError] malformed N-Quads
       # @raise [Canon::RdfcError] work budget exhausted
-      def equivalent?(first, second)
-        canonicalize(first) == canonicalize(second)
+      def equivalent?(first, second, native: :auto)
+        ok, value = native_attempt(native, first, second) do
+          Canon::Native.rdfc_equivalent(first, second)
+        end
+        return value if ok
+
+        canonicalize(first, native: false) == canonicalize(second, native: false)
       end
 
       # Structured statement-level comparison of two N-Quads documents
@@ -270,10 +302,16 @@ module Canon
       #
       # @param first [String] first N-Quads document
       # @param second [String] second N-Quads document
+      # @param native [Symbol, Boolean] :auto, true or false
       # @return [DiffResult] the equivalence verdict and differences
       # @raise [Canon::NQuadsParseError] malformed N-Quads
       # @raise [Canon::RdfcError] work budget exhausted
-      def diff(first, second)
+      def diff(first, second, native: :auto)
+        ok, value = native_attempt(native, first, second) do
+          Canon::Native.rdfc_diff(first, second)
+        end
+        return native_diff_result(value) if ok
+
         first_dataset = canonicalize_relabeled(first)
         second_dataset = canonicalize_relabeled(second)
         Comparison.diff_datasets(first_dataset, second_dataset)
@@ -290,6 +328,38 @@ module Canon
       end
 
       private
+
+      # Runs the native block when the engine option selects it and every
+      # input is a String. Returns `[true, result]` on success; on a
+      # native failure returns `[false, nil]` for `:auto` (the caller
+      # falls back to the pure-Ruby lane for exact Ruby error semantics)
+      # and re-raises for explicit `native: true`.
+      def native_attempt(native, *inputs)
+        return [false, nil] unless inputs.all?(String)
+        return [false, nil] unless Canon::Native.enabled?(native)
+
+        begin
+          [true, yield]
+        rescue StandardError
+          raise if native == true
+
+          [false, nil]
+        end
+      end
+
+      # Builds the Ruby {DiffResult} from the native `{ "equivalent",
+      # "differences" }` payload.
+      def native_diff_result(payload)
+        differences = payload.fetch("differences").map do |entry|
+          Difference.new(
+            entry.fetch("graph"),
+            entry.fetch("kind").to_sym,
+            entry.fetch("statement"),
+            entry.fetch("message"),
+          )
+        end
+        DiffResult.new(payload.fetch("equivalent"), differences)
+      end
 
       # Canonicalizes +input+ and returns the relabeled dataset (blank
       # nodes carry their canonical labels).

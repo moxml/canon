@@ -28,8 +28,19 @@ RSpec.describe Canon::Native do
         patch_generate patch_apply merge_patch merge_patch_generate merge
         cbor_canonical_form cbor_canonical_digest cbor_equivalent cbor_diff
         rdfc_canonicalize rdfc_canonical_digest rdfc_equivalent rdfc_diff
+        enabled?
       ]
       expect(described_class.methods).to include(*entry_points)
+      expect(described_class::DigestStream).to be_a(Class)
+      expect(described_class::CanonicalStream).to be_a(Class)
+    end
+
+    it "resolves the native option like the other engine switches" do
+      expect(described_class.enabled?(:auto)).to be(true)
+      expect(described_class.enabled?(true)).to be(true)
+      expect(described_class.enabled?(false)).to be(false)
+      expect { described_class.enabled?(:sometimes) }
+        .to raise_error(Canon::Error, /Unsupported native option/)
     end
 
     it "defines a named error class" do
@@ -37,11 +48,15 @@ RSpec.describe Canon::Native do
         .to include(StandardError)
     end
 
+    # rubocop:disable-next RSpec/ExampleLength
     it "loads without the extension, keeps pure-Ruby APIs working, and raises NotBuiltError with build instructions" do
       lib = File.expand_path("../../lib", __dir__)
       script = <<~'RUBY'
         require "canon"
         abort "expected unavailable" unless Canon::Native.available? == false
+        abort "enabled? auto should be false" if Canon::Native.enabled?(:auto)
+        abort "enabled? true should be true" unless Canon::Native.enabled?(true)
+        abort "enabled? false should be false" if Canon::Native.enabled?(false)
         abort "pure-Ruby format broken" unless Canon.format_json('{"b":2,"a":1}') == "{\n  \"a\": 1,\n  \"b\": 2\n}"
         abort "pure-Ruby comparison broken" unless Canon::Comparison.equivalent?("<r/>", "<r></r>")
         begin
@@ -72,6 +87,62 @@ RSpec.describe Canon::Native do
           abort "missing build hint" unless e.message.include?("rake native:build")
           puts "rdfc-not-built-ok"
         end
+        require "stringio"
+        abort "JCS native leaked" unless Canon::Json::JCS.canonicalize('{"b":1,"a":2}') == '{"a":2,"b":1}'
+        begin
+          Canon::Json::JCS.canonicalize('{"a":1,"a":2}')
+          abort "expected JCS refusal"
+        rescue Canon::Json::JCS::Error => e
+          abort "JCS refusal changed" unless e.message.include?("duplicate key")
+        end
+        abort "CBOR pure broken" unless Canon::Cbor.canonical_form("\xbf\x61a\x01\x61b\x02\xff".b) == "\xa2\x61a\x01\x61b\x02".b
+        begin
+          Canon::Cbor.canonical_form("\x1c".b)
+          abort "expected CBOR refusal"
+        rescue Canon::CborParseError
+          nil
+        end
+        abort "RDFC pure broken" unless Canon::Rdfc.canonicalize("<urn:s> <urn:p> <urn:o> .\n") == "<urn:s> <urn:p> <urn:o> .\n"
+        xml = %(<r b="2" a="1"/>)
+        abort "digest_io pure broken" unless Canon::Digest.digest_io(StringIO.new(xml), :xml) == Canon::Digest.digest(xml, :xml)
+        out = StringIO.new(+"")
+        Canon.canonicalize_io(StringIO.new(xml), out, format: :xml)
+        abort "canonicalize_io pure broken" unless out.string == %(<r a="1" b="2"></r>)
+        begin
+          Canon::Json::JCS.canonicalize("{}", native: true)
+          abort "expected NotBuiltError from JCS native: true"
+        rescue Canon::Native::NotBuiltError
+          nil
+        end
+        begin
+          Canon::Cbor.canonical_form("\x00".b, native: true)
+          abort "expected NotBuiltError from CBOR native: true"
+        rescue Canon::Native::NotBuiltError
+          nil
+        end
+        begin
+          Canon::Rdfc.canonicalize("", native: true)
+          abort "expected NotBuiltError from RDFC native: true"
+        rescue Canon::Native::NotBuiltError
+          nil
+        end
+        begin
+          Canon::Digest.digest_io(StringIO.new(xml), :xml, native: true)
+          abort "expected NotBuiltError from digest_io native: true"
+        rescue Canon::Native::NotBuiltError
+          nil
+        end
+        begin
+          Canon::Comparison.equivalent?("<r><a>1</a></r>",
+                                        "<r><a>2</a></r>",
+                                        format: :xml,
+                                        diff_algorithm: :semantic,
+                                        native: true)
+          abort "expected NotBuiltError from semantic native: true"
+        rescue Canon::Native::NotBuiltError
+          nil
+        end
+        puts "fast-paths-absent-ok"
       RUBY
       env = { "CANON_NATIVE_LIB" => File.join(Dir.tmpdir, "missing-canon-native.bundle") }
       out, status = Open3.capture2e(env, RbConfig.ruby, "-I", lib, "-e", script)
@@ -80,6 +151,7 @@ RSpec.describe Canon::Native do
       expect(out).to include("semantic-not-built-ok")
       expect(out).to include("cbor-not-built-ok")
       expect(out).to include("rdfc-not-built-ok")
+      expect(out).to include("fast-paths-absent-ok")
     end
   end
 
