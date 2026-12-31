@@ -29,7 +29,7 @@ module Canon
 
     # Formats whose data model is a JSON-style tree (objects, arrays,
     # canonical scalars). XML rides RFC 5261 through its own lane.
-    TREE_FORMATS = %i[json yaml].freeze
+    TREE_FORMATS = %i[json yaml toml].freeze
 
     # The array-diff walk is O(n*m) in element comparisons for the
     # position-anchored alignment. Past this many cells the diff emits a
@@ -170,7 +170,42 @@ module Canon
       elsif source.is_a?(Array) && target.is_a?(Array)
         diff_array(source, target, tokens, ops, fmt)
       elsif canonical_key(source, fmt) != canonical_key(target, fmt)
+        ensure_operation_value!(target, tokens, fmt)
         ops << op_hash("replace", tokens, "value" => deep_copy(target))
+      end
+    end
+
+    # A TOML date-time cannot be carried inside an RFC 6902 operation
+    # (operations serialize as JSON, where a date-time would degrade to
+    # a plain string): refuse the patch instead of silently changing the
+    # value's type.
+    def ensure_operation_value!(value, tokens, fmt)
+      return unless fmt == :toml
+
+      datetime = find_toml_datetime(value)
+      return if datetime.nil?
+
+      raise PatchUnrepresentableError,
+            "a TOML date-time value (#{datetime}) cannot be carried in a " \
+            "JSON Patch operation (at #{pointer_encode(tokens)})"
+    end
+
+    def find_toml_datetime(value)
+      case value
+      when Canon::Toml::Datetime
+        value
+      when Hash
+        value.each_value do |item|
+          found = find_toml_datetime(item)
+          return found unless found.nil?
+        end
+        nil
+      when Array
+        value.each do |item|
+          found = find_toml_datetime(item)
+          return found unless found.nil?
+        end
+        nil
       end
     end
 
@@ -184,6 +219,7 @@ module Canon
         if source.key?(key)
           diff_value(source[key], value, child, ops, fmt)
         else
+          ensure_operation_value!(value, child, fmt)
           ops << op_hash("add", child, "value" => deep_copy(value))
         end
       end
@@ -198,6 +234,7 @@ module Canon
       return if source.empty? && target.empty?
 
       if source.length * target.length > ARRAY_DIFF_CELL_BUDGET
+        ensure_operation_value!(target, tokens, fmt)
         ops << op_hash("replace", tokens, "value" => deep_copy(target))
         return
       end
@@ -211,7 +248,7 @@ module Canon
           index += 1
           next
         end
-        emit_array_step(target, target_keys, work_keys, tokens, ops, index)
+        emit_array_step(target, target_keys, work_keys, tokens, ops, index, fmt)
         index += 1
       end
       surplus = work_keys.length - 1
@@ -221,7 +258,7 @@ module Canon
       end
     end
 
-    def emit_array_step(target, target_keys, work_keys, tokens, ops, index)
+    def emit_array_step(target, target_keys, work_keys, tokens, ops, index, fmt)
       wanted = target_keys[index]
       found = ((index + 1)...work_keys.length).find do |candidate|
         work_keys[candidate] == wanted
@@ -235,9 +272,11 @@ module Canon
         work_keys.insert(index, work_keys.delete_at(found))
       elsif index < work_keys.length &&
           !target_keys[((index + 1)..)].include?(work_keys[index])
+        ensure_operation_value!(target[index], tokens + [index], fmt)
         ops << op_hash("replace", tokens + [index], "value" => deep_copy(target[index]))
         work_keys[index] = wanted
       else
+        ensure_operation_value!(target[index], tokens + [index], fmt)
         ops << op_hash("add", tokens + [index], "value" => deep_copy(target[index]))
         work_keys.insert(index, wanted)
       end
@@ -509,6 +548,8 @@ module Canon
 
       if fmt == :json
         Canon::Formatters::JsonFormatter.parse(document)
+      elsif fmt == :toml
+        Canon::Toml.parse(document)
       else
         Canon::Formatters::YamlFormatter.parse(document)
       end
@@ -524,6 +565,12 @@ module Canon
           sorted = Canon::Formatters::JsonFormatter.sort_json_keys(data)
           Canon::JsonParsing.pretty_generate(sorted)
         end
+      elsif fmt == :toml
+        begin
+          Canon::Toml.format(data)
+        rescue Canon::TomlError => e
+          raise PatchUnrepresentableError, e.message
+        end
       elsif data.is_a?(Hash) || data.is_a?(Array)
         Canon::Formatters::YamlFormatter.format(data)
       else
@@ -538,6 +585,8 @@ module Canon
       if fmt == :json
         sorted = Canon::Formatters::JsonFormatter.sort_json_keys(value)
         Canon::JsonParsing.generate(sorted)
+      elsif fmt == :toml
+        Canon::Toml.value_text(value)
       else
         sorted = Canon::Formatters::YamlFormatter.sort_yaml_keys(value)
         Canon::YamlParsing.dump(sorted)

@@ -104,7 +104,7 @@ module Canon
           "XML entity expansion exceeds the engine entity-amplification limit; " \
             "reduce the internal-entity nesting"
         end
-      when :cbor_depth, :cbor_nodes
+      when :cbor_depth, :cbor_nodes, :toml_depth, :toml_nodes
         "#{limit_type} (#{actual}) exceeds limit (#{limit})"
       when :rdfc_quads
         "N-Quads quad count (#{actual}) exceeds the RDFC-1.0 limit (#{limit})"
@@ -237,4 +237,28 @@ module Canon
   # it, or its document is not a valid context. Canon performs no network
   # access.
   class JsonLdRemoteContextError < JsonLdError; end
+  # Base error class for the TOML canonicalization lane (moxml/canon#444).
+  class TomlError < Error; end
+
+  # Error raised when a TOML document is malformed: the teptris engine
+  # refused the input (TOML 1.1 grammar or semantic violation). The
+  # message carries the engine diagnostic with its 1-based position
+  # ("... (line N, column M)").
+  class TomlParseError < TomlError
+    attr_reader :line, :column
+
+    # @param message [String] the full diagnostic message
+    # @param line [Integer, nil] 1-based line number
+    # @param column [Integer, nil] 1-based column number
+    def initialize(message, line: nil, column: nil)
+      @line = line
+      @column = column
+      super(message)
+    end
+  end
+
+  # Error raised when the TOML engine is unavailable: the TOML lane
+  # requires the `teptris` gem (the libteptris TOML 1.1 binding), loaded
+  # lazily on first use.
+  class TomlUnavailableError < TomlError; end
 end
