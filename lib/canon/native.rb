@@ -42,6 +42,23 @@ module Canon
   #   Canon::Native.rdfc_equivalent(first, second)
   #   Canon::Native.rdfc_diff(first, second)
   #
+  # Streaming (chunk-fed) canonicalization and canonical digest:
+  #
+  #   stream = Canon::Native::DigestStream.new(format)   # :xml, :json, :yaml
+  #   stream.update(chunk)                             # raw bytes of one chunk
+  #   stream.finish                                    # lowercase SHA-256 hex
+  #
+  #   stream = Canon::Native::CanonicalStream.new(format)
+  #   stream.update(chunk)   # -> the canonical bytes completed by this chunk
+  #   stream.finish          # -> the trailing canonical bytes
+  #
+  # The stream classes are stateful per object (each stream owns its
+  # engine state; nothing is shared between streams) and exist only
+  # when the compiled extension is loaded. `Canon::Native.enabled?`
+  # resolves the `native:` engine option (`:auto`, `true`, `false`)
+  # accepted by the Canon JSON/JCS, CBOR, RDFC-1.0 and streaming
+  # entry points, mirroring `Canon::Merge`.
+  #
   # The CBOR entry points follow canon-rs 0.1.11's deterministic CBOR
   # face (RFC 8949 Section 4.2.1) and mirror {Canon::Cbor}: inputs are
   # Strings of bytes (read as bytes regardless of encoding; a non-String
@@ -122,6 +139,26 @@ module Canon
         File.join(release, "canon_native.#{dlext}"),
         File.join(release, "canon_native.bundle"),
       ].uniq
+    end
+
+    # Resolves a caller's `native:` engine option to a Boolean:
+    # `:auto` follows {available?}, `true` and `false` force the lane,
+    # and any other value raises `Canon::Error` (the same contract as
+    # `Canon::Merge`).
+    #
+    # @param option [Symbol, Boolean] :auto, true or false
+    # @return [Boolean] whether the native engine should serve the call
+    # @raise [Canon::Error] for any value other than :auto, true or false
+    def self.enabled?(option)
+      case option
+      when true then true
+      when false then false
+      when :auto then available?
+      else
+        raise Canon::Error,
+              "Unsupported native option: #{option.inspect} " \
+              "(expected :auto, true or false)"
+      end
     end
 
     # Installed only when no compiled extension was loaded: the

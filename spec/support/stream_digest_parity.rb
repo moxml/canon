@@ -87,6 +87,15 @@ require "yaml"
 # * i_structure_500_nested_arrays.json: ledgered dynamically on engine
 #   builds whose nesting guard caps below 500 (the mingw builds refuse
 #   a 500-deep array where the Unix builds accept 999).
+#
+# Native streaming lane (moxml/canon#482): under the magnus extension
+# the XML streaming digest rides the canon-rs chunk-fed C14N writer.
+# Its bytes are identical to the pure-Ruby SAX writer on all 191 XML
+# corpus documents (digest_stream_parity_spec pins native-vs-pure), so
+# the XML ledgers above are unchanged. The canon-rs YAML stream
+# diverges from canon's streaming YAML writer on 110 yaml-test-suite
+# rows (45 different bytes, 37/28 accept-vs-refuse), so the default
+# YAML lane stays on the pure-Ruby Psych-event writer.
 module StreamDigestParity
   module_function
 

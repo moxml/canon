@@ -587,4 +587,116 @@ RSpec.describe Canon::Cbor do
     expect(cbv.null.to_s).to eq("null")
     expect(cbv.undefined.to_s).to eq("undefined")
   end
+
+  describe "native engine fast path (moxml/canon#482)" do
+    before do
+      skip "Canon::Native extension not available (run: bundle exec rake native:build)" unless Canon::Native.available?
+    end
+
+    def diff_shape(result)
+      result.differences.map do |difference|
+        [difference.path, difference.kind, difference.message,
+         difference.value_a, difference.value_b]
+      end
+    end
+
+    vectors = %w[
+      00 17 1818 1903e8 1a000f4240 1bffffffffffffffff 20 3863 f90000
+      f98000 f97e00 fa47c35000 fb3ff199999999999a f4 f5 f6 f7 40
+      4401020304 60 6161 62c3bc 80 83010203 a0 a201020304
+      a26161016162820203 9fff bf61610161629f0203ffff a22001186402
+    ].freeze
+
+    vectors.each do |vector|
+      it "matches the pure-Ruby lane on the RFC 8949 vector #{vector}" do
+        input = hex(vector)
+        pure = described_class.canonical_form(input, native: false)
+        forced = described_class.canonical_form(input, native: true)
+        expect(forced).to eq(pure)
+        expect(described_class.canonical_form(input)).to eq(pure)
+        expect(described_class.canonical_digest(input, native: true))
+          .to eq(described_class.canonical_digest(input, native: false))
+        expect(described_class.equivalent?(input, pure, native: true))
+          .to be(true)
+        expect(described_class.equivalent?(input, pure, native: false))
+          .to be(true)
+      end
+    end
+
+    it "produces the same structured diff from both lanes" do
+      cases = [
+        ["a2616101616202", "a2616103616202"],
+        ["a2616101616202", "a2616202616101"],
+        ["01", "f93c00"],
+        ["8101", "80"],
+        ["80", "8101"],
+        ["a2616101616202", "a2616101616302"],
+        ["c101", "c201"],
+        ["c101", "c102"],
+        ["820102", "83010203"],
+        ["f90000", "f98000"],
+      ]
+      cases.each do |left_hex, right_hex|
+        left = hex(left_hex)
+        right = hex(right_hex)
+        forced = described_class.diff(left, right, native: true)
+        pure = described_class.diff(left, right, native: false)
+        expect(diff_shape(forced)).to eq(diff_shape(pure))
+        expect(forced.equivalent?).to eq(pure.equivalent?)
+        expect(described_class.diff(left, right).equivalent?)
+          .to eq(pure.equivalent?)
+      end
+    end
+
+    it "keeps the pure-Ruby exception classes and messages for malformed CBOR" do
+      malformed = ["", "1c", "0000", "61", "f818", "ff", "5f4100", "a201000101"]
+      malformed.each do |input_hex|
+        input = hex(input_hex)
+        begin
+          described_class.canonical_form(input, native: false)
+          raise "expected pure-Ruby refusal for #{input_hex}"
+        rescue StandardError => e
+          expect { described_class.canonical_form(input) }
+            .to raise_error(e.class, e.message)
+          expect { described_class.canonical_digest(input) }
+            .to raise_error(e.class, e.message)
+        end
+      end
+    end
+
+    it "accepts other OpenSSL digest algorithms on the native lane" do
+      input = hex("bf6346756ef563416d7421ff")
+      expect(described_class.canonical_digest(input, algorithm: "sha512"))
+        .to eq(OpenSSL::Digest.new("sha512")
+          .hexdigest(described_class.canonical_form(input, native: false)))
+    end
+
+    it "keeps the pure-Ruby ArgumentError for a non-String input" do
+      expect { described_class.canonical_form(123) }
+        .to raise_error(ArgumentError, /must be a String of bytes/)
+    end
+
+    it "matches the pure-Ruby lane on deterministic pseudo-random byte strings" do
+      rng = Random.new(20_261_231)
+      samples = Array.new(150) { rng.bytes(rng.rand(0..10)) }
+      samples.each do |input|
+        pure = begin
+          [:ok, described_class.canonical_form(input, native: false)]
+        rescue StandardError => e
+          [:err, e.class, e.message]
+        end
+        auto = begin
+          [:ok, described_class.canonical_form(input)]
+        rescue StandardError => e
+          [:err, e.class, e.message]
+        end
+        expect(auto).to eq(pure), "input #{input.unpack1('H*')}"
+      end
+    end
+
+    it "validates the native option and reports the absent extension" do
+      expect { described_class.canonical_form("\x00".b, native: :nope) }
+        .to raise_error(Canon::Error, /Unsupported native option/)
+    end
+  end
 end

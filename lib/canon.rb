@@ -154,9 +154,10 @@ module Canon
   # byte-identity contract.
   def self.canonicalize_io(io, out, format: :xml,
                            chunk: Canon::Digest::DEFAULT_CHUNK_SIZE,
-                           xml_profile: :c14n10_stream)
+                           xml_profile: :c14n10_stream, native: :auto)
     Canon::Digest.canonicalize_io(io, out, format: format, chunk: chunk,
-                                           xml_profile: xml_profile)
+                                           xml_profile: xml_profile,
+                                           native: native)
   end
 
   # Whether two document sources have the same canonical digest,
@@ -164,11 +165,12 @@ module Canon
   def self.equivalent_io?(io1, io2, format: :xml,
                           algorithm: Canon::Digest::DEFAULT_ALGORITHM,
                           chunk: Canon::Digest::DEFAULT_CHUNK_SIZE,
-                          xml_profile: :c14n10_stream)
+                          xml_profile: :c14n10_stream, native: :auto)
     Canon::Digest.equivalent_io?(io1, io2, format: format,
                                            algorithm: algorithm,
                                            chunk: chunk,
-                                           xml_profile: xml_profile)
+                                           xml_profile: xml_profile,
+                                           native: native)
   end
 
   # The deterministic digest of a directory tree. See

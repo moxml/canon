@@ -23,6 +23,7 @@ module Canon
     autoload :Adapters, "canon/tree_diff/adapters"
     autoload :Core, "canon/tree_diff/core"
     autoload :Matchers, "canon/tree_diff/matchers"
+    autoload :NativeMatcher, "canon/tree_diff/native_matcher"
     autoload :OperationConverter, "canon/tree_diff/operation_converter"
     autoload :OperationConverterHelpers,
              "canon/tree_diff/operation_converter_helpers"

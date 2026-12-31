@@ -284,4 +284,65 @@ RSpec.describe "streaming canonical output and equivalence" do
       expect(second.live_slots_at_eof - baseline).to be < 20_000
     end
   end
+
+  describe "native streaming fast path (moxml/canon#482)" do
+    before do
+      skip "Canon::Native extension not available (run: bundle exec rake native:build)" unless Canon::Native.available?
+    end
+
+    def canonicalize_native(source, format, **options)
+      out = StringIO.new(+"")
+      Canon.canonicalize_io(StringIO.new(source), out, format: format,
+                                                       **options)
+      out.string
+    end
+
+    it "writes the same canonical bytes as the pure-Ruby lane" do
+      {
+        xml: STREAM_CANONICALIZE_XML_SAMPLE,
+        yaml: STREAM_CANONICALIZE_YAML_SAMPLE,
+      }.each do |format, source|
+        pure = canonicalize_native(source, format, native: false)
+        forced = canonicalize_native(source, format, native: true)
+        expect(forced).to eq(pure)
+        expect(canonicalize_native(source, format)).to eq(pure)
+        expect(pure).to eq(Canon::Digest.canonical_form(source, format))
+      end
+    end
+
+    it "writes UTF-8 text content byte-identically" do
+      source = "<r><!-- c --><a>héllo 日本語 😀</a></r>"
+      out = StringIO.new(+"")
+      Canon.canonicalize_io(StringIO.new(source), out, format: :xml,
+                                                       native: true)
+      expect(out.string).to eq(Canon::Digest.canonical_form(source, :xml))
+    end
+
+    it "keeps the pure-Ruby writer for JSON and rejects native JSON" do
+      source = STREAM_CANONICALIZE_JSON_SAMPLE
+      expect(canonicalize_native(source, :json))
+        .to eq(Canon::Digest.canonical_form(source, :json))
+      expect { canonicalize_native(source, :json, native: true) }
+        .to raise_error(Canon::Error,
+                        /native streaming is not available for :json/)
+    end
+
+    it "propagates the same validation error class on the native lane" do
+      expect do
+        canonicalize_native("<r><unclosed></r>", :xml, native: true)
+      end.to raise_error(Canon::ValidationError)
+      expect do
+        canonicalize_native("a: [1,", :yaml, native: true)
+      end.to raise_error(Canon::ValidationError)
+    end
+
+    it "serves equivalent_io? through the native lane" do
+      expect(Canon.equivalent_io?(StringIO.new('<r a="1" b="2"/>'),
+                                  StringIO.new('<r b="2" a="1"/>'),
+                                  format: :xml, native: true)).to be(true)
+      expect(Canon.equivalent_io?(StringIO.new("<r/>"),
+                                  StringIO.new("<b/>"),
+                                  format: :xml, native: true)).to be(false)
+    end
+  end
 end

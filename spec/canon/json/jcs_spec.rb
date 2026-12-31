@@ -156,4 +156,77 @@ RSpec.describe Canon::Json::JCS do
       10.times { expect(canonicalize(input)).to eq(first) }
     end
   end
+
+  describe "native engine fast path (moxml/canon#482)" do
+    before do
+      skip "Canon::Native extension not available (run: bundle exec rake native:build)" unless Canon::Native.available?
+    end
+
+    it "matches the pure-Ruby lane on the RFC 8785 vector corpus" do
+      root = File.expand_path("../../fixtures/corpora/json-csc", __dir__)
+      %w[arrays french structures unicode values weird].each do |name|
+        input = File.read(File.join(root, "input/#{name}.json"),
+                          encoding: Encoding::UTF_8)
+        expected = File.binread(File.join(root, "output/#{name}.json"))
+        expect(described_class.canonicalize(input, native: false).b)
+          .to eq(expected)
+        expect(described_class.canonicalize(input, native: true).b)
+          .to eq(expected)
+        expect(described_class.canonicalize(input).b).to eq(expected)
+      end
+    end
+
+    it "keeps the pure-Ruby refusal classes and messages" do
+      refusals = [
+        '{"a":1,"a":2}', '{"a":1,"\u0061":2}', "[9007199254740993]",
+        '{"a":1e400}', '{"a":1,}', '{"a":1', "{", "01",
+        %q("\ud800"), "\xff".b
+      ]
+      refusals.each do |input|
+        pure_error = nil
+        begin
+          described_class.canonicalize(input, native: false)
+        rescue StandardError => e
+          pure_error = e
+        end
+        expect(pure_error).not_to be_nil,
+                                  "expected refusal for #{input.inspect}"
+        expect { described_class.canonicalize(input) }
+          .to raise_error(pure_error.class, pure_error.message)
+      end
+    end
+
+    it "handles nesting past the Ruby engine boundary without crashing" do
+      accepted = ("[" * 1000) + ("]" * 1000)
+      expect(described_class.canonicalize(accepted))
+        .to eq(described_class.canonicalize(accepted, native: false))
+
+      too_deep = ("[" * 1001) + ("]" * 1001)
+      pure_error = nil
+      begin
+        described_class.canonicalize(too_deep, native: false)
+      rescue StandardError => e
+        pure_error = e
+      end
+      expect(pure_error).to be_a(Yeptris::JSON::ParseError)
+      expect { described_class.canonicalize(too_deep) }
+        .to raise_error(pure_error.class, pure_error.message)
+      expect { described_class.canonicalize(("[" * 5000) + ("]" * 5000)) }
+        .to raise_error(Yeptris::JSON::ParseError)
+      expect do
+        described_class.canonicalize(format("%<open>s1%<close>s", open: "{\"a\":" * 5000, close: "}" * 5000))
+      end.to raise_error(Yeptris::JSON::ParseError)
+    end
+
+    it "keeps the pure-Ruby serializer for parsed Ruby objects" do
+      object = { "b" => 1, "a" => [true, nil], "c" => 0.5 }
+      expect(described_class.canonicalize(object))
+        .to eq(described_class.canonicalize(object, native: false))
+    end
+
+    it "validates the native option" do
+      expect { described_class.canonicalize("{}", native: :nope) }
+        .to raise_error(Canon::Error, /Unsupported native option/)
+    end
+  end
 end

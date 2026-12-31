@@ -55,6 +55,19 @@ module Canon
       # @param doc2 [Object] Second document (format-specific)
       # @return [Hash] Diff results with :operations, :matching, :statistics
       def diff(doc1, doc2)
+        tree1, tree2 = build_trees(doc1, doc2)
+        matching = @matcher.match(tree1, tree2)
+        diff_with_matching(tree1, tree2, matching, @matcher.statistics)
+      end
+
+      # Builds the format trees for a document pair: adapter conversion,
+      # comment filtering when comments are ignored, and the node-count
+      # hazard limit.
+      #
+      # @param doc1 [Object] First document (format-specific)
+      # @param doc2 [Object] Second document (format-specific)
+      # @return [Array(TreeNode, TreeNode)] the two trees
+      def build_trees(doc1, doc2)
         tree1 = @adapter.to_tree(doc1)
         tree2 = @adapter.to_tree(doc2)
 
@@ -68,9 +81,19 @@ module Canon
         check_node_count_limit(tree1)
         check_node_count_limit(tree2)
 
-        # Match trees
-        matching = @matcher.match(tree1, tree2)
+        [tree1, tree2]
+      end
 
+      # Detects operations for an already-computed matching and returns
+      # the diff result hash.
+      #
+      # @param tree1 [TreeNode] First tree
+      # @param tree2 [TreeNode] Second tree
+      # @param matching [Matching] the matched node pairs
+      # @param statistics [Hash] the matching statistics
+      # @return [Hash] Diff results with :operations, :matching,
+      #   :statistics, :trees
+      def diff_with_matching(tree1, tree2, matching, statistics)
         # Detect operations with match_options for proper normalization
         detector = Operations::OperationDetector.new(tree1, tree2, matching,
                                                      @match_options)
@@ -80,7 +103,7 @@ module Canon
         {
           operations: operations,
           matching: matching,
-          statistics: @matcher.statistics,
+          statistics: statistics,
           trees: { tree1: tree1, tree2: tree2 },
         }
       end

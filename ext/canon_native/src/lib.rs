@@ -6,24 +6,29 @@
 //! Canonicalization 1.0 (RDFC-1.0) for N-Quads, canonical digests,
 //! equivalence, structured differences, the semantic tree diff, the RFC
 //! 6902/7396/5261 patch formats, and the three-way structural merge.
-//! Every function is stateless — arguments in, Ruby values out — so the
-//! extension holds no global mutable state and independent calls are
-//! safe from worker Ractors.
+//! The streaming digest and canonical form ride canon-rs's chunk-fed
+//! `DigestStream` / `CanonicalStream` state machines (one owned engine
+//! per Ruby stream object; nothing is shared between streams). Every
+//! module function is stateless — arguments in, Ruby values out — so
+//! independent calls are safe from worker Ractors.
+
+use std::cell::RefCell;
 
 use magnus::{
-    function, kwargs,
+    function, kwargs, method,
     prelude::*,
     r_hash::ForEach,
     scan_args::{get_kwargs, scan_args},
-    Error, ExceptionClass, Float, Integer, RArray, RHash, RString, Ruby, Value,
+    Error, ExceptionClass, Float, Integer, RArray, RHash, RString, RTypedData, Ruby, Value,
 };
 
 use canon_rs::{
     merge::{Conflict, MergeResult},
     patch::GeneratedPatch,
     semantic::{MatchBy, SemanticDiffOptions},
-    CanonicalizeOptions, CborDiffResult, ComparisonResult, DiffCode, DiffValue, Difference,
-    Error as CanonRsError, Format, JsonNumber, JsonValue, PatchValue, Profile, RdfcDiffResult,
+    CanonicalStream, CanonicalizeOptions, CborDiffResult, ComparisonResult, DiffCode, DiffValue,
+    Difference, DigestStream, Error as CanonRsError, Format, JsonNumber, JsonValue, PatchValue,
+    Profile, RdfcDiffResult,
 };
 
 extern "C" {
@@ -693,10 +698,62 @@ fn native_ruby_canonical_digest(ruby: &Ruby, args: &[Value]) -> Result<String, E
     canon_rs::ruby_canonical_digest(format, &content).map_err(|error| canon_error(ruby, error))
 }
 
+/// Maximum JSON nesting depth the JCS wrapper accepts.
+///
+/// Ruby's JSON engine (yeptris) accepts up to 1000 nested containers and
+/// refuses deeper documents (`not strict JSON`); canon-rs's recursive
+/// JCS parser has no depth guard and a pathologically nested document
+/// (JSONTestSuite's `n_structure_open_array_object.json`: 50 000 levels)
+/// overflows the Rust stack and aborts the process. The wrapper refuses
+/// early instead, and the Ruby JCS lane falls back to its own parser for
+/// the exact acceptance boundary and refusal.
+const JCS_MAX_NESTING_DEPTH: usize = 1000;
+
+/// Maximum container nesting depth of a JSON text, counting `{`/`[`
+/// outside string literals (escaped quotes inside strings are skipped).
+/// Only used as a stack-safety pre-check: a malformed document may
+/// miscount, and the parser then reports its own syntax error.
+fn json_nesting_depth(content: &str) -> usize {
+    let mut depth = 0usize;
+    let mut max_depth = 0usize;
+    let mut in_string = false;
+    let mut escape = false;
+    for &byte in content.as_bytes() {
+        if in_string {
+            if escape {
+                escape = false;
+            } else if byte == b'\\' {
+                escape = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'{' | b'[' => {
+                depth += 1;
+                if depth > max_depth {
+                    max_depth = depth;
+                }
+            }
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    max_depth
+}
+
 fn native_jcs_canonicalize(ruby: &Ruby, args: &[Value]) -> Result<String, Error> {
     let args = scan_args::<(Value,), (), (), (), (), ()>(args)?;
     let (content,) = args.required;
     let content = value_to_string(ruby, content)?;
+    if json_nesting_depth(&content) > JCS_MAX_NESTING_DEPTH {
+        return Err(Error::new(
+            exception_class(ruby, "Canon::Json::JCS::Error"),
+            format!("JSON nesting depth exceeds the {JCS_MAX_NESTING_DEPTH}-container limit"),
+        ));
+    }
     canon_rs::jcs_canonicalize(&content).map_err(|error| canon_error(ruby, error))
 }
 
@@ -899,6 +956,147 @@ fn native_rdfc_diff(ruby: &Ruby, args: &[Value]) -> Result<Value, Error> {
     rdfc_diff_to_ruby(ruby, &result)
 }
 
+// ---------------------------------------------------------------------------
+// Streaming canonical digest and canonical form (canon-rs chunk-fed
+// DigestStream / CanonicalStream state machines)
+// ---------------------------------------------------------------------------
+
+/// Builds a `Canon::ValidationError` (message, format:) — the class the
+/// pure-Ruby streaming writers raise for malformed input.
+fn validation_error(ruby: &Ruby, format: &str, message: String) -> Error {
+    let class = exception_class(ruby, "Canon::ValidationError");
+    let format_symbol: Value = ruby.to_symbol(format).as_value();
+    let keywords = kwargs!(ruby, "format" => format_symbol);
+    match class.new_instance((message.clone(), keywords)) {
+        Ok(instance) => Error::from(instance),
+        Err(_) => Error::new(class, message),
+    }
+}
+
+/// Maps a canon-rs streaming error onto the Ruby streaming lane's error
+/// classes: malformed-input failures are `Canon::ValidationError` (the
+/// class the pure-Ruby writers raise), everything else keeps the
+/// module-wide mapping.
+fn stream_error(ruby: &Ruby, error: CanonRsError) -> Error {
+    match error {
+        CanonRsError::XmlParse(message) => {
+            validation_error(ruby, "xml", format!("XML parse error: {message}"))
+        }
+        CanonRsError::HtmlParse(message) => {
+            validation_error(ruby, "html", format!("HTML parse error: {message}"))
+        }
+        CanonRsError::JsonParse(message) => {
+            validation_error(ruby, "json", format!("JSON parse error: {message}"))
+        }
+        CanonRsError::JsonDuplicateKey(key) => validation_error(
+            ruby,
+            "json",
+            format!("duplicate key \"{key}\" in JSON object"),
+        ),
+        CanonRsError::YamlParse(message) => {
+            validation_error(ruby, "yaml", format!("YAML parse error: {message}"))
+        }
+        CanonRsError::YamlUnsupported(message) => validation_error(
+            ruby,
+            "yaml",
+            format!("unsupported YAML construct: {message}"),
+        ),
+        other => canon_error(ruby, other),
+    }
+}
+
+fn stream_finished_error(ruby: &Ruby, class: &str) -> Error {
+    Error::new(
+        ruby.exception_runtime_error(),
+        format!("{class} already finished"),
+    )
+}
+
+/// `Canon::Native::DigestStream` — the chunk-fed canonical digest
+/// state machine (`#new(format)`, `#update(chunk)`, `#finish` -> hex).
+#[magnus::wrap(class = "Canon::Native::DigestStream", free_immediately, size)]
+struct RubyDigestStream {
+    inner: RefCell<Option<DigestStream>>,
+}
+
+impl RubyDigestStream {
+    fn new(ruby: &Ruby, args: &[Value]) -> Result<RTypedData, Error> {
+        let args = scan_args::<(Value,), (), (), (), (), ()>(args)?;
+        let (format,) = args.required;
+        let format = parse_format(ruby, format)?;
+        let stream = DigestStream::new(format).map_err(|error| canon_error(ruby, error))?;
+        Ok(ruby.wrap(Self {
+            inner: RefCell::new(Some(stream)),
+        }))
+    }
+
+    fn update(ruby: &Ruby, this: &Self, args: &[Value]) -> Result<(), Error> {
+        let args = scan_args::<(Value,), (), (), (), (), ()>(args)?;
+        let (chunk,) = args.required;
+        let bytes = bytes_argument(ruby, chunk)?;
+        let mut inner = this.inner.borrow_mut();
+        let stream = inner
+            .as_mut()
+            .ok_or_else(|| stream_finished_error(ruby, "Canon::Native::DigestStream"))?;
+        stream
+            .update(&bytes)
+            .map_err(|error| stream_error(ruby, error))
+    }
+
+    fn finish(ruby: &Ruby, this: &Self) -> Result<String, Error> {
+        let stream = this
+            .inner
+            .borrow_mut()
+            .take()
+            .ok_or_else(|| stream_finished_error(ruby, "Canon::Native::DigestStream"))?;
+        stream.finish().map_err(|error| stream_error(ruby, error))
+    }
+}
+
+/// `Canon::Native::CanonicalStream` — the chunk-fed canonical writer
+/// state machine (`#new(format)`, `#update(chunk)` -> canonical bytes,
+/// `#finish` -> trailing canonical bytes).
+#[magnus::wrap(class = "Canon::Native::CanonicalStream", free_immediately, size)]
+struct RubyCanonicalStream {
+    inner: RefCell<Option<CanonicalStream>>,
+}
+
+impl RubyCanonicalStream {
+    fn new(ruby: &Ruby, args: &[Value]) -> Result<RTypedData, Error> {
+        let args = scan_args::<(Value,), (), (), (), (), ()>(args)?;
+        let (format,) = args.required;
+        let format = parse_format(ruby, format)?;
+        let stream = CanonicalStream::new(format).map_err(|error| canon_error(ruby, error))?;
+        Ok(ruby.wrap(Self {
+            inner: RefCell::new(Some(stream)),
+        }))
+    }
+
+    fn update(ruby: &Ruby, this: &Self, args: &[Value]) -> Result<RString, Error> {
+        let args = scan_args::<(Value,), (), (), (), (), ()>(args)?;
+        let (chunk,) = args.required;
+        let bytes = bytes_argument(ruby, chunk)?;
+        let mut inner = this.inner.borrow_mut();
+        let stream = inner
+            .as_mut()
+            .ok_or_else(|| stream_finished_error(ruby, "Canon::Native::CanonicalStream"))?;
+        let output = stream
+            .update(&bytes)
+            .map_err(|error| stream_error(ruby, error))?;
+        Ok(ruby.str_from_slice(&output))
+    }
+
+    fn finish(ruby: &Ruby, this: &Self) -> Result<RString, Error> {
+        let stream = this
+            .inner
+            .borrow_mut()
+            .take()
+            .ok_or_else(|| stream_finished_error(ruby, "Canon::Native::CanonicalStream"))?;
+        let output = stream.finish().map_err(|error| stream_error(ruby, error))?;
+        Ok(ruby.str_from_slice(&output))
+    }
+}
+
 #[magnus::init]
 fn init(ruby: &Ruby) -> Result<(), Error> {
     // The extension holds no global mutable state: every call is a pure
@@ -958,6 +1156,19 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     )?;
     native.define_module_function("rdfc_equivalent", function!(native_rdfc_equivalent, -1))?;
     native.define_module_function("rdfc_diff", function!(native_rdfc_diff, -1))?;
+
+    let digest_stream_class = native.define_class("DigestStream", ruby.class_object())?;
+    let _ = <RubyDigestStream as magnus::TypedData>::class(ruby);
+    digest_stream_class.define_singleton_method("new", function!(RubyDigestStream::new, -1))?;
+    digest_stream_class.define_method("update", method!(RubyDigestStream::update, -1))?;
+    digest_stream_class.define_method("finish", method!(RubyDigestStream::finish, 0))?;
+
+    let canonical_stream_class = native.define_class("CanonicalStream", ruby.class_object())?;
+    let _ = <RubyCanonicalStream as magnus::TypedData>::class(ruby);
+    canonical_stream_class
+        .define_singleton_method("new", function!(RubyCanonicalStream::new, -1))?;
+    canonical_stream_class.define_method("update", method!(RubyCanonicalStream::update, -1))?;
+    canonical_stream_class.define_method("finish", method!(RubyCanonicalStream::finish, 0))?;
 
     Ok(())
 }
