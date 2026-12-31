@@ -25,6 +25,10 @@ Key features:
 * **Multi-document streams**: YAML multi-document (`---`-separated) and JSON
   Lines / NDJSON canonical form, SHA-256 digest (with per-document digests
   and a sorted-set JSON Lines mode) and document-count-aware equivalence
+* **Agent-payload canonicalization**: strict RFC 8785 JCS preimages with
+  I-JSON refusals, RFC 7638 JWK thumbprints, RFC 7515 JWS signing inputs and
+  deterministic CBOR claims for A2A Agent Cards, MCP/VERNOT messages, SCITT
+  statements, x402 receipts and C2PA claims
 * **Semantic comparison**: Compare meaning, not formatting — attributes by
   expanded name (namespace URI + local name), prefixes never affect results
 * **Multiple interfaces**: Ruby API, CLI, RSpec matchers
@@ -215,6 +219,9 @@ $ canon help
   TOML 1.1 canonical form, digest, equivalence, diff and patch
 * **link:docs/_references/multidoc-streams.adoc[Multi-document streams]** -
   YAML multi-document and JSON Lines canonical form and digest
+* **link:docs/_references/agent-payload-canonicalization.adoc[Agent-payload canonicalization]** -
+  JCS preimages, RFC 7638 JWK thumbprints, JWS signing inputs and
+  deterministic CBOR claims for A2A, MCP/VERNOT, SCITT, x402 and C2PA
 * **link:docs/features/regenerate-expected[Regenerating expected heredocs]** -
   `CANON_REGENERATE_EXPECTED=true` to rewrite failing `be_*_equivalent_to`
   heredocs in-place from the prettyprinted received value
@@ -471,6 +478,34 @@ line; hazard limits `Canon::Multidoc::MAX_DOCUMENTS` (1,000,000),
 `MAX_RECORDS` (1,000,000) and `MAX_RECORD_BYTES` (64 MiB). See
 link:docs/_references/multidoc-streams.adoc[**multi-document streams**] for
 the full specification.
+=== Agent-payload canonicalization (JCS, JWS and deterministic CBOR)
+
+`Canon::AgentPayload` bundles the signing preimages agent-interop
+protocols require: a strict RFC 8785 JCS preimage and digest, RFC 7638
+JWK thumbprints, RFC 7515 JWS signing inputs and RFC 8949 Section 4.2.1
+deterministic CBOR digests (delegating to `Canon::Cbor` and, when loaded,
+`Canon::Xmldsig`):
+
+[source,ruby]
+----
+card = { "name" => "Canon Invoice Agent", "url" => "https://agent.example.com/a2a" }
+Canon::AgentPayload.jcs_preimage(card)   # => RFC 8785 canonical JSON
+Canon::AgentPayload.digest(card)         # => SHA-256 hex of the preimage
+Canon::AgentPayload.jws_signing_input(
+  { "alg" => "ES256", "typ" => "JOSE" }, card
+)                                        # => base64url(JCS(header)) + "." + base64url(JCS(payload))
+Canon::AgentPayload.jwk_thumbprint(jwk)  # => RFC 7638 thumbprint (base64url)
+Canon::AgentPayload.cbor_digest(claim)   # => SHA-256 hex of deterministic CBOR
+----
+
+Non-I-JSON input is refused with `Canon::AgentPayload::Error` carrying a
+`reason` (`:duplicate_key`, `:lone_surrogate`, `:invalid_utf8`,
+`:non_finite`, `:integer_out_of_range`, `:malformed_json`). The
+canon-rs counterpart is `canon_rs::agent_payload`. The vendored
+conformance vectors cover RFC 8785, RFC 7638, and synthetic A2A, VERNOT,
+x402, SCITT and C2PA payloads. See
+link:docs/_references/agent-payload-canonicalization.adoc[**Signing agent
+payloads with canon**] for the recipes.
 
 === Benchmarks
 
