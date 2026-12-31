@@ -335,6 +335,14 @@ values: `strict`, `normalize`, or `ignore` (XML/HTML only)
 `--match-profile PROFILE`:: Use predefined match profile: `strict`,
 `rendered`, `spec_friendly`, or `content_only`
 
+`--match-by VALUE`:: Align keyed collections by identity: an XML/HTML
+element attribute (`@id`, `id`, `xml:id`, `@name`, `@key`) or a JSON/YAML
+array object field path (`id`, `name`, `metadata.name`). A mid-list
+insertion produces one insert/missing diff rather than a positional
+cascade; reorders produce move diffs. Supported by the DOM algorithm for
+XML/HTML/JSON/YAML; the semantic algorithm serves it through the canon-rs
+native engine (XML/JSON/YAML strings, default match options).
+
 See link:../../features/match-options/[Match options] for detailed dimension reference.
 
 === Output options

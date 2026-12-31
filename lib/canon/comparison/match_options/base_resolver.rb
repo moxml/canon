@@ -23,7 +23,7 @@ module Canon
           # @param global_options [Hash, nil] Global configured options
           # @return [Hash] Resolved options for all dimensions
           def resolve(format:, match_profile: nil, match: nil, preprocessing: nil,
-                      global_profile: nil, global_options: nil)
+                      match_by: nil, global_profile: nil, global_options: nil)
             # Start with format-specific defaults
             options = format_defaults(format).dup
 
@@ -54,11 +54,16 @@ module Canon
               options[:preprocessing] = preprocessing
             end
 
+            # Apply per-call match_by if specified (overrides profile)
+            options[:match_by] = match_by unless match_by.nil?
+
             # Apply per-call explicit options if specified (highest priority)
             if match
               validate_match_options!(match)
               options.merge!(match)
             end
+
+            MatchOptions::MatchBy.validate!(format, options[:match_by]) if options.key?(:match_by)
 
             options
           end
@@ -141,6 +146,7 @@ module Canon
               unicode_normalization
               numeric_tolerance
               semantic_types
+              match_by
             ]
 
             ValueRules.validate_depth_options!(match_options)

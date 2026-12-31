@@ -109,6 +109,7 @@ module Canon
             diff_mode_option,
             *match_dimension_options,
             match_profile_option,
+            match_by_option,
             *diff_formatting_options,
           ].freeze
         end
@@ -167,6 +168,20 @@ module Canon
             cli_flag: "--match-profile",
             aliases: ["-p"],
             description: "Match profile: strict, rendered, spec_friendly, or content_only",
+            applies_to: %i[xml html json yaml],
+          }
+        end
+
+        # Match by option (identity-keyed alignment)
+        def match_by_option
+          {
+            name: :match_by,
+            type: :string,
+            default: nil,
+            cli_flag: "--match-by",
+            description: "Identity key for keyed matching: XML/HTML " \
+                         "attribute (e.g. @id, xml:id) or JSON/YAML field " \
+                         "path (e.g. id, metadata.name)",
             applies_to: %i[xml html json yaml],
           }
         end

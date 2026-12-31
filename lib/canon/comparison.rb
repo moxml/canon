@@ -95,6 +95,7 @@ module Canon
     autoload :DiffNodeBuilder, "canon/comparison/diff_node_builder"
     autoload :Dimensions, "canon/comparison/dimensions"
     autoload :FormatDetector, "canon/comparison/format_detector"
+    autoload :KeyedAlignment, "canon/comparison/keyed_alignment"
     autoload :SchemaGate, "canon/comparison/schema_gate"
     autoload :HtmlComparator, "canon/comparison/html_comparator"
     autoload :HtmlCompareProfile, "canon/comparison/html_compare_profile"
@@ -132,6 +133,7 @@ module Canon
     UNEQUAL_ARRAY_ELEMENTS = 14
     UNEQUAL_TYPES = 15
     UNEQUAL_PRIMITIVES = 16
+    MOVED_NODE = 17
 
     # Keys that OperationConverter and SemanticTreeMatchStrategy accept.
     # Used to strip diff-only keys (e.g. +max_node_count+) from the
@@ -160,6 +162,7 @@ module Canon
       unicode_normalization
       numeric_tolerance
       semantic_types
+      match_by
     ].freeze
 
     # Human-readable labels for the integer comparison-result constants
@@ -184,6 +187,7 @@ module Canon
       UNEQUAL_ARRAY_ELEMENTS => "array elements differ",
       UNEQUAL_TYPES => "types differ",
       UNEQUAL_PRIMITIVES => "primitives differ",
+      MOVED_NODE => "moved",
     }.freeze
 
     # Translate a comparison result code (Integer constant or String label
@@ -430,31 +434,47 @@ module Canon
         # falls through to the Ruby pipeline below.
         native_option = resolved.fetch(:native, :auto)
         Canon::Native.enabled?(native_option) if resolved.key?(:native)
-        unless resolved[:verbose]
-          native_equivalent = native_semantic_equivalent(
-            obj1, obj2, tree_diff_format, match_opts_hash, native_option
+        match_by = MatchOptions::MatchBy.spec(match_opts_hash)
+
+        if match_by
+          if resolved[:verbose]
+            tree_diff_result = semantic_diff_match_by(
+              obj1, obj2, doc1, doc2, format1, tree_diff_format,
+              match_opts_hash, native_option, match_by
+            )
+          else
+            return semantic_diff_match_by_equivalent(
+              obj1, obj2, tree_diff_format, match_opts_hash, native_option,
+              match_by
+            )
+          end
+        else
+          unless resolved[:verbose]
+            native_equivalent = native_semantic_equivalent(
+              obj1, obj2, tree_diff_format, match_opts_hash, native_option
+            )
+            return native_equivalent unless native_equivalent.nil?
+          end
+
+          # Create TreeDiff integrator for the format.
+          # CRITICAL: Use match_opts_hash (resolved options with profile)
+          # not opts[:match].
+          integrator = Canon::TreeDiff::TreeDiffIntegrator.new(
+            format: tree_diff_format,
+            options: match_opts_hash,
           )
-          return native_equivalent unless native_equivalent.nil?
+
+          # Native semantic fast path: canon-rs supplies the matching result
+          # when the input is inside the parity contract (String sources,
+          # the default resolved match options, no canon-rs-only matcher
+          # phase); Ruby's OperationDetector and OperationConverter still
+          # build the operations and DiffNodes. `native: false` forces the
+          # pure-Ruby matcher, `native: true` forces the native lane.
+          tree_diff_result = native_semantic_diff(
+            obj1, obj2, doc1, doc2, format1, integrator, match_opts_hash,
+            native_option
+          ) || integrator.diff(doc1, doc2)
         end
-
-        # Create TreeDiff integrator for the format.
-        # CRITICAL: Use match_opts_hash (resolved options with profile)
-        # not opts[:match].
-        integrator = Canon::TreeDiff::TreeDiffIntegrator.new(
-          format: tree_diff_format,
-          options: match_opts_hash,
-        )
-
-        # Native semantic fast path: canon-rs supplies the matching result
-        # when the input is inside the parity contract (String sources,
-        # the default resolved match options, no canon-rs-only matcher
-        # phase); Ruby's OperationDetector and OperationConverter still
-        # build the operations and DiffNodes. `native: false` forces the
-        # pure-Ruby matcher, `native: true` forces the native lane.
-        tree_diff_result = native_semantic_diff(
-          obj1, obj2, doc1, doc2, format1, integrator, match_opts_hash,
-          native_option
-        ) || integrator.diff(doc1, doc2)
 
         # Extract only match-related keys for OperationConverter and
         # SemanticTreeMatchStrategy. These components expect match
@@ -518,6 +538,7 @@ module Canon
             match_profile: processed_opts[:match_profile],
             match: processed_opts[:match],
             preprocessing: processed_opts[:preprocessing],
+            match_by: processed_opts[:match_by],
             global_profile: processed_opts[:global_profile],
             global_options: processed_opts[:global_options],
           )
@@ -527,6 +548,7 @@ module Canon
             match_profile: processed_opts[:match_profile],
             match: processed_opts[:match],
             preprocessing: processed_opts[:preprocessing],
+            match_by: processed_opts[:match_by],
             global_profile: processed_opts[:global_profile],
             global_options: processed_opts[:global_options],
           )
@@ -536,6 +558,7 @@ module Canon
             match_profile: processed_opts[:match_profile],
             match: processed_opts[:match],
             preprocessing: processed_opts[:preprocessing],
+            match_by: processed_opts[:match_by],
             global_profile: processed_opts[:global_profile],
             global_options: processed_opts[:global_options],
           )
@@ -597,6 +620,11 @@ module Canon
           next if dimension == :unicode_normalization
           next if dimension == :numeric_tolerance
           next if dimension == :semantic_types
+
+          if dimension == :match_by
+            MatchOptions::MatchBy.validate!(format, behavior)
+            next
+          end
 
           # Validate dimension is known
           valid_dimensions = valid_dimensions_for_format(format)
@@ -672,6 +700,59 @@ module Canon
         doc.to_s
       end
 
+      # Resolve match options for a bare Ruby Hash/Array pair only when
+      # `match_by` is configured (explicitly or through global config);
+      # otherwise the existing array_diff/hash_diff shape is untouched.
+      def ruby_object_match_by_options(resolved)
+        format = resolved[:format] == :yaml ? :yaml : :json
+        merged = Pipeline.resolve_config(format, resolved)
+        return nil unless match_by_option_present?(merged)
+
+        resolve_match_options(format, merged)
+      end
+
+      def match_by_option_present?(options)
+        return true unless options[:match_by].nil?
+
+        [options[:match], options[:global_options], options[:profile]].any? do |candidate|
+          candidate.is_a?(Hash) && !candidate[:match_by].nil?
+        end
+      end
+
+      # Keyed comparison of parsed JSON/YAML Ruby objects (Hash/Array).
+      def ruby_object_diff(obj1, obj2, resolved, match_opts_hash)
+        format = resolved[:format] == :yaml ? :yaml : :json
+        opts = resolved.merge(match_opts: match_opts_hash)
+        differences = []
+        result = RubyObjectComparator.compare_objects(obj1, obj2, opts,
+                                                      differences, "")
+
+        return result == Comparison::EQUIVALENT unless opts[:verbose]
+
+        preprocessed = lambda do
+          [serialize_ruby_object(obj1, format),
+           serialize_ruby_object(obj2, format)]
+        end
+        ComparisonResult.new(
+          differences: differences,
+          preprocessed_strings: preprocessed,
+          format: format,
+          match_options: match_opts_hash,
+        )
+      end
+
+      def serialize_ruby_object(obj, format)
+        return obj if obj.is_a?(String)
+
+        if format == :yaml
+          Canon::YamlParsing.dump(obj)
+        else
+          Canon::JsonParsing.pretty_generate(obj)
+        end
+      rescue StandardError
+        obj.to_s
+      end
+
       # Perform DOM-based comparison (original behavior)
       def dom_diff(obj1, obj2, opts = {})
         resolved = opts.dup
@@ -681,15 +762,19 @@ module Canon
         # value lists (attributes, anchors) or node lists and compare
         # them as arrays. Element-wise, order-sensitive, each element
         # recursing through the normal pipeline (strings short-circuit,
-        # nodes take their own format path).
-        if obj1.is_a?(Array) && obj2.is_a?(Array)
-          return array_diff(obj1, obj2, resolved)
-        end
+        # nodes take their own format path). With match_by configured,
+        # parsed JSON/YAML structures take the keyed Ruby-object lane.
+        if (obj1.is_a?(Array) && obj2.is_a?(Array)) ||
+            (obj1.is_a?(Hash) && obj2.is_a?(Hash))
+          match_opts_hash = ruby_object_match_by_options(resolved)
+          if match_opts_hash
+            return ruby_object_diff(obj1, obj2, resolved, match_opts_hash)
+          end
 
-        # Hashes (metadata dumps the equivalent-xml matcher compared
-        # generically): key-wise deep comparison through the normal
-        # pipeline.
-        if obj1.is_a?(Hash) && obj2.is_a?(Hash)
+          if obj1.is_a?(Array)
+            return array_diff(obj1, obj2, resolved)
+          end
+
           return hash_diff(obj1, obj2, resolved)
         end
 
@@ -936,6 +1021,66 @@ module Canon
         Canon::TreeDiff::NativeMatcher.equivalent(
           obj1, obj2, format: format, options: match_opts_hash,
                       default_options: default_options, native: native_option
+        )
+      end
+
+      # Boolean semantic diff with keyed matching: canon-rs serves match_by;
+      # the pure-Ruby semantic matcher rejects it.
+      def semantic_diff_match_by_equivalent(obj1, obj2, format,
+                                            match_opts_hash, native_option,
+                                            match_by)
+        ensure_semantic_match_by_native!(obj1, obj2, format, match_opts_hash,
+                                         native_option, match_by)
+        result = native_semantic_equivalent(
+          obj1, obj2, format, match_opts_hash, native_option
+        )
+        raise semantic_match_by_error(match_by, format) if result.nil?
+
+        result
+      end
+
+      # Verbose semantic diff with keyed matching: the native matcher's
+      # pair set feeds Ruby's OperationDetector/OperationConverter.
+      def semantic_diff_match_by(obj1, obj2, doc1, doc2, format,
+                                 tree_diff_format, match_opts_hash,
+                                 native_option, match_by)
+        ensure_semantic_match_by_native!(obj1, obj2, tree_diff_format,
+                                         match_opts_hash, native_option,
+                                         match_by)
+        integrator = Canon::TreeDiff::TreeDiffIntegrator.new(
+          format: tree_diff_format,
+          options: match_opts_hash,
+        )
+        result = Canon::TreeDiff::NativeMatcher.new(
+          integrator: integrator, format: tree_diff_format,
+          options: match_opts_hash, native: native_option
+        ).diff(doc1, doc2, obj1, obj2)
+        raise semantic_match_by_error(match_by, format) if result.nil?
+
+        result
+      end
+
+      def ensure_semantic_match_by_native!(obj1, obj2, format, match_opts_hash,
+                                           native_option, match_by)
+        default_options = resolve_match_options(format, { format: format })
+        return if obj1.is_a?(String) && obj2.is_a?(String) &&
+          Canon::Native.enabled?(native_option) &&
+          Canon::TreeDiff::NativeMatcher.eligible?(
+            format: format, options: match_opts_hash,
+            default_options: default_options
+          )
+
+        raise semantic_match_by_error(match_by, format)
+      end
+
+      def semantic_match_by_error(match_by, format)
+        Canon::Error.new(
+          "match_by #{match_by.display.inspect} in the semantic tree diff " \
+          "is served by the canon-rs native engine for XML, JSON and YAML " \
+          "string inputs with the default match options (format " \
+          "#{format.inspect}). The pure-Ruby semantic matcher does not " \
+          "implement keyed matching; use diff_algorithm: :dom, install the " \
+          "native engine, or remove match_by.",
         )
       end
 

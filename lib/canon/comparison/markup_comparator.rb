@@ -25,7 +25,8 @@ module Canon
                            differences)
           differences << Canon::Comparison::DiffNodeBuilder.build(
             node1: node1, node2: node2, diff1: diff1, diff2: diff2,
-            dimension: dimension, verbose: opts[:verbose]
+            dimension: dimension, verbose: opts[:verbose],
+            match_options: opts[:match_opts]
           )
         end
 

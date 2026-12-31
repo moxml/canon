@@ -27,12 +27,15 @@ module Canon
       #
       # @param node [Object] Node to build path for
       # @param format [Symbol] Format (:document or :fragment)
+      # @param match_by [Canon::Comparison::MatchOptions::MatchBy::Spec, nil]
+      #   When keyed matching is active, elements carrying the identity key
+      #   use a key-qualified segment (`item[id=a]`) instead of the ordinal.
       # @return [String] Canonical path with ordinal indices
-      def self.build(node, format: :fragment)
+      def self.build(node, format: :fragment, match_by: nil)
         return "" if node.nil?
 
         # Build path segments from root to node
-        segments = build_segments(node)
+        segments = build_segments(node, match_by: match_by)
 
         # Join segments with /
         "/#{segments.join('/')}"
@@ -43,8 +46,9 @@ module Canon
       # Handles both TreeNodes and raw nodes (Canon::Xml::Node, Nokogiri)
       #
       # @param tree_node [Object] Node to build segments for
+      # @param match_by [Canon::Comparison::MatchOptions::MatchBy::Spec, nil]
       # @return [Array<String>] Path segments from root to node
-      def self.build_segments(tree_node)
+      def self.build_segments(tree_node, match_by: nil)
         segments = []
         current = tree_node
         max_depth = 1000 # Prevent infinite loops
@@ -52,7 +56,7 @@ module Canon
 
         # Traverse up to root
         while current && depth < max_depth
-          segments.unshift(segment_for_node(current))
+          segments.unshift(segment_for_node(current, match_by: match_by))
 
           parent = node_parent(current)
           break unless parent
@@ -69,9 +73,17 @@ module Canon
       # Handles both TreeNodes (with label) and raw nodes (with name)
       #
       # @param tree_node [Object] Node (TreeNode, Canon::Xml::Node, or Nokogiri)
+      # @param match_by [Canon::Comparison::MatchOptions::MatchBy::Spec, nil]
       # @return [String] Path segment with ordinal index
-      def self.segment_for_node(tree_node)
+      def self.segment_for_node(tree_node, match_by: nil)
         label = node_label(tree_node)
+
+        if match_by&.attribute?
+          suffix = Canon::Comparison::MatchOptions::MatchBy.element_suffix(
+            tree_node, match_by
+          )
+          return "#{label}#{suffix}" if suffix
+        end
 
         # Get ordinal index (position among siblings with same label)
         index = ordinal_index(tree_node)

@@ -151,6 +151,70 @@ module Canon
               new_path: node2.xpath,
             )
           end
+
+          detect_keyed_reorder_moves
+        end
+
+        # Detect MOVE operations for out-of-order keyed siblings matched by
+        # `match_by` (the minimal move set: pairs outside the longest
+        # increasing subsequence of right-side positions).
+        def detect_keyed_reorder_moves
+          match_by = Canon::Comparison::MatchOptions::MatchBy.spec(@match_options)
+          return unless match_by
+
+          @matching.pairs.each do |parent1, parent2|
+            next unless parent1.children.length > 1 &&
+              parent2.children.length > 1
+
+            keyed_child_moves(parent1, parent2, match_by).each do |entry|
+              node1, node2, from_pos, to_pos = entry
+              next if moved?(node1, node2)
+
+              @operations << Operation.new(
+                type: :move,
+                node1: node1,
+                node2: node2,
+                old_parent: parent1,
+                new_parent: parent2,
+                old_position: from_pos,
+                new_position: to_pos,
+                from_position: from_pos,
+                to_position: to_pos,
+                old_path: node1.xpath,
+                new_path: node2.xpath,
+              )
+            end
+          end
+        end
+
+        # Matched keyed child pairs of a matched parent pair that are out
+        # of order on the right side.
+        def keyed_child_moves(parent1, parent2, match_by)
+          positions2 = {}
+          parent2.children.each_with_index do |child, index|
+            positions2[child] = index
+          end
+
+          pairs = []
+          parent1.children.each_with_index do |child1, index1|
+            child2 = @matching.match_for1(child1)
+            next unless child2 && child2.parent.equal?(parent2)
+            next unless keyed_pair?(child1, child2, match_by)
+
+            position2 = positions2[child2]
+            next if position2.nil?
+
+            pairs << [child1, child2, index1, position2]
+          end
+          return [] if pairs.length < 2
+
+          moved = Canon::Comparison::KeyedAlignment.moved_pair_indices(pairs)
+          moved.map { |index| pairs[index] }
+        end
+
+        def keyed_pair?(node1, node2, match_by)
+          !Canon::Comparison::MatchOptions::MatchBy.tree_node_key(node1, match_by).nil? ||
+            !Canon::Comparison::MatchOptions::MatchBy.tree_node_key(node2, match_by).nil?
         end
 
         # Check if a node moved between trees

@@ -48,6 +48,15 @@ module Canon
             # FAST PATH: Identical children arrays mean equivalent subtrees
             return Comparison::EQUIVALENT if children1.equal?(children2)
 
+            match_by = MatchOptions::MatchBy.spec(opts[:match_opts])
+            if match_by&.attribute? &&
+                keyed_attribute_children?(children1, children2, match_by)
+              return compare_keyed_attribute_children(
+                children1, children2, match_by, node1, comparator, opts,
+                child_opts, diff_children, differences
+              )
+            end
+
             # Check if we can use ElementMatcher (requires Canon::Xml::DataModel nodes)
             if can_use_element_matcher?(children1, children2)
               use_element_matcher_comparison(children1, children2, node1, comparator,
@@ -59,6 +68,175 @@ module Canon
           end
 
           private
+
+          # -- keyed attribute alignment (match_by) ---------------------------
+
+          # True when both sides carry at least one element with the
+          # configured identity attribute; otherwise the existing
+          # ElementMatcher/positional behavior applies unchanged.
+          def keyed_attribute_children?(children1, children2, match_by)
+            children1.any? { |child| !keyed_value(child, match_by).nil? } &&
+              children2.any? { |child| !keyed_value(child, match_by).nil? }
+          end
+
+          def keyed_value(node, match_by)
+            return nil unless NodeInspector.element_node?(node)
+
+            value = MatchOptions::MatchBy.attribute_value(node, match_by)
+            value.nil? || value.empty? ? nil : value
+          end
+
+          # Align element children by identity key: matched keyed pairs
+          # compare recursively, out-of-order pairs report moves (minimal
+          # LIS move set), unmatched keyed elements report single
+          # insert/delete diffs, and unkeyed/noise children fall back to
+          # the existing positional noise-aware walk.
+          def compare_keyed_attribute_children(children1, children2, match_by,
+                                               parent_node, comparator, opts,
+                                               child_opts, diff_children,
+                                               differences)
+            keys1 = children1.map { |child| keyed_value(child, match_by) }
+            keys2 = children2.map { |child| keyed_value(child, match_by) }
+            pairs = KeyedAlignment.pair_by_keys(keys1, keys2)
+            matched1 = {}
+            matched2 = {}
+            pairs.each do |left, right|
+              matched1[left] = true
+              matched2[right] = true
+            end
+
+            all_equivalent = compare_keyed_pairs(
+              pairs, children1, children2, match_by, comparator, opts,
+              child_opts, diff_children, differences
+            )
+            unless compare_keyed_orphans(
+              children1, children2, keys1, keys2, matched1, matched2,
+              match_by, opts, differences
+            )
+              all_equivalent = false
+            end
+            unless compare_unkeyed_children?(
+              children1, children2, keys1, keys2, parent_node, comparator,
+              opts, child_opts, diff_children, differences
+            )
+              all_equivalent = false
+            end
+            all_equivalent ? Comparison::EQUIVALENT : Comparison::UNEQUAL_ELEMENTS
+          end
+
+          def compare_keyed_pairs(pairs, children1, children2, match_by,
+                                  comparator, opts, child_opts, diff_children,
+                                  differences)
+            return true if pairs.empty?
+
+            position_behavior = position_behavior(opts)
+            report_moves = !match_by.unordered &&
+              position_behavior != :ignore
+            moved = {}
+            if report_moves
+              KeyedAlignment.moved_pair_indices(pairs).each do |index|
+                moved[index] = true
+              end
+            end
+
+            all_equivalent = true
+            pairs.each_with_index do |(left, right), pair_index|
+              elem1 = children1[left]
+              elem2 = children2[right]
+              if moved[pair_index]
+                add_keyed_move_difference(elem1, elem2, left, right, match_by,
+                                          opts, differences)
+                all_equivalent = false if position_behavior == :strict
+              end
+              result = comparator.compare_nodes(
+                elem1, elem2, child_opts, child_opts, diff_children, differences
+              )
+              all_equivalent = false unless result == Comparison::EQUIVALENT
+            end
+            all_equivalent
+          end
+
+          def compare_keyed_orphans(children1, children2, keys1, keys2,
+                                    matched1, matched2, match_by, opts,
+                                    differences)
+            all_equivalent = true
+            children1.each_index do |index|
+              next if keys1[index].nil? || matched1[index]
+
+              add_keyed_orphan_difference(children1[index], nil, :left,
+                                          match_by, opts, differences)
+              all_equivalent = false
+            end
+            children2.each_index do |index|
+              next if keys2[index].nil? || matched2[index]
+
+              add_keyed_orphan_difference(nil, children2[index], :right,
+                                          match_by, opts, differences)
+              all_equivalent = false
+            end
+            all_equivalent
+          end
+
+          def compare_unkeyed_children?(children1, children2, keys1, keys2,
+                                        parent_node, comparator, opts,
+                                        child_opts, diff_children, differences)
+            unkeyed1 = children1.each_index
+              .select { |index| keys1[index].nil? }
+              .map { |index| children1[index] }
+            unkeyed2 = children2.each_index
+              .select { |index| keys2[index].nil? }
+              .map { |index| children2[index] }
+            return true if unkeyed1.empty? && unkeyed2.empty?
+
+            result = use_positional_comparison(
+              unkeyed1, unkeyed2, parent_node, comparator, opts, child_opts,
+              diff_children, differences
+            )
+            result == Comparison::EQUIVALENT
+          end
+
+          def position_behavior(opts)
+            match_opts = opts[:match_opts]
+            behavior = match_opts && match_opts[:element_position]
+            behavior || :strict
+          end
+
+          def add_keyed_move_difference(elem1, elem2, pos1, pos2, match_by,
+                                        opts, differences)
+            reason = if opts[:verbose]
+                       label = MatchOptions::MatchBy.element_label(elem1,
+                                                                   match_by)
+                       "#{label} moved from position #{pos1} to #{pos2}"
+                     end
+            differences << Canon::Comparison::DiffNodeBuilder.build(
+              node1: elem1, node2: elem2,
+              diff1: Comparison::MISSING_NODE,
+              diff2: Comparison::MISSING_NODE,
+              dimension: :element_position,
+              verbose: opts[:verbose],
+              reason: reason,
+              match_options: opts[:match_opts]
+            )
+          end
+
+          def add_keyed_orphan_difference(elem1, elem2, side, match_by, opts,
+                                          differences)
+            reason = if opts[:verbose]
+                       label = MatchOptions::MatchBy.element_label(
+                         elem1 || elem2, match_by
+                       )
+                       side == :left ? "missing element #{label}" : "added element #{label}"
+                     end
+            differences << Canon::Comparison::DiffNodeBuilder.build(
+              node1: elem1, node2: elem2,
+              diff1: Comparison::MISSING_NODE,
+              diff2: Comparison::MISSING_NODE,
+              dimension: :element_structure,
+              verbose: opts[:verbose],
+              reason: reason,
+              match_options: opts[:match_opts]
+            )
+          end
 
           # Check if ElementMatcher can be used for these children
           #

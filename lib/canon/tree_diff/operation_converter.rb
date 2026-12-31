@@ -130,8 +130,8 @@ module Canon
         dimension = dimension_for_insert_delete(tree_node2)
 
         # Enrich with path and serialized content
-        metadata = OperationConverterHelpers::MetadataEnricher.enrich(nil,
-                                                                      tree_node2, @format)
+        metadata = enrich_metadata(nil,
+                                   tree_node2, @format)
 
         diff_node = Canon::Diff::DiffNode.new(
           node1: nil,
@@ -165,7 +165,7 @@ module Canon
         dimension = dimension_for_insert_delete(tree_node1)
 
         # Enrich with path and serialized content
-        metadata = OperationConverterHelpers::MetadataEnricher.enrich(
+        metadata = enrich_metadata(
           tree_node1, nil, @format
         )
 
@@ -192,7 +192,7 @@ module Canon
         tree_node2 = operation[:node2] # TreeNode from adapter
 
         # Enrich with path and serialized content (shared by all DiffNodes from this operation)
-        metadata = OperationConverterHelpers::MetadataEnricher.enrich(
+        metadata = enrich_metadata(
           tree_node1, tree_node2, @format
         )
 
@@ -221,7 +221,7 @@ module Canon
         node2 = extract_source_node(tree_node2)
 
         # Enrich with path and serialized content
-        metadata = OperationConverterHelpers::MetadataEnricher.enrich(
+        metadata = enrich_metadata(
           tree_node1, tree_node2, @format
         )
 
@@ -251,7 +251,7 @@ module Canon
         node2 = extract_source_node(tree_node2)
 
         # Enrich with path and serialized content
-        metadata = OperationConverterHelpers::MetadataEnricher.enrich(
+        metadata = enrich_metadata(
           tree_node1, tree_node2, @format
         )
 
@@ -279,7 +279,7 @@ module Canon
         node2 = extract_source_node(tree_node2)
 
         # Enrich with path and serialized content
-        metadata = OperationConverterHelpers::MetadataEnricher.enrich(
+        metadata = enrich_metadata(
           tree_node1, tree_node2, @format
         )
 
@@ -305,7 +305,7 @@ module Canon
         node2 = extract_source_node(tree_node2)
 
         # Enrich with path and serialized content
-        metadata = OperationConverterHelpers::MetadataEnricher.enrich(
+        metadata = enrich_metadata(
           tree_node1, tree_node2, @format
         )
 
@@ -331,7 +331,7 @@ module Canon
         node2 = extract_source_node(tree_node2)
 
         # Enrich with path and serialized content
-        metadata = OperationConverterHelpers::MetadataEnricher.enrich(
+        metadata = enrich_metadata(
           tree_node1, tree_node2, @format
         )
 
@@ -360,6 +360,14 @@ module Canon
       #
       # @param dimension [Symbol] Match dimension
       # @return [Boolean] true if normative (should be shown)
+      # Build DiffNode metadata with key-identified paths when match_by is set
+      def enrich_metadata(tree_node1, tree_node2, _format = @format)
+        OperationConverterHelpers::MetadataEnricher.enrich(
+          tree_node1, tree_node2, @format,
+          match_options: @match_options.to_h
+        )
+      end
+
       def determine_normative(dimension) # rubocop:disable Naming/PredicateMethod
         # Check match options behavior for this dimension
         behavior = @match_options.behavior_for(dimension)

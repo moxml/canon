@@ -45,6 +45,7 @@ module Canon
     module MatchOptions
       autoload :BaseResolver, "canon/comparison/match_options/base_resolver"
       autoload :JsonResolver, "canon/comparison/match_options/json_resolver"
+      autoload :MatchBy, "canon/comparison/match_options/match_by"
       autoload :ValueRules, "canon/comparison/match_options/value_rules"
       autoload :XmlResolver, "canon/comparison/match_options/xml_resolver"
       autoload :YamlResolver, "canon/comparison/match_options/yaml_resolver"

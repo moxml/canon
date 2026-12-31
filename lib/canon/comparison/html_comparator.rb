@@ -76,6 +76,7 @@ module Canon
             match_profile: opts[:match_profile],
             match: opts[:match],
             preprocessing: opts[:preprocessing],
+            match_by: opts[:match_by],
             global_profile: opts[:global_profile],
             global_options: opts[:global_options],
           )
@@ -222,7 +223,7 @@ module Canon
           proc do |n1, n2, d1, d2, dim|
             differences << Canon::Comparison::DiffNodeBuilder.build(
               node1: n1, node2: n2, diff1: d1, diff2: d2, dimension: dim,
-              verbose: verbose
+              verbose: verbose, match_options: opts[:match_opts]
             )
           end
         end

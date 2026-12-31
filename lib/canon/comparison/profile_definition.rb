@@ -151,6 +151,14 @@ module Canon
         raise ProfileError, e.message
       end
 
+      # Set identity-keyed matching specification (`match_by`). The
+      # format-specific validation runs when the profile is resolved.
+      #
+      # @param spec [String, Hash] attribute name or field path (or hash form)
+      def match_by(spec)
+        @settings[:match_by] = spec
+      end
+
       # Enable/disable semantic diff
       #
       # @param enabled [Boolean] Whether to enable semantic diff (default: true)

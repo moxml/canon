@@ -179,6 +179,13 @@ module Canon
       - spec_friendly: Ignores formatting differences (test-friendly)
       - content_only: Ignores all structural differences
 
+      Keyed matching (--match-by):
+      Aligns XML/HTML element children by an identity attribute (@id, id,
+      xml:id, @name, @key) and JSON/YAML array object items by a field path
+      (id, name, metadata.name). A mid-list insertion produces one
+      insert/missing diff instead of a positional cascade; reorders produce
+      move diffs.
+
       Preprocessing Options:
       - none: No preprocessing (default)
       - c14n: Canonicalize before comparison
@@ -233,6 +240,13 @@ module Canon
 
         # Use match profile for test-friendly comparison
         $ canon diff file1.xml file2.xml --match-profile spec_friendly
+
+        # Align keyed XML elements by their id attribute
+        $ canon diff old.xml new.xml --match-by @id
+
+        # Align JSON array items / Kubernetes YAML lists by identity key
+        $ canon diff old.json new.json --match-by id
+        $ canon diff old.yaml new.yaml --match-by metadata.name
 
         # Preprocess with normalization, then compare
         $ canon diff file1.xml file2.xml --preprocessing normalize
@@ -350,6 +364,11 @@ module Canon
                   type: :string,
                   enum: %w[strict rendered spec_friendly content_only],
                   desc: "Match profile: strict, rendered, spec_friendly, or content_only"
+    method_option :match_by,
+                  type: :string,
+                  desc: "Identity key for keyed matching: XML/HTML attribute " \
+                        "(e.g. @id, id, xml:id) or JSON/YAML field path " \
+                        "(e.g. id, metadata.name)"
     method_option :preprocessing,
                   type: :string,
                   enum: %w[none c14n normalize format],

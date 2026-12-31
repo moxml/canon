@@ -26,6 +26,7 @@ module Canon
         opts[:preprocessing] = options[:preprocessing].to_sym if options[:preprocessing]
         match = match_dimensions(options)
         opts[:match] = match unless match.empty?
+        opts[:match_by] = options[:match_by] if options[:match_by]
         opts[:ignore_attr_order] = options.fetch(:ignore_attr_order, true)
         # Always request verbose comparison to get the ComparisonResult
         # carrying the differences; the CLI --verbose flag only affects
