@@ -9,6 +9,7 @@ require "canon/ractor_support"
 # non-main Ractor cannot autoload on Ruby 3.3.
 module Canon
   autoload :Cache, "canon/cache"
+  autoload :Cbor, "canon/cbor"
   autoload :Cli, "canon/cli"
   autoload :ColorDetector, "canon/color_detector"
   autoload :DiffFormatter, "canon/diff_formatter"
@@ -205,6 +206,31 @@ module Canon
     options = { format: format, conflict_style: conflict_style,
                 native: native }
     Canon::Merge.merge(base, ours, theirs, **options)
+  end
+
+  # The deterministic CBOR face (RFC 8949 Section 4.2.1, moxml/canon#445):
+  # the canonical bytes of a CBOR document. Inputs and outputs are
+  # Strings of bytes. See Canon::Cbor for the rules and limits.
+  def self.cbor_canonical_form(bytes)
+    Cbor.canonical_form(bytes)
+  end
+
+  # The lowercase hex digest of the deterministic CBOR encoding of
+  # +bytes+ (SHA-256 by default; any OpenSSL digest name is accepted).
+  def self.cbor_canonical_digest(bytes, algorithm: Canon::Cbor::DEFAULT_ALGORITHM)
+    Cbor.canonical_digest(bytes, algorithm: algorithm)
+  end
+
+  # Whether two CBOR documents share one canonical form (data-model
+  # equivalence).
+  def self.cbor_equivalent?(first, second)
+    Cbor.equivalent?(first, second)
+  end
+
+  # Structured data-model diff of two CBOR documents. See
+  # Canon::Cbor::DiffResult and Canon::Cbor::Difference.
+  def self.cbor_diff(first, second)
+    Cbor.diff(first, second)
   end
 end
 
