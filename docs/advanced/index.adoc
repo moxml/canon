@@ -159,9 +159,11 @@ See link:extending-canon[Extending Canon] for implementation guides.
 
 **Semantic Tree Diff**:
 
-* Time complexity: O(n²) in worst case
+* Time complexity: near-linear for typical documents (subtree anchors,
+  probe-based similarity groups, indexed operation detection)
 * Space complexity: O(n)
-* Best for: Documents with <1,000 nodes
+* Best for: operation analysis, move/rename detection, and MB-scale
+  documents in the default lane
 
 === Optimization Strategies
 

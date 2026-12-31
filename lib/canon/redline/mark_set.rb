@@ -74,6 +74,24 @@ module Canon
         }
       end
 
+      # Render the segments as inline HTML spans: equal text escaped as
+      # plain text, deletions wrapped in +<del>+, insertions in +<ins>+.
+      # Deterministic and HTML-escaped.
+      #
+      # @return [String] inline HTML fragment
+      def to_html
+        @segments.map do |segment|
+          text = HtmlEscaper.escape(segment.text)
+          if segment.delete?
+            "<del>#{text}</del>"
+          elsif segment.insert?
+            "<ins>#{text}</ins>"
+          else
+            text
+          end
+        end.join
+      end
+
       # @param other [Object] object to compare
       # @return [Boolean] true when both texts and segments are equal
       def ==(other)

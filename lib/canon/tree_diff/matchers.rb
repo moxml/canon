@@ -6,6 +6,8 @@ module Canon
     # structural propagation, and the universal fallback.
     module Matchers
       autoload :HashMatcher, "canon/tree_diff/matchers/hash_matcher"
+      autoload :MoveMatcher, "canon/tree_diff/matchers/move_matcher"
+      autoload :RenameMatcher, "canon/tree_diff/matchers/rename_matcher"
       autoload :SimilarityMatcher, "canon/tree_diff/matchers/similarity_matcher"
       autoload :StructuralPropagator,
                "canon/tree_diff/matchers/structural_propagator"

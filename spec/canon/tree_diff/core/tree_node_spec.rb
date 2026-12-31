@@ -624,4 +624,33 @@ RSpec.describe Canon::TreeDiff::Core::TreeNode do
       expect(hash[:children][0][:label]).to eq("child")
     end
   end
+
+  describe "positional caches" do
+    it "updates position, ordinal and xpath after sibling mutations" do
+      root = described_class.new(label: "root")
+      first = described_class.new(label: "a")
+      middle = described_class.new(label: "b")
+      last = described_class.new(label: "a")
+      root.add_child(first)
+      root.add_child(middle)
+      root.add_child(last)
+
+      expect(last.position).to eq(2)
+      expect(last.sibling_ordinal).to eq(1)
+      expect(last.xpath).to eq("/root/a[2]")
+
+      root.remove_child(middle)
+
+      expect(last.position).to eq(1)
+      expect(last.xpath).to eq("/root/a[2]")
+
+      root.add_child(described_class.new(label: "a"), position: 0)
+
+      expect(last.position).to eq(2)
+      expect(last.sibling_ordinal).to eq(2)
+      expect(last.xpath).to eq("/root/a[3]")
+      expect(first.position).to eq(1)
+      expect(first.xpath).to eq("/root/a[2]")
+    end
+  end
 end

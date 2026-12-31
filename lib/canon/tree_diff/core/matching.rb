@@ -38,6 +38,27 @@ module Canon
           true
         end
 
+        # Add a matched pair without the prefix-closure ancestor check.
+        #
+        # Move matching pairs identical subtrees whose parents do not
+        # correspond: the content moved across parents, so the moved
+        # node's matched ancestors are inconsistent with the pair. The
+        # one-to-one constraint is still enforced.
+        #
+        # @param node1 [TreeNode] Node from tree 1
+        # @param node2 [TreeNode] Node from tree 2
+        # @return [Boolean] true if added, false if a node is already matched
+        def add_relaxed(node1, node2) # rubocop:disable Naming/PredicateMethod
+          return false if matched1?(node1)
+          return false if matched2?(node2)
+
+          @pairs << [node1, node2]
+          @tree1_map[node1] = node2
+          @tree2_map[node2] = node1
+
+          true
+        end
+
         # Remove a matched pair
         #
         # @param node1 [TreeNode] Node from tree 1

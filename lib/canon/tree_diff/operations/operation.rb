@@ -23,6 +23,7 @@ module Canon
           delete
           update
           move
+          rename
           merge
           split
           upgrade

@@ -23,7 +23,7 @@ module Canon
       KINDS = %i[insert delete update move structure].freeze
 
       attr_reader :path, :kind, :dimension, :reason, :before, :after, :marks,
-                  :key, :source
+                  :key, :source, :word_diff
 
       # @param path [String] display path (element path or JSON Pointer)
       # @param kind [Symbol] one of {KINDS}
@@ -34,12 +34,14 @@ module Canon
       # @param before [String, nil] before-side text/value
       # @param after [String, nil] after-side text/value
       # @param marks [MarkSet, nil] word-level change marks
+      # @param word_diff [MarkSet, nil] token-level spans carried by the
+      #   DiffNode (text and attribute-value changes)
       # @param key [String, nil] keyed member or element name
       # @param source [Symbol] :diff_node, :legacy, or :operation
       # rubocop:disable-next Metrics/ParameterLists
       def initialize(path:, kind:, dimension: nil, reason: nil, normative: true,
                      formatting: false, before: nil, after: nil, marks: nil,
-                     key: nil, source: :diff_node)
+                     word_diff: nil, key: nil, source: :diff_node)
         unless KINDS.include?(kind)
           raise ArgumentError, "Unknown change kind: #{kind.inspect}"
         end
@@ -53,6 +55,7 @@ module Canon
         @before = before
         @after = after
         @marks = marks
+        @word_diff = word_diff
         @key = key
         @source = source
         freeze
@@ -84,6 +87,12 @@ module Canon
         !@marks.nil?
       end
 
+      # @return [Boolean] true when the entry carries DiffNode word-level
+      #   spans (text / attribute-value changes)
+      def word_diff?
+        !@word_diff.nil?
+      end
+
       # @return [Hash] plain hash representation
       def to_h
         {
@@ -98,6 +107,7 @@ module Canon
           after: @after,
           source: @source,
           segments: @marks&.segments&.map(&:to_h),
+          word_diff: @word_diff&.to_h,
         }
       end
 
@@ -114,6 +124,7 @@ module Canon
           before == other.before &&
           after == other.after &&
           marks == other.marks &&
+          word_diff == other.word_diff &&
           key == other.key &&
           source == other.source
       end
@@ -140,6 +151,7 @@ module Canon
             before: before,
             after: after,
             marks: marks_for(before, after),
+            word_diff: node.word_diff,
             key: key_for_diff_node(node, path, format),
             source: :diff_node,
           )

@@ -72,6 +72,55 @@ result.differences.each do |node|
 end
 ----
 
+=== DiffNode word-level spans (`word_diff`)
+
+The semantic algorithm attaches token-level spans directly to the
+DiffNodes it produces, as `diff_node.word_diff` (a `MarkSet`, or `nil`
+when the node carries no text/attribute-value spans):
+
+* an UPDATE operation with a `:value` change carries the spans between
+  the old and new text (`:text_content`);
+* an UPDATE operation with an `:attributes` change carries the spans
+  between the changed attributes as sorted `name="value"` assignments
+  (`:attribute_values`);
+* a DELETE and an INSERT at the same path with the same label (how the
+  semantic lane reports an unmatched changed text node) are paired and
+  both DiffNodes carry the same spans between the old and new text.
+
+Spans are computed when both sides are at most
+`Canon::TreeDiff::WORD_DIFF_MAX_BYTES` (65,536 bytes); larger changes
+keep their DiffNode and serialized text without inline spans. The
+`MarkSet` is deterministic: the same inputs produce the same segments
+and the same HTML.
+
+[source,ruby]
+----
+result = Canon::Comparison.equivalent?(
+  "<root><p>Hello brave world</p></root>",
+  "<root><p>Hello world</p></root>",
+  diff_algorithm: :semantic, verbose: true, format: :xml
+)
+node = result.differences.first
+node.word_diff.segments.map(&:to_h)
+# => [{ operation: :equal, text: "Hello " },
+#     { operation: :delete, text: "brave " },
+#     { operation: :equal, text: "world" }]
+node.word_diff.to_html
+# => "Hello <del>brave </del>world"
+----
+
+`MarkSet#to_html` escapes every segment and wraps deletions in `+<del>+`
+and insertions in `+<ins>+`. `word_diff` is distinct from `redline`:
+`redline` is the opt-in whole-node mark set from `Canon::Redline.mark`,
+while `word_diff` is populated by the comparison pipeline for changed
+text and attribute values. DOM-comparator DiffNodes leave `word_diff`
+nil.
+
+`Canon::Redline::ChangeEntry#word_diff` exposes the spans for a change
+entry (also in `entry.to_h[:word_diff]`), and the HTML report renders a
+`+<pre class="word-diff">+` block with the inline `<del>`/`<ins>` spans
+for entries that carry them.
+
 == Report structure
 
 `Canon::Redline::Report` combines three views of the same change:
@@ -81,7 +130,8 @@ end
   difference hashes (JSON/YAML). Each entry carries its path, kind
   (`insert`, `delete`, `update`, `move`, `structure`), dimension, reason,
   keyed member, normative/informative/formatting flags, before/after text,
-  and the word-level `MarkSet`.
+  the word-level `MarkSet` (`marks`), and — for semantic DiffNodes with
+  text/attribute-value spans — the DiffNode `word_diff` spans.
 * **Moved blocks** (`Report#moves`) — semantic tree-diff `MOVE` operations
   annotated with their old and new paths.
 * **Document redline** (`Report#rows`) — the aligned line-level diff of

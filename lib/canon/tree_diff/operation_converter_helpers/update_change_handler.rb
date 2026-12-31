@@ -84,6 +84,7 @@ is_metadata, normative_determiner)
             reason: diff_details,
             **metadata,
           )
+          diff_node.word_diff = attribute_word_diff(changes)
           diff_node.normative = is_metadata ? false : normative_determiner.call(:attribute_values)
           diff_node
         end
@@ -137,6 +138,7 @@ is_metadata, normative_determiner, tree_node1, tree_node2)
             reason: reason,
             **metadata,
           )
+          diff_node.word_diff = text_word_diff(changes)
           diff_node.normative = is_metadata ? false : normative_determiner.call(dimension)
           diff_node
         end
@@ -224,6 +226,63 @@ is_metadata, normative_determiner)
           )
           diff_node.normative = is_metadata ? false : normative_determiner.call(:text_content)
           diff_node
+        end
+
+        # Word-level spans for a text value change: the old and new text
+        # values tokenized and aligned with the deterministic word diff.
+        #
+        # @param changes [Object] change payload ({ old:, new: })
+        # @return [Canon::Redline::MarkSet, nil] spans, or nil when the
+        #   payload carries no before/after pair
+        def self.text_word_diff(changes)
+          return nil unless changes.is_a?(Hash) &&
+            changes.key?(:old) && changes.key?(:new)
+
+          before = changes[:old].to_s
+          after = changes[:new].to_s
+          return nil unless word_diff_within_budget?(before, after)
+
+          Canon::Redline::MarkSet.from(before, after)
+        end
+
+        # Word-level spans for changed attribute values: the changed
+        # attributes rendered as deterministic sorted +name="value"+
+        # assignments before and after.
+        #
+        # @param changes [Object] attribute change payload ({ old:, new: })
+        # @return [Canon::Redline::MarkSet, nil] spans, or nil when no
+        #   attribute value changed
+        def self.attribute_word_diff(changes)
+          return nil unless changes.is_a?(Hash) &&
+            changes.key?(:old) && changes.key?(:new)
+
+          old_attributes = changes[:old] || {}
+          new_attributes = changes[:new] || {}
+          keys = (old_attributes.keys | new_attributes.keys).reject do |key|
+            old_attributes[key] == new_attributes[key]
+          end.sort_by(&:to_s)
+          return nil if keys.empty?
+
+          before = keys.map do |key|
+            "#{key}=\"#{old_attributes[key]}\""
+          end.join(" ")
+          after = keys.map do |key|
+            "#{key}=\"#{new_attributes[key]}\""
+          end.join(" ")
+          return nil unless word_diff_within_budget?(before, after)
+
+          Canon::Redline::MarkSet.from(before, after)
+        end
+
+        # Whether a before/after text pair is within the semantic lane's
+        # word-diff size budget ({Canon::TreeDiff::WORD_DIFF_MAX_BYTES}).
+        #
+        # @param before [String] before text
+        # @param after [String] after text
+        # @return [Boolean]
+        def self.word_diff_within_budget?(before, after)
+          before.bytesize <= Canon::TreeDiff::WORD_DIFF_MAX_BYTES &&
+            after.bytesize <= Canon::TreeDiff::WORD_DIFF_MAX_BYTES
         end
       end
     end

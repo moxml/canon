@@ -20,11 +20,15 @@ module Canon
         delete: :element_structure,
         update: :text_content, # Default, refined based on what changed
         move: :element_position,
+        rename: :element_structure,
         merge: :element_structure,
         split: :element_structure,
         upgrade: :element_hierarchy,
         downgrade: :element_hierarchy,
       }.freeze
+
+      # Tree node labels whose content is a text/scalar value.
+      TEXT_LIKE_LABELS = %w[text #text value].freeze
 
       # Metadata/presentation elements that should be treated as informative
       # These elements don't affect semantic equivalence
@@ -73,12 +77,23 @@ module Canon
 
       # Convert array of Operations to array of DiffNodes
       #
+      # Text and attribute-value changes carry token-level word diff
+      # spans ({Canon::Diff::DiffNode#word_diff}, a
+      # {Canon::Redline::MarkSet}). UPDATE operations attach the spans
+      # from their change payloads; a DELETE and an INSERT at the same
+      # path with the same label (the semantic lane reports an
+      # unmatched changed text node as delete + insert) are paired and
+      # both DiffNodes receive the spans between the old and new text.
+      #
       # @param operations [Array<Operation>] Operations to convert
       # @return [Array<DiffNode>] Converted diff nodes
       def convert(operations)
-        diff_nodes = operations.flat_map do |operation|
-          convert_operation(operation)
+        converted = operations.map do |operation|
+          [operation, convert_operation(operation)]
         end
+        attach_replacement_word_diffs(converted)
+
+        diff_nodes = converted.flat_map { |_, nodes| nodes }
 
         # Post-process to detect attribute-order-only differences
         OperationConverterHelpers::PostProcessor.detect_attribute_order_diffs(
@@ -103,6 +118,8 @@ module Canon
           convert_update(operation)
         when :move
           convert_move(operation)
+        when :rename
+          convert_rename(operation)
         when :merge
           convert_merge(operation)
         when :split
@@ -238,6 +255,36 @@ module Canon
         diff_node
       end
 
+      # Convert RENAME operation to DiffNode
+      #
+      # @param operation [Operation] Rename operation
+      # @return [DiffNode] Diff node representing the label change
+      def convert_rename(operation)
+        tree_node1 = operation[:node1]
+        tree_node2 = operation[:node2]
+        node1 = extract_source_node(tree_node1)
+        node2 = extract_source_node(tree_node2)
+
+        # Enrich with path and serialized content
+        metadata = OperationConverterHelpers::MetadataEnricher.enrich(
+          tree_node1, tree_node2, @format
+        )
+
+        diff_node = Canon::Diff::DiffNode.new(
+          node1: node1,
+          node2: node2,
+          dimension: :element_structure,
+          reason: OperationConverterHelpers::ReasonBuilder.build_element_name_reason(
+            { old: operation[:old_label], new: operation[:new_label] },
+          ),
+          **metadata,
+        )
+        # Metadata elements are informative (don't affect equivalence)
+        is_metadata = metadata_element?(node1) || metadata_element?(node2)
+        diff_node.normative = is_metadata ? false : determine_normative(:element_structure)
+        diff_node
+      end
+
       # Convert MERGE operation to DiffNode
       #
       # @param operation [Operation] Merge operation
@@ -344,6 +391,130 @@ module Canon
         )
         diff_node.normative = determine_normative(:element_hierarchy)
         diff_node
+      end
+
+      # Pair DELETE and INSERT operations at the same location and attach
+      # word-level spans between the old and new text.
+      #
+      # The semantic lane reports an unmatched changed text node as a
+      # DELETE plus an INSERT at the same path. Pairing them lets both
+      # DiffNodes carry the token-level change spans (the redline
+      # entries then render the inline change instead of the whole old
+      # and new text). Pairing is deterministic: deletes are visited in
+      # operation order and take the first unpaired insert with the
+      # same path and label.
+      #
+      # @param converted [Array<Array>] `[operation, diff_node(s)]` pairs
+      # @return [void]
+      def attach_replacement_word_diffs(converted)
+        inserts = Hash.new { |hash, key| hash[key] = [] }
+        # rubocop:disable Style/CombinableLoops
+        # Two passes are required: every INSERT is indexed before any
+        # DELETE looks one up (operations are not ordered by side).
+        converted.each do |operation, nodes|
+          next unless operation.type == :insert
+
+          diff_node = single_diff_node(nodes)
+          key = replacement_key(operation) if diff_node
+          next unless key
+
+          inserts[key] << [operation, diff_node, false]
+        end
+
+        converted.each do |operation, nodes|
+          next unless operation.type == :delete
+
+          diff_node = single_diff_node(nodes)
+          key = replacement_key(operation) if diff_node
+          next unless key
+
+          candidate = inserts[key].find { |entry| !entry[2] }
+          next unless candidate
+
+          spans = replacement_word_diff(operation, candidate[0], diff_node,
+                                        candidate[1])
+          next unless spans
+
+          candidate[2] = true
+          diff_node.word_diff = spans
+          candidate[1].word_diff = spans
+        end
+        # rubocop:enable Style/CombinableLoops
+      end
+
+      # The `[path, label]` key used to pair a DELETE with an INSERT at
+      # the same location.
+      #
+      # @param operation [Operation] insert or delete operation
+      # @return [Array(String, String), nil] location key
+      def replacement_key(operation)
+        node = operation[:node]
+        return nil unless node.is_a?(Canon::TreeDiff::Core::TreeNode)
+
+        path = operation[:path]
+        return nil if path.nil? || path.empty?
+
+        [path, node.label]
+      end
+
+      # The single DiffNode produced by one operation, or nil when the
+      # operation produced none or several.
+      #
+      # @param nodes [DiffNode, Array<DiffNode>] converted node(s)
+      # @return [DiffNode, nil]
+      def single_diff_node(nodes)
+        return nodes if nodes.is_a?(Canon::Diff::DiffNode)
+        return nodes.first if nodes.is_a?(Array) && nodes.size == 1
+
+        nil
+      end
+
+      # Word-level spans between the deleted and inserted node's text.
+      #
+      # @param delete_operation [Operation] delete operation
+      # @param insert_operation [Operation] insert operation
+      # @param delete_node [DiffNode] converted delete DiffNode
+      # @param insert_node [DiffNode] converted insert DiffNode
+      # @return [Canon::Redline::MarkSet, nil] spans, or nil when the
+      #   pair is not a text/attribute replacement or exceeds the budget
+      def replacement_word_diff(delete_operation, insert_operation,
+                                delete_node, insert_node)
+        before, after = replacement_texts(delete_operation[:node],
+                                          insert_operation[:node],
+                                          delete_node, insert_node)
+        return nil if before.nil? || after.nil? || before == after
+        return nil if before.bytesize > WORD_DIFF_MAX_BYTES ||
+          after.bytesize > WORD_DIFF_MAX_BYTES
+
+        Canon::Redline::MarkSet.from(before, after)
+      end
+
+      # Before/after text of a delete/insert pair: the node values for
+      # text and scalar value nodes, the serialized nodes otherwise.
+      #
+      # @param node1 [TreeNode] deleted tree node
+      # @param node2 [TreeNode] inserted tree node
+      # @param delete_node [DiffNode] converted delete DiffNode
+      # @param insert_node [DiffNode] converted insert DiffNode
+      # @return [Array(String, String), Array(nil, nil)] texts
+      def replacement_texts(node1, node2, delete_node, insert_node)
+        return [node1.value.to_s, node2.value.to_s] if text_like?(node1) &&
+          text_like?(node2)
+
+        before = delete_node.serialized_before
+        after = insert_node.serialized_after
+        return [nil, nil] if before.nil? || after.nil? ||
+          before.empty? || after.empty?
+
+        [before, after]
+      end
+
+      # Whether a tree node's content is a text/scalar value.
+      #
+      # @param node [TreeNode]
+      # @return [Boolean]
+      def text_like?(node)
+        TEXT_LIKE_LABELS.include?(node.label.to_s)
       end
 
       # Extract source node from TreeNode

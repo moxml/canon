@@ -304,6 +304,9 @@ module Canon
         end
         redline = render_entry_redline(entry)
         lines << "    <pre class=\"redline-text\">#{redline}</pre>" if redline
+        if entry.word_diff?
+          lines << "    <pre class=\"word-diff\">#{render_segments(entry.word_diff.segments)}</pre>"
+        end
         lines << "  </li>"
         lines.join("\n")
       end

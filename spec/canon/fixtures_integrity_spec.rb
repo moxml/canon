@@ -11,6 +11,29 @@ require "canon/pretty_printer/html"
 # transitively — require it explicitly when available.
 require "nokogiri" if Canon::NokogiriLoader.available?
 
+# Helpers for the semantic golden corpus fixtures (moxml/canon#450).
+module SemanticGoldenFixtures
+  DIR = "spec/fixtures/semantic_golden"
+
+  module_function
+
+  def manifest_path
+    File.join(DIR, "manifest.yml")
+  end
+
+  def cases
+    @cases ||= YAML.safe_load_file(manifest_path).fetch("cases")
+  end
+
+  def before_content(test_case)
+    File.read(File.join(DIR, test_case.fetch("before")))
+  end
+
+  def after_content(test_case)
+    File.read(File.join(DIR, test_case.fetch("after")))
+  end
+end
+
 RSpec.describe "Fixture Files Integrity" do
   def xhtml?(content)
     content.match?(/<!DOCTYPE\s+html\s+PUBLIC.*XHTML/i) ||
@@ -210,6 +233,52 @@ RSpec.describe "Fixture Files Integrity" do
 
           # Text content should be identical
           expect(second_doc.text.strip).to eq(first_doc.text.strip)
+        end
+      end
+    end
+  end
+
+  describe "Semantic golden corpus fixtures" do
+    it "lists the expected case kinds in the manifest" do
+      names = SemanticGoldenFixtures.cases.map do |test_case|
+        test_case.fetch("name")
+      end
+
+      expect(names).to include("move", "rename", "word-text", "word-attr")
+    end
+
+    it "references every fixture file from the manifest" do
+      referenced = SemanticGoldenFixtures.cases.flat_map do |test_case|
+        [test_case.fetch("before"), test_case.fetch("after")]
+      end
+      paths = Dir.glob(File.join(SemanticGoldenFixtures::DIR, "*.xml"))
+      on_disk = paths.map { |path| File.basename(path) }
+
+      expect(referenced.uniq.sort).to eq(on_disk.sort)
+    end
+
+    it "pairs distinct before/after documents" do
+      SemanticGoldenFixtures.cases.each do |test_case|
+        expect(SemanticGoldenFixtures.before_content(test_case))
+          .not_to eq(SemanticGoldenFixtures.after_content(test_case)),
+                  test_case.fetch("name")
+      end
+    end
+
+    SemanticGoldenFixtures.cases.each do |test_case|
+      it "parses and canonicalizes the #{test_case.fetch('name')} pair" do
+        format = test_case.fetch("format").to_sym
+        [
+          SemanticGoldenFixtures.before_content(test_case),
+          SemanticGoldenFixtures.after_content(test_case),
+        ].each do |content|
+          formatted = Canon.format(content, format)
+
+          expect(formatted).to be_a(String)
+          equivalent = Canon::Comparison.equivalent?(
+            content, formatted, format: format
+          )
+          expect(equivalent).to be true
         end
       end
     end

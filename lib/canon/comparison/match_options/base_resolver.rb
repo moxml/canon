@@ -136,6 +136,9 @@ module Canon
               hash_matching
               similarity_matching
               propagation
+              move_matching
+              rename_detection
+              rename_threshold
               preserve_whitespace_elements
               collapse_whitespace_elements
               strip_whitespace_elements

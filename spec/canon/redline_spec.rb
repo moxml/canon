@@ -1144,4 +1144,53 @@ RSpec.describe Canon::Redline do
       end
     end
   end
+
+  describe "DiffNode word-level spans" do
+    it "renders MarkSet spans as inline html with escaping" do
+      marks = Canon::Redline::MarkSet.from("a < b world", "a < b brave world")
+
+      expect(marks.to_html).to eq("a &lt; b <ins>brave </ins>world")
+      expect(Canon::Redline::MarkSet.from("Hello world",
+                                          "Hello world").to_html)
+        .to eq("Hello world")
+      expect(Canon::Redline::MarkSet.from("old", "new").to_html)
+        .to eq("<del>old</del><ins>new</ins>")
+    end
+
+    it "exposes the DiffNode spans on the redline change entry" do
+      before = "<root><p>Hello brave world</p></root>"
+      after = "<root><p>Hello world</p></root>"
+      result = Canon::Comparison.equivalent?(
+        before, after, verbose: true, diff_algorithm: :semantic,
+                       format: :xml
+      )
+      node = result.differences.first
+      entry = Canon::Redline::ChangeEntry.from_diff_node(node, format: :xml)
+
+      expect(entry.word_diff?).to be true
+      expect(entry.word_diff.segments.map { |s| [s.operation, s.text] })
+        .to eq([[:equal, "Hello "], [:delete, "brave "],
+                [:equal, "world"]])
+      expect(entry.to_h[:word_diff][:segments]).to eq(
+        [{ operation: :equal, text: "Hello " },
+         { operation: :delete, text: "brave " },
+         { operation: :equal, text: "world" }],
+      )
+    end
+
+    it "renders the word-diff spans in the HTML report" do
+      before = "<root><p>Hello brave world</p></root>"
+      after = "<root><p>Hello world</p></root>"
+      result = Canon::Comparison.equivalent?(
+        before, after, verbose: true, diff_algorithm: :semantic,
+                       format: :xml
+      )
+      html = described_class.report_for(
+        before, after, result, format: :xml
+      ).to_html
+
+      expect(html).to include("class=\"word-diff\"")
+      expect(html).to include("Hello <del>brave </del>world")
+    end
+  end
 end

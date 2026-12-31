@@ -133,7 +133,7 @@ Choose the comparison strategy. This is a **critical decision** because it deter
 
 |**Performance**
 |Fast (linear)
-|Slower (quadratic worst case)
+|Near-linear for typical documents (probe-based similarity, indexed detection)
 
 |**Move Detection**
 |No

@@ -32,4 +32,53 @@ RSpec.describe Canon::TreeDiff::Matchers::SimilarityMatcher do
     # once per node and a handful of objects per pair.
     expect(allocated).to be < 50_000
   end
+
+  it "produces the same matches through the probe and exhaustive scans" do
+    build_tree = lambda do |variant|
+      root = Canon::TreeDiff::Core::TreeNode.new(label: "root")
+      order = variant == :reverse ? (0...120).to_a.reverse : (0...120).to_a
+      order.each do |i|
+        value = "shared value #{i % 30}"
+        attributes = { "id" => (i % 40).to_s }
+        if (i % 10).zero?
+          children = (0...40).map do |j|
+            label = j == 39 && variant == :reverse ? "tail-b" : "c#{j}"
+            Canon::TreeDiff::Core::TreeNode.new(label: label)
+          end
+          root.add_child(Canon::TreeDiff::Core::TreeNode.new(
+                           label: "item", value: value,
+                           attributes: attributes, children: children
+                         ))
+        else
+          root.add_child(Canon::TreeDiff::Core::TreeNode.new(
+                           label: "item", value: value,
+                           attributes: attributes
+                         ))
+        end
+      end
+      root
+    end
+
+    shape = lambda do |matching|
+      matching.pairs.map do |node1, node2|
+        [node1.label, node1.value, node1.attributes,
+         node2.label, node2.value, node2.attributes]
+      end
+    end
+
+    tree1a = build_tree.call(:forward)
+    tree2a = build_tree.call(:reverse)
+    exhaustive = Canon::TreeDiff::Core::Matching.new
+    described_class.new(tree1a, tree2a, exhaustive, threshold: 0.95,
+                                                    large_group_product: 10_000_000).match
+
+    tree1b = build_tree.call(:forward)
+    tree2b = build_tree.call(:reverse)
+    probe = Canon::TreeDiff::Core::Matching.new
+    described_class.new(tree1b, tree2b, probe, threshold: 0.95,
+                                               large_group_product: 0).match
+
+    expect(probe.size).to be > 1
+    expect(shape.call(probe)).to eq(shape.call(exhaustive))
+  end
 end

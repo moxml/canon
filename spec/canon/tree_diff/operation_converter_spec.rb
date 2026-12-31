@@ -315,4 +315,117 @@ RSpec.describe Canon::TreeDiff::OperationConverter do
       end.to raise_error(ArgumentError, /Unknown operation type/)
     end
   end
+
+  describe "rename operations and word-level spans" do
+    it "converts a rename operation to an element_structure DiffNode" do
+      node1 = make_tree_node(label: "para")
+      node2 = make_tree_node(label: "section")
+      operation = Canon::TreeDiff::Operations::Operation.new(
+        type: :rename,
+        node1: node1,
+        node2: node2,
+        old_label: "para",
+        new_label: "section",
+        path: "/root/section[1]",
+      )
+
+      diff_nodes = converter.convert([operation])
+
+      expect(diff_nodes.first.dimension).to eq(:element_structure)
+      expect(diff_nodes.first.reason)
+        .to eq("Element name changed: <para> → <section>")
+      expect(diff_nodes.first.normative?).to be true
+    end
+
+    it "attaches word-level spans to a text value update" do
+      node1 = make_tree_node(label: "node")
+      node2 = make_tree_node(label: "node")
+      operation = Canon::TreeDiff::Operations::Operation.new(
+        type: :update,
+        node1: node1,
+        node2: node2,
+        changes: { value: { old: "Hello brave world",
+                            new: "Hello world" } },
+      )
+
+      diff_node = converter.convert([operation]).first
+
+      expect(diff_node.dimension).to eq(:text_content)
+      expect(diff_node.redline).to be_nil
+      expect(diff_node.word_diff.segments.map { |s| [s.operation, s.text] })
+        .to eq([[:equal, "Hello "], [:delete, "brave "],
+                [:equal, "world"]])
+      expect(diff_node.word_diff.to_html).to eq("Hello <del>brave </del>world")
+    end
+
+    it "attaches word-level spans to an attribute value update" do
+      node1 = make_tree_node(label: "node")
+      node2 = make_tree_node(label: "node")
+      operation = Canon::TreeDiff::Operations::Operation.new(
+        type: :update,
+        node1: node1,
+        node2: node2,
+        changes: {
+          attributes: {
+            old: { "id" => "a", "kind" => "alpha" },
+            new: { "id" => "a", "kind" => "beta" },
+          },
+        },
+      )
+
+      diff_node = converter.convert([operation]).first
+
+      expect(diff_node.dimension).to eq(:attribute_values)
+      expect(diff_node.word_diff.segments.map { |s| [s.operation, s.text] })
+        .to eq([[:equal, 'kind="'], [:delete, "alpha"], [:insert, "beta"],
+                [:equal, '"']])
+    end
+
+    it "pairs a delete and insert at the same path for text spans" do
+      deleted_node = Canon::TreeDiff::Core::TreeNode.new(
+        label: "text", value: "old text",
+      )
+      inserted_node = Canon::TreeDiff::Core::TreeNode.new(
+        label: "text", value: "new text",
+      )
+      delete_op = Canon::TreeDiff::Operations::Operation.new(
+        type: :delete, node: deleted_node, parent: nil, position: 0,
+        path: "/root/item[1]/text[1]", content: "<text> \"old text\""
+      )
+      insert_op = Canon::TreeDiff::Operations::Operation.new(
+        type: :insert, node: inserted_node, parent: nil, position: 0,
+        path: "/root/item[1]/text[1]", content: "<text> \"new text\""
+      )
+
+      diff_nodes = converter.convert([insert_op, delete_op])
+      insert_diff = diff_nodes[0]
+      delete_diff = diff_nodes[1]
+
+      expect(insert_diff.word_diff).to equal(delete_diff.word_diff)
+      expect(delete_diff.word_diff.segments.map do |s|
+        [s.operation, s.text]
+      end).to eq([[:delete, "old"], [:insert, "new"], [:equal, " text"]])
+    end
+
+    it "leaves delete and insert unpaired at different paths" do
+      deleted_node = Canon::TreeDiff::Core::TreeNode.new(
+        label: "text", value: "old text",
+      )
+      inserted_node = Canon::TreeDiff::Core::TreeNode.new(
+        label: "text", value: "new text",
+      )
+      delete_op = Canon::TreeDiff::Operations::Operation.new(
+        type: :delete, node: deleted_node, parent: nil, position: 0,
+        path: "/root/item[1]/text[1]", content: "old"
+      )
+      insert_op = Canon::TreeDiff::Operations::Operation.new(
+        type: :insert, node: inserted_node, parent: nil, position: 0,
+        path: "/root/item[2]/text[1]", content: "new"
+      )
+
+      diff_nodes = converter.convert([insert_op, delete_op])
+
+      expect(diff_nodes.map(&:word_diff)).to eq([nil, nil])
+    end
+  end
 end
