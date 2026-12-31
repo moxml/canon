@@ -33,6 +33,10 @@ Canon's diff formatting includes:
   content. The Reason line names the direction relative to the partner
   (`before`/`after`/`adjacent to`)
   (link:whitespace-adjacency/[details])
+* **Redline HTML report**: Inline word-level `<ins>`/`<del>` marks and a
+  self-contained HTML report with unified or side-by-side views, summary
+  header, and structured change paths
+  (link:redline-report/[details])
 
 == Available formatting options
 
@@ -46,6 +50,19 @@ determination.
 * Show only informative differences (don't affect equivalence)
 
 See link:display-filtering/[Display filtering] for complete details.
+
+=== Redline HTML report
+
+Render a self-contained change-marked HTML report with inline word-level
+marks and unified or side-by-side views:
+
+[source,bash]
+----
+canon diff old.xml new.xml --report redline --output report.html
+canon diff old.xml new.xml --report html --side-by-side --output report.html
+----
+
+See link:redline-report/[Redline HTML report] for complete details.
 
 === Colors and symbols
 

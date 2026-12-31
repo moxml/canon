@@ -96,6 +96,7 @@ Customize how differences are displayed.
 * link:diff-formatting/colors-and-symbols[Colors and Symbols] - Visual indicators
 * link:diff-formatting/context-and-grouping[Context and Grouping] - Surrounding lines
 * link:diff-formatting/character-visualization[Character Visualization] - Whitespace visibility
+* link:diff-formatting/redline-report[Redline HTML Report] - Word-level marks and side-by-side HTML
 
 === Configuration Profiles
 

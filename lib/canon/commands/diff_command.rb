@@ -13,6 +13,8 @@ module Canon
       # rubocop:disable Metrics/MethodLength
       # rubocop:disable-next Metrics/AbcSize
       def run(file1, file2)
+        validate_report_options
+
         # Detect formats
         format1 = @options[:format1] || @options[:format] || detect_format(file1)
         format2 = @options[:format2] || @options[:format] || detect_format(file2)
@@ -34,6 +36,11 @@ module Canon
 
         # Perform semantic comparison
         result = Canon::Comparison.equivalent?(doc1, doc2, comp_opts)
+
+        # Self-contained HTML redline report mode
+        if report_requested?
+          return run_redline_report(content1, content2, format1, result)
+        end
 
         # Determine diff mode
         mode = determine_mode(format1)
@@ -100,6 +107,80 @@ module Canon
       # rubocop:enable Metrics/MethodLength
 
       private
+
+      # Abort when report-only options are given without --report.
+      def validate_report_options
+        return if @options[:report]
+
+        if @options[:output]
+          abort "Error: --output requires --report (redline or html)"
+        end
+        return unless @options[:side_by_side]
+
+        abort "Error: --side-by-side requires --report (redline or html)"
+      end
+
+      # Whether the run should emit a redline HTML report.
+      #
+      # @return [Boolean] true when --report is set
+      def report_requested?
+        value = @options[:report]
+        return false if value.nil? || value == false
+
+        unless Canon::Redline::REPORT_FORMATS.include?(value.to_s)
+          abort "Error: Unknown report format '#{value}'. " \
+                "Use redline or html"
+        end
+        true
+      end
+
+      # Build and emit the self-contained HTML redline report.
+      #
+      # @param content1 [String] raw content of the first file
+      # @param content2 [String] raw content of the second file
+      # @param format [Symbol] document format
+      # @param result [Canon::Comparison::ComparisonResult] comparison result
+      def run_redline_report(content1, content2, format, result)
+        comparison = report_comparison_result(content1, content2, format,
+                                              result)
+        view = @options[:side_by_side] ? :side_by_side : :unified
+        report = Canon::Redline::Report.new(
+          before: content1,
+          after: content2,
+          format: format,
+          comparison_result: comparison,
+          show_diffs: @options[:show_diffs]&.to_sym || :all,
+          view: view,
+        )
+        html = report.to_html
+
+        if @options[:output]
+          File.write(@options[:output], html)
+        else
+          print html
+        end
+
+        exit comparison.equivalent? ? 0 : 1
+      end
+
+      # Build the comparison result for the redline report.
+      #
+      # JSON/YAML files are compared as parsed objects by the CLI, which
+      # can produce a legacy differences array instead of a
+      # ComparisonResult. Re-compare the raw strings with the same options
+      # so the report always has structured differences and format.
+      #
+      # @param content1 [String] raw content of the first file
+      # @param content2 [String] raw content of the second file
+      # @param format [Symbol] document format
+      # @param result [Object] comparison result from the CLI comparison
+      # @return [Canon::Comparison::ComparisonResult] verbose result
+      def report_comparison_result(content1, content2, format, result)
+        return result if result.is_a?(Canon::Comparison::ComparisonResult)
+
+        options = build_comparison_options.merge(format: format)
+        Canon::Comparison.equivalent?(content1, content2, options)
+      end
 
       # Build comparison options from CLI options
       def build_comparison_options

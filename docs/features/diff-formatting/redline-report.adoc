@@ -1,0 +1,221 @@
+---
+title: Redline HTML report
+parent: Diff Formatting
+grand_parent: Features
+nav_order: 10
+---
+= Redline HTML report
+:toc:
+:toclevels: 2
+
+== Purpose
+
+`Canon::Redline` renders change-marked diffs: inline word-level `+<ins>+`
+and `+<del>+` marks around changed text, and a self-contained HTML report
+with a summary header, a structured change list, moved-block annotations,
+and a unified or side-by-side document redline.
+
+The renderer is pure Ruby (no new gem dependencies), produces deterministic
+output (no timestamps, no random identifiers), and escapes every
+document-derived string so untrusted input is safe to render.
+
+== Word-level change marking
+
+Text changes are diffed at word/token granularity, not character soup.
+`Canon::Redline::Tokenizer` splits text losslessly into:
+
+* **word runs** — `[[:word:]]` sequences (letters, marks, digits,
+  connector punctuation): `"Hello"`, `"café"`, `"naïve"`;
+* **whitespace runs** — `[[:space:]]` sequences: `" "`, `"\n  "`;
+* **punctuation characters** — one character per token: `","`, `"!"`, `"-"`.
+
+Scripts written without word separators (Han, Hiragana, Katakana, Thai,
+Lao, Khmer, Myanmar, Tibetan) are split one character per token so a
+change inside a run marks only the changed character. Concatenating the
+tokens reproduces the input exactly.
+
+`Canon::Redline::WordDiff` aligns the token sequences with a deterministic
+longest-common-subsequence (`Canon::Redline::SequenceDiff`) and coalesces
+adjacent operations into immutable `Canon::Redline::Segment` runs with
+three operations:
+
+* `:equal` — unchanged text;
+* `:delete` — present only before;
+* `:insert` — present only after.
+
+[source,ruby]
+----
+Canon::Redline.word_diff("Hello world", "Hello brave world")
+# => [#<Segment equal "Hello ">, #<Segment insert "brave ">,
+#     #<Segment equal "world">]
+----
+
+A `Canon::Redline::MarkSet` is the attachable form of a word diff: it
+stores the before/after strings and the segment list, and exposes
+`before_segments` (equal + delete), `after_segments` (equal + insert),
+`deletions`, and `insertions`.
+
+=== Attaching marks to DiffNodes
+
+`Canon::Redline.mark(diff_node)` computes the word-level marks from the
+node's `serialized_before` / `serialized_after` text, attaches the
+`MarkSet` to `diff_node.redline`, and returns it. `Canon::Redline.mark_all`
+marks every `DiffNode` in a differences array in place; legacy hash
+differences (JSON/YAML) are left untouched.
+
+[source,ruby]
+----
+result = Canon::Comparison.equivalent?(xml1, xml2, verbose: true)
+result.differences.each do |node|
+  marks = Canon::Redline.mark(node) if node.is_a?(Canon::Diff::DiffNode)
+  puts node.redline.insertions.inspect
+end
+----
+
+== Report structure
+
+`Canon::Redline::Report` combines three views of the same change:
+
+* **Change entries** (`Report#entries`) — one `Canon::Redline::ChangeEntry`
+  per difference, built from `DiffNode`s (DOM/semantic) or legacy
+  difference hashes (JSON/YAML). Each entry carries its path, kind
+  (`insert`, `delete`, `update`, `move`, `structure`), dimension, reason,
+  keyed member, normative/informative/formatting flags, before/after text,
+  and the word-level `MarkSet`.
+* **Moved blocks** (`Report#moves`) — semantic tree-diff `MOVE` operations
+  annotated with their old and new paths.
+* **Document redline** (`Report#rows`) — the aligned line-level diff of
+  the raw documents (`Canon::Redline::LineDiff`). Each changed hunk pairs
+  old and new lines into `:change` rows carrying word-level marks;
+  surplus old lines are `:delete` rows and surplus new lines are
+  `:insert` rows.
+
+=== Per-format paths
+
+* **XML / HTML** — element-level paths from the comparison, e.g.
+  `/#document[0]/root[0]/item[0]/item/text()[0]`, with the keyed element
+  name stacked to `data-key` (`key: item` for a text change inside
+  `<item>`).
+* **JSON / YAML** — legacy comparator paths (`outer.inner`, `list[1]`)
+  are converted to RFC 6901 JSON Pointers (`/outer/inner`, `/list/1`) by
+  `Canon::Redline::PointerPath`, escaping `~` as `~0` and `/` as `~1`;
+  the final reference token is the keyed member.
+
+=== Summary and normative-only toggle
+
+The report header lists the change counts (total, normative, informative,
+formatting), the document format, the algorithm, the active `show_diffs`
+filter, and the dimension histogram. A CSS-only checkbox
+(`id="canon-normative-only"`) hides non-normative entries when checked, so
+no JavaScript is required.
+
+== Document views
+
+`Canon::Redline.report` and `Report#to_html` accept a view:
+
+* `:unified` (default) — a table of aligned rows with old/new line
+  numbers, `-`/`+` markers, and a code cell. A `:change` row renders as an
+  old `-` row (`row-delete row-change-old`, delete segments wrapped in
+  `<del>`) followed by a new `+` row (`row-insert row-change-new`,
+  insert segments wrapped in `<ins>`).
+* `:side_by_side` — a two-column table with `Before` and `After` headers.
+  Each aligned row is one `<tr>`; deleted rows have an empty new-side
+  cell (`td class="new empty"`), inserted rows have an empty old-side cell
+  (`td class="old empty"`), and changed rows mark `<del>` on the old side
+  and `<ins>` on the new side.
+* `:both` — renders both views with a CSS-only `Unified` / `Side-by-side`
+  radio switch.
+
+[source,ruby]
+----
+html = Canon::Redline.report(xml1, xml2, format: :xml)
+html = Canon::Redline.report(xml1, xml2, format: :xml, view: :side_by_side)
+html = Canon::Redline.report(json1, json2, format: :json,
+                             show_diffs: :normative)
+File.write("report.html", html)
+----
+
+When a comparison result is already available, construct the report
+directly:
+
+[source,ruby]
+----
+report = Canon::Redline::Report.new(
+  before: xml1, after: xml2, format: :xml,
+  comparison_result: result,
+  show_diffs: :all,
+  view: :unified,
+)
+File.write("report.html", report.to_html)
+report.to_h  # deterministic structured representation
+----
+
+`Canon::Redline.report_for(before, after, comparison_result, ...)` wraps
+the same construction. `show_diffs` accepts `:all` (default),
+`:normative`, or `:informative` (non-normative, mirroring the terminal
+diff formatter).
+
+== Escaping and safety
+
+Every document-derived string — element text, attribute values, paths,
+reasons, keys, and the report title — passes through
+`Canon::Redline::HtmlEscaper.escape` / `escape_attribute`. All five HTML
+metacharacters (`&`, `<`, `>`, `"`, `'`) are escaped (`<` becomes `&lt;`,
+`>` becomes `&gt;`), invalid UTF-8 bytes
+and disallowed control characters are replaced with U+FFFD, and document
+content can never introduce tags, attributes, or scripts. The stylesheet
+is inline, static CSS; the document loads no scripts, stylesheets, fonts,
+or images.
+
+== CLI
+
+`canon diff --report` emits the self-contained HTML redline report in
+place of the terminal diff:
+
+[source,bash]
+----
+canon diff old.xml new.xml --report redline --output report.html
+canon diff old.xml new.xml --report html --side-by-side --output report.html
+canon diff old.json new.json --report redline --show-diffs normative \
+  --output report.html
+
+# print the report to stdout
+canon diff old.xml new.xml --report redline
+----
+
+* `--report redline|html` — emit the redline HTML report (both values
+  produce the same self-contained HTML report; the accepted values are
+  `Canon::Redline::REPORT_FORMATS`).
+* `--side-by-side` — render the document view side-by-side instead of the
+  default unified view; requires `--report`.
+* `--output FILE` / `-o FILE` — write the report to `FILE` instead of
+  stdout; `--output` requires `--report`.
+* `--show-diffs all|normative|informative` filters the structured change
+  entries, and the other comparison options (`--format`, `--match-profile`,
+  `--diff-algorithm`, dimension flags) apply as for a normal `canon diff`.
+* The document format is still selected with the file extension or
+  `--format`; the report format is selected with `--report`.
+* Exit status is `0` when the documents are equivalent and `1` when they
+  differ, matching `canon diff`.
+
+== Determinism and limits
+
+The report is byte-for-byte deterministic: the same documents, options,
+and view always produce identical HTML, `Report#to_h` hashes, and segment
+lists.
+
+The word-level diff and line-level diff share
+`Canon::Redline::SequenceDiff`, which trims common prefixes and suffixes
+before building an O(n * m) dynamic-programming table. To stay bounded on
+pathological input, `SequenceDiff::DEFAULT_MAX_CELLS` (2,000,000) budgets
+word-level alignment and `LineDiff::MAX_DP_CELLS` (4,000,000) budgets
+line alignment; past the budget the unmatched region falls back to a
+coarse delete-all-then-insert-all script, which is still a valid lossless
+edit script.
+
+== See also
+
+* link:index/[Diff formatting] - Terminal diff formatting options
+* link:../../features/diff-formatting/colors-and-symbols/[Colors and symbols]
+* link:../../reference/cli-options/[CLI options]
+* link:../../interfaces/ruby-api/[Ruby API]

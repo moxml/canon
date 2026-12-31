@@ -141,6 +141,15 @@ module Canon
 
         # Verbose mode (shows all three input displays)
         $ canon diff file1.xml file2.xml --verbose
+
+        # Self-contained HTML redline report (unified view)
+        $ canon diff old.xml new.xml --report redline --output report.html
+
+        # Side-by-side redline HTML report
+        $ canon diff old.xml new.xml --report html --side-by-side --output report.html
+
+        # Redline report showing only normative changes
+        $ canon diff old.json new.json --report redline --show-diffs normative --output report.html
     DESC
     method_option :format,
                   aliases: "-f",
@@ -263,6 +272,18 @@ module Canon
                   type: :boolean,
                   default: false,
                   desc: "Show raw inputs with line numbers (RSpec-style)"
+    method_option :report,
+                  type: :string,
+                  enum: %w[redline html],
+                  desc: "Emit a self-contained HTML redline report (redline or html) instead of terminal diff"
+    method_option :side_by_side,
+                  type: :boolean,
+                  default: false,
+                  desc: "Render the redline report document view side-by-side (requires --report)"
+    method_option :output,
+                  aliases: "-o",
+                  type: :string,
+                  desc: "Write the redline report to FILE instead of stdout (requires --report)"
     def diff(file1, file2)
       Commands::DiffCommand.new(options).run(file1, file2)
     end
