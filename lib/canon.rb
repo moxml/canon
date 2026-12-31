@@ -14,6 +14,7 @@ module Canon
   autoload :DiffFormatter, "canon/diff_formatter"
   autoload :Digest, "canon/digest"
   autoload :Json, "canon/json"
+  autoload :Merge, "canon/merge"
   autoload :Native, "canon/native"
   autoload :Patch, "canon/patch"
 
@@ -194,6 +195,16 @@ module Canon
   # the result.
   def self.merge_patch(document, patch, format: :json)
     Canon::Patch.merge_patch(document, patch, format: format)
+  end
+
+  # Structurally merge two divergent edits of a base JSON or YAML
+  # document (moxml/canon#442). See Canon::Merge for the semantics and
+  # the conflict shape.
+  def self.merge(base, ours, theirs, format: nil, conflict_style: :report,
+                 native: :auto)
+    options = { format: format, conflict_style: conflict_style,
+                native: native }
+    Canon::Merge.merge(base, ours, theirs, **options)
   end
 end
 

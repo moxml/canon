@@ -1,0 +1,18 @@
+{
+  "format": "json",
+  "clean": false,
+  "merged": "[1,9,2]",
+  "conflicts": [
+    {
+      "path": "",
+      "base": [],
+      "ours": [
+        9
+      ],
+      "theirs": [
+        8
+      ],
+      "reason": "sequence_overlap"
+    }
+  ]
+}

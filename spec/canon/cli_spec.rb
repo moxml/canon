@@ -246,7 +246,96 @@ RSpec.describe Canon::Cli do
     end
   end
 
+  describe "merge command" do
+    it "merges three JSON files and prints the canonical result" do
+      with_temp_file('{"a":1,"b":2}', ".json") do |base|
+        with_temp_file('{"a":9,"b":2}', ".json") do |ours|
+          with_temp_file('{"a":1,"b":8}', ".json") do |theirs|
+            stdout, stderr, status = run_cli(
+              ["merge", "--base", base, "--ours", ours, "--theirs", theirs],
+            )
+            expect(status).to eq(0)
+            expect(stderr).to eq("")
+            expect(stdout).to eq("{\"a\":9,\"b\":8}\n")
+          end
+        end
+      end
+    end
+
+    it "writes the merged result to --output" do
+      with_temp_file("a: 1\nb: 2\n", ".yaml") do |base|
+        with_temp_file("a: 9\nb: 2\n", ".yaml") do |ours|
+          with_temp_file("a: 1\nb: 8\n", ".yaml") do |theirs|
+            Tempfile.create(["merged", ".yaml"]) do |output|
+              stdout, _stderr, status = run_cli(
+                ["merge", "--base", base, "--ours", ours, "--theirs", theirs,
+                 "--output", output.path],
+              )
+              expect(status).to eq(0)
+              expect(stdout).to eq("")
+              expect(File.read(output.path)).to eq("---\na: 9\nb: 8\n")
+            end
+          end
+        end
+      end
+    end
+
+    it "exits 1 with conflict markers on conflicts" do
+      with_temp_file('{"a":1}', ".json") do |base|
+        with_temp_file('{"a":2}', ".json") do |ours|
+          with_temp_file('{"a":3}', ".json") do |theirs|
+            stdout, stderr, status = run_cli(
+              ["merge", "--base", base, "--ours", ours, "--theirs", theirs,
+               "--conflict-style", "markers"],
+            )
+            expect(status).to eq(1)
+            expect(stderr).to include("Conflict at /a (value)")
+            expect(stdout).to include("<<<<<<< ours \"/a\" (value)")
+            expect(stdout).to include("{\"a\":2}")
+          end
+        end
+      end
+    end
+
+    it "emits the JSON report with --conflict-style json" do
+      with_temp_file('{"a":1}', ".json") do |base|
+        with_temp_file('{"a":2}', ".json") do |ours|
+          with_temp_file('{"a":3}', ".json") do |theirs|
+            stdout, _stderr, status = run_cli(
+              ["merge", "--base", base, "--ours", ours, "--theirs", theirs,
+               "--conflict-style", "json"],
+            )
+            expect(status).to eq(1)
+            parsed = Canon::JsonParsing.parse(stdout)
+            expect(parsed["clean"]).to be(false)
+            expect(parsed["conflicts"].first["path"]).to eq("/a")
+            expect(parsed["conflicts"].first["reason"]).to eq("value")
+          end
+        end
+      end
+    end
+  end
+
   private
+
+  def run_cli(args)
+    old_stdout = $stdout
+    old_stderr = $stderr
+    $stdout = StringIO.new
+    $stderr = StringIO.new
+    status = 0
+    begin
+      described_class.start(args)
+    rescue SystemExit => e
+      status = e.status
+    ensure
+      stdout = $stdout.string
+      stderr = $stderr.string
+      $stdout = old_stdout
+      $stderr = old_stderr
+    end
+    [stdout, stderr, status]
+  end
 
   def with_temp_file(content, ext)
     Tempfile.create(["test", ext]) do |file|

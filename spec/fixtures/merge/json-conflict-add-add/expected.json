@@ -1,0 +1,14 @@
+{
+  "format": "json",
+  "clean": false,
+  "merged": "{\"x\":1}",
+  "conflicts": [
+    {
+      "path": "/x",
+      "base": null,
+      "ours": 1,
+      "theirs": 2,
+      "reason": "add_add"
+    }
+  ]
+}
