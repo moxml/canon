@@ -118,8 +118,9 @@ RSpec.describe "the public format shorthands across Ractors" do
     # format had all three methods; these two examples take over that
     # guarantee for the spelled-out methods.
     it "spells out the three methods per formatter-backed format" do
-      shorthands = Canon.singleton_class.public_instance_methods(false)
-        .grep(/\A(?:parse|format|digest)_/).sort
+      # digest_tree is a directory-tree digest, not a per-format shorthand.
+      shorthands = (Canon.singleton_class.public_instance_methods(false)
+        .grep(/\A(?:parse|format|digest)_/) - [:digest_tree]).sort
 
       expect(shorthands).to eq(
         Canon::SUPPORTED_FORMATS.reject { |format| format == :string }
