@@ -171,5 +171,32 @@ RSpec.describe Canon::Xml::C14n do
         expect(result).to eq("<root><a></a></root>")
       end
     end
+
+    describe "C14N 1.1 document-subset xml:base fixup (REC-xml-c14n11 §2.4)" do
+      it "inherits xml:base and xml:lang from omitted ancestors in order" do
+        xml = %(<doc xml:base="http://example.org/" xml:lang="en">) +
+          "<e6><x/></e6></doc>"
+        expect(described_class.canonicalize_subset(xml, "//e6"))
+          .to eq(%(<e6 xml:base="http://example.org/" xml:lang="en">) +
+                 "<x></x></e6>")
+      end
+
+      it "joins an apex xml:base with omitted ancestor bases and sorts it" do
+        # The fixed up xml:base is merged lexicographically with E's
+        # attribute axis nodes: a (no namespace) precedes xml:base,
+        # which precedes the inherited xml:lang.
+        xml = %(<doc xml:base="http://example.org/a/" xml:lang="en">) +
+          %(<e6 xml:base="b/" a="1"><x/></e6></doc>)
+        expect(described_class.canonicalize_subset(xml, "//e6"))
+          .to eq(%(<e6 a="1" xml:base="http://example.org/a/b/" ) +
+                 %(xml:lang="en"><x></x></e6>))
+      end
+
+      it "leaves an apex xml:base alone when no omitted ancestor has one" do
+        xml = %(<doc><e6 xml:base="/x/" a="1"><x/></e6></doc>)
+        expect(described_class.canonicalize_subset(xml, "//e6"))
+          .to eq(%(<e6 a="1" xml:base="/x/"><x></x></e6>))
+      end
+    end
   end
 end

@@ -20,6 +20,7 @@ module Canon
   autoload :Patch, "canon/patch"
   autoload :Rdfc, "canon/rdfc"
   autoload :Redline, "canon/redline"
+  autoload :Xmldsig, "canon/xmldsig"
 
   SUPPORTED_FORMATS = %i[xml yaml json html html4 html5 string].freeze
 
@@ -262,6 +263,67 @@ module Canon
   # canonical N-Quads forms. See Canon::Rdfc::DiffResult.
   def self.rdfc_diff(first, second)
     Rdfc.diff(first, second)
+  end
+
+  # The XMLDSig Reference octet stream (moxml/canon#448): dereference
+  # +uri+ against +xml+, apply +transforms+, and canonicalize. See
+  # Canon::Xmldsig.reference_octets for the transform descriptions.
+  def self.xmldsig_reference_octets(xml, uri: "", transforms: [],
+                                    signature_id: nil)
+    Xmldsig.reference_octets(xml, uri: uri, transforms: transforms,
+                                  signature_id: signature_id)
+  end
+
+  # The digest of Canon::Xmldsig.reference_octets: +digest_algorithm+
+  # is a hash name or XMLDSig DigestMethod URI, +encoding+ :hex
+  # (default), :base64 (ds:DigestValue) or :binary.
+  def self.xmldsig_reference_digest(xml, uri: "", transforms: [],
+                                    digest_algorithm: Xmldsig::DEFAULT_DIGEST_ALGORITHM,
+                                    signature_id: nil, encoding: :hex)
+    Xmldsig.reference_digest(xml, uri: uri, transforms: transforms,
+                                  digest_algorithm: digest_algorithm,
+                                  signature_id: signature_id,
+                                  encoding: encoding)
+  end
+
+  # Whether the Reference digest matches the base64 ds:DigestValue
+  # text +digest_value+.
+  def self.xmldsig_reference_matches?(xml, digest_value:, uri: "",
+                                      transforms: [],
+                                      digest_algorithm: Xmldsig::DEFAULT_DIGEST_ALGORITHM,
+                                      signature_id: nil)
+    Xmldsig.reference_matches?(xml, digest_value: digest_value, uri: uri,
+                                    transforms: transforms,
+                                    digest_algorithm: digest_algorithm,
+                                    signature_id: signature_id)
+  end
+
+  # The canonicalized ds:SignedInfo signing input. See
+  # Canon::Xmldsig.signed_info_octets.
+  def self.xmldsig_signed_info_octets(xml, signature_id: nil)
+    Xmldsig.signed_info_octets(xml, signature_id: signature_id)
+  end
+
+  # The digest of the canonicalized ds:SignedInfo signing input. See
+  # Canon::Xmldsig.signed_info_digest.
+  def self.xmldsig_signed_info_digest(xml,
+                                      digest_algorithm: Xmldsig::DEFAULT_DIGEST_ALGORITHM,
+                                      signature_id: nil, encoding: :hex)
+    Xmldsig.signed_info_digest(xml, digest_algorithm: digest_algorithm,
+                                    signature_id: signature_id,
+                                    encoding: encoding)
+  end
+
+  # The RFC 7515 JWS signing input over the JCS-canonicalized header.
+  # See Canon::Xmldsig.jcs_signing_input.
+  def self.jcs_signing_input(header, payload)
+    Xmldsig.jcs_signing_input(header, payload)
+  end
+
+  # The RFC 7638 JWK thumbprint (SHA-256 by default). See
+  # Canon::Xmldsig.jwk_thumbprint.
+  def self.jwk_thumbprint(jwk_hash, digest: Xmldsig::DEFAULT_DIGEST_ALGORITHM)
+    Xmldsig.jwk_thumbprint(jwk_hash, digest: digest)
   end
 end
 

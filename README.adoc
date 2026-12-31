@@ -210,6 +210,9 @@ $ canon help
 * **link:docs/COMPARE_PROFILE[CompareProfile architecture]** - Format-specific policies
 * **link:docs/_references/rdfc-10[RDF Dataset Canonicalization 1.0 (RDFC-1.0)]** -
   N-Quads canonical form, SHA-256 digest, equivalence and diff
+* **link:docs/_references/xmldsig-toolkit.adoc[XMLDSig canonicalization and signing helpers]** -
+  SignedInfo signing input, Reference transforms and digests, JWS/JCS
+  signing input and RFC 7638 JWK thumbprint
 
 == Features
 
@@ -259,6 +262,33 @@ form**] for the full specification.
 deterministic blank node relabeling to canonical N-Quads, SHA-256 canonical
 digest, dataset equivalence and structured statement-level diff. See
 link:docs/_references/rdfc-10.adoc[RDFC-1.0].
+
+=== XMLDSig, JWS and JWK thumbprints
+
+W3C XML Signature (XMLDSig 1.1) and JOSE signing helpers built on canon's
+C14N processors and JCS canonicalizer:
+
+[source,ruby]
+----
+xml = File.read("signed.xml")
+# Reference octets/digest: same-document URI, enveloped-signature + exclusive C14N
+Canon::Xmldsig.reference_digest(xml, uri: "",
+  transforms: [Canon::Xmldsig::ENVELOPED_SIGNATURE_URI,
+               Canon::Xmldsig::EXC_C14N_URI])
+# SignedInfo signing input (per the signature's CanonicalizationMethod)
+Canon::Xmldsig.signed_info_octets(xml)
+# RFC 7515 JWS signing input over JCS; RFC 7638 JWK thumbprint
+Canon::Xmldsig.jcs_signing_input({ "alg" => "HS256", "typ" => "JWT" }, payload_bytes)
+Canon::Xmldsig.jwk_thumbprint(jwk)
+----
+
+Reference processing covers the same-document URIs (`""`, `#id`,
+`#xpointer(/)`, `#xpointer(id('ID'))`) and the `enveloped-signature`,
+Canonical XML 1.0/1.1 and Exclusive C14N transforms (with
+InclusiveNamespaces PrefixList), with SHA-256, SHA-384, SHA-512 and legacy
+SHA-1 digests; cryptography stays with the caller's OpenSSL code. See
+link:docs/_references/xmldsig-toolkit.adoc[**the XMLDSig toolkit
+reference**].
 
 === Benchmarks
 
