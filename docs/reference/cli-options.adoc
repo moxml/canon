@@ -9,7 +9,7 @@ nav_order: 1
 
 == Purpose
 
-This page provides a complete reference for all Canon command-line interface options organized by command and function.
+This page provides a complete reference for all Canon command-line interface options organized by command and function. Option names, exit codes and schema constants are pinned to the implementation by the review gate `spec/canon/docs/cli_reference_spec.rb`.
 
 For conceptual understanding, see link:../../understanding/comparison-pipeline/[Comparison Pipeline].
 
@@ -26,11 +26,15 @@ canon <command> [arguments] [options]
 
 === `format` command
 
-Format a document using canonicalization rules.
+Format a document using canonicalization rules; check whether a file is in
+canonical form (`--check`); rewrite files in place (`--in-place`); or run
+over a directory recursively (`--recursive`).
 
 [source,bash]
 ----
 canon format FILE [OPTIONS]
+canon format --check [--recursive] DIR [OPTIONS]
+canon format --in-place [--recursive] DIR [OPTIONS]
 ----
 
 **Options**:
@@ -38,26 +42,123 @@ canon format FILE [OPTIONS]
 |===
 |Option |Description
 
-|`--format FORMAT`
-|Specify format: xml, html, json, yaml
+|`-f, --format FORMAT`
+|Specify format: `xml`, `html`, `json`, `yaml` (auto-detected by default;
+in recursive mode forces one format for every file)
 
-|`--output FILE`
+|`-m, --mode MODE`
+|Output mode: `pretty` (default for plain formatting) or `c14n`
+(canonical; the default for `--check` and `--in-place`)
+
+|`-i, --indent N`
+|Indentation spaces for pretty mode (default: 2)
+
+|`--indent-type TYPE`
+|Indentation type: `space` (default) or `tab`
+
+|`-o, --output FILE`
 |Write output to file (default: stdout)
 
-|`--preprocessing MODE`
-|Apply preprocessing: none, c14n, normalize, format
+|`-c, --with-comments`
+|Include comments in canonical XML output
+
+|`--check`
+|Check that input is in canonical form: exit `0` when formatting would not
+change it, `1` when it would; prints `Not in canonical form: PATH` per
+failing file (silent on success; a single trailing newline is not
+significant)
+
+|`-w, --in-place`
+|Rewrite the input file with the formatted result (canonical form by
+default; terminated by a newline)
+
+|`--stdout`
+|Write output to stdout (default; conflicts with `--check`, `--in-place`,
+`--output`)
+
+|`-r, --recursive`
+|Run over every file under a directory (requires `--check` or `--in-place`)
+
+|`--ignore GLOB`
+|Glob pattern to exclude from a recursive run (repeatable; requires
+`--recursive`)
+
+|`-q, --quiet`
+|Suppress per-file messages; the exit status carries the result
 |===
+
+Exit status: `0` success / canonical input, `1` not in canonical form
+(`--check`), `2` error or invalid option combination.
 
 === `diff` command
 
-Compare two documents and show differences.
+Compare two documents and show differences, or compare two directory trees
+with `--recursive`.
 
 [source,bash]
 ----
 canon diff FILE1 FILE2 [OPTIONS]
+canon diff --recursive DIR1 DIR2 [OPTIONS]
 ----
 
 This command supports all 4 layers of Canon's architecture. See sections below for layer-specific options.
+
+**Output and recursion options**:
+[cols="2,3"]
+|===
+|Option |Description
+
+|`--exit-code`, `--no-exit-code`
+|Exit `1` when documents differ (default: `--exit-code`); `--no-exit-code`
+exits `0` on differences (errors still exit `2`)
+
+|`--output-format FORMAT`
+|`text` (default), `json` (versioned `diff-v1` report, schema at
+`docs/schemas/diff-v1.schema.json`), `unified` (unified diff of the
+pretty-printed documents), or `sarif` (SARIF 2.1.0 log for GitHub code
+scanning)
+
+|`-r, --recursive`
+|Compare two directory trees file by file (DIR1 DIR2): paired relative
+paths, `only-in-left`/`only-in-right` for missing paths, unknown extensions
+compared as raw bytes, per-side canonical tree digest in the report
+
+|`--ignore GLOB`
+|Glob pattern to exclude from a recursive comparison (repeatable; same
+matching as `canon digest --tree`)
+
+|`--profile PROFILE`
+|E-invoicing profile for faceted compare: `auto`, `ubl`, `ubl-invoice`,
+`ubl-credit-note`, `cii`, `facturx`
+
+|`--tolerance AMOUNT`
+|Monetary tolerance for `--profile` compare (e.g. `0.01`)
+
+|`--validator-command CMD`
+|External validator command for `--profile` diff (XML on stdin)
+|===
+
+Output format details:
+
+* `json` — `schema`, `schema_version` (1), `tool` (`canon` + version),
+  `mode` (`single` or `recursive`), `left`/`right`, `equivalent`,
+  `differences` (single) or `summary` + `files` (recursive). Each difference
+  carries `dimension`, `severity` (`normative`/`informative`/`formatting`),
+  `path`, `message`, `before`, `after`.
+* `unified` — `---`/`+++` headers and `@@` hunks over the pretty-printed
+  renderings; empty output for semantically equivalent documents; emitted per
+  differing file (added/removed files diffed against `/dev/null`) in
+  `--recursive` mode.
+* `sarif` — SARIF 2.1.0 (`$schema`
+  `https://json.schemastore.org/sarif-2.1.0.json`, `version` `2.1.0`, one run,
+  driver `canon`,
+  `rules` `canon/<dimension>` plus `canon/file-only-in-left`,
+  `canon/file-only-in-right`, `canon/raw-difference` in recursive mode;
+  results with `ruleId`, `level` (`error`/`warning`/`note` for
+  `normative`/`informative`/`formatting`), `message.text`,
+  `locations[0].physicalLocation.artifactLocation.uri` (the second file),
+  `locations[0].logicalLocations[0].fullyQualifiedName` (canonical path), and
+  `properties`).
 
 === `patch` command
 
@@ -70,6 +171,20 @@ diff document for XML.
 canon patch FILE1 FILE2 [--format json|yaml|xml] [--merge] [--output FILE]
 ----
 
+[cols="2,3"]
+|===
+|Option |Description
+
+|`-f, --format FORMAT`
+|Format type: `json`, `yaml`, or `xml` (auto-detected from FILE1)
+
+|`--merge`
+|Emit an RFC 7396 merge patch instead of RFC 6902 operations
+
+|`-o, --output FILE`
+|Write output to file (default: stdout)
+|===
+
 See link:../features/patch/[Patch formats].
 
 === `apply` command
@@ -81,6 +196,158 @@ form of the result.
 ----
 canon apply FILE PATCH [--format json|yaml|xml] [--merge] [--output FILE]
 ----
+
+[cols="2,3"]
+|===
+|Option |Description
+
+|`-f, --format FORMAT`
+|Format type: `json`, `yaml`, or `xml` (auto-detected from FILE)
+
+|`--merge`
+|Apply an RFC 7396 merge patch instead of RFC 6902 operations
+
+|`-o, --output FILE`
+|Write output to file (default: stdout)
+|===
+
+=== `digest` command
+
+Compute the canonical digest of a file or a directory tree.
+
+[source,bash]
+----
+canon digest [FILE] [OPTIONS]
+canon digest --tree DIR [OPTIONS]
+----
+
+[cols="2,3"]
+|===
+|Option |Description
+
+|`-f, --format FORMAT`
+|Format type: `xml`, `json`, `yaml`, `html`, `html4`, `html5` (default:
+auto-detected from the extension; in tree mode unknown extensions hash raw)
+
+|`-a, --algorithm ALG`
+|OpenSSL digest algorithm (default: `sha256`)
+
+|`--tree DIR`
+|Digest the directory tree at DIR instead of a single file
+
+|`--ignore GLOB`
+|Glob pattern to exclude from a tree digest (repeatable)
+
+|`--json`
+|Emit the result as JSON (tree mode includes the file manifest)
+
+|`--check EXPECTED`
+|Expected digest: exit `0` when the computed digest matches (hex,
+case-insensitive), `1` when it differs; `--json` adds `expected` and `match`
+
+|`--profile PROFILE`
+|E-invoicing profile: `auto`, `ubl`, `ubl-invoice`, `ubl-credit-note`,
+`cii`, `facturx`
+
+|`--schematron-result FILE`
+|Schematron SVRL result file to ingest with `--profile`
+
+|`--xsd-result FILE`
+|XSD result file (error text or JSON) to ingest with `--profile`
+
+|`--validator-command CMD`
+|External validator command for `--profile` (XML on stdin)
+|===
+
+=== `explain` command
+
+Summarize the changes between two documents in plain language.
+
+[source,bash]
+----
+canon explain FILE1 FILE2 [OPTIONS]
+----
+
+[cols="2,3"]
+|===
+|Option |Description
+
+|`-f, --format FORMAT`
+|Format type: `xml`, `html`, `json` or `yaml` (auto-detected from FILE1's
+extension)
+
+|`-p, --profile PROFILE`
+|Match profile: `strict`, `rendered`, `spec_friendly`, or `content_only`
+
+|`--json`
+|Emit the deterministic structured summary as JSON
+
+|`--provider-endpoint URL`
+|Opt-in: POST the structured summary to this LLM endpoint and print the
+returned narrative
+
+|`--redact VALUE`
+|Mask every occurrence of VALUE as `[REDACTED]` before the payload is sent
+or printed (repeatable)
+|===
+
+=== `merge` command
+
+Structurally merge two divergent edits of a common base document (JSON or
+YAML). See link:../features/merge/[Structural merge].
+
+[source,bash]
+----
+canon merge --base BASE --ours OURS --theirs THEIRS [OPTIONS]
+----
+
+[cols="2,3"]
+|===
+|Option |Description
+
+|`--base BASE`
+|Common ancestor document (required)
+
+|`--ours OURS`
+|Our document (required)
+
+|`--theirs THEIRS`
+|Their document (required)
+
+|`-f, --format FORMAT`
+|Format type: `json` or `yaml` (auto-detected by default)
+
+|`-o, --output FILE`
+|Write output to file (default: stdout)
+
+|`--conflict-style STYLE`
+|Conflict output style: `report` (default), `markers`, or `json`
+
+|`--marker-size N`
+|Conflict marker width for `--conflict-style markers` (git `%L`)
+
+|`--path PATH`
+|Repository pathname hint for format detection (git `%P`)
+|===
+
+=== `version` command
+
+Print the Canon gem version and the versions of the engines it runs on
+(`moxml`, `leptris`, `yeptris`, and `nokogiri` when installed). `canon
+--version` and `canon -V` are aliases.
+
+[source,bash]
+----
+canon version [--json]
+----
+
+[cols="2,3"]
+|===
+|Option |Description
+
+|`--json`
+|Emit the version report as JSON (`canon`, `ruby`, `engines`)
+|===
 
 == Layer 1: Preprocessing options
 
@@ -216,6 +483,27 @@ Controls how differences are displayed.
 
 |`--show-diffs MODE`
 |Filter displayed differences: `all` (default), `normative`, `informative`
+
+|`--by-line`
+|DEPRECATED: use `--diff-mode by_line` instead
+
+|`--show-raw-inputs`
+|Show raw/original file contents before the diff
+
+|`--show-preprocessed-inputs`
+|Show preprocessed contents (what was actually compared)
+
+|`--show-preprocessed-expected`, `--show-preprocessed-received`
+|Show only the expected/received block of the preprocessed-inputs section
+
+|`--show-prettyprint-inputs`
+|Show fixture-ready pretty-printed form of both inputs
+
+|`--show-prettyprint-expected`, `--show-prettyprint-received`
+|Show only the expected/received block of the pretty-printed section
+
+|`--show-line-numbered-inputs`
+|Show raw inputs with line numbers (RSpec-style)
 |===
 
 === Redline report options
@@ -440,18 +728,44 @@ canon diff page1.html page2.html \
 
 == Exit codes
 
+Every command follows one exit-status contract:
+
 [cols="1,3"]
 |===
 |Code |Meaning
 
 |`0`
-|Documents are equivalent
+|Success: documents are equivalent (`diff`), input is canonical
+(`format --check`), the merge is clean (`merge`), the digest matches
+(`digest --check`), `format`/`patch`/`apply`/`digest`/`version` completed
 
 |`1`
-|Documents differ
+|The command's negative result: documents differ (`diff`, unless
+`--no-exit-code`), a file is not in canonical form (`format --check`),
+conflicts remain (`merge`), the digest does not match (`digest --check`)
 
 |`2`
-|Error occurred (invalid arguments, file not found, etc.)
+|Error occurred: usage errors (unknown command or option, invalid option
+combination), invalid arguments, file not found, parse or size failures
+|===
+
+Per-command negative result (`1`):
+
+[cols="2,2"]
+|===
+|Command |`1` means
+
+|`canon diff` (single and `--recursive`)
+|Documents differ; a path exists on one side only
+
+|`canon format --check` (single and `--recursive`)
+|At least one file is not in canonical form
+
+|`canon merge`
+|Conflicts remain (the best-effort document is still written)
+
+|`canon digest --check`
+|The computed digest does not match the expected digest
 |===
 
 == See also

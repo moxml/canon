@@ -225,7 +225,11 @@ show_diffs: :all, diff_mode: :separate, legacy_terminal: false)
       # @return [String] Human-readable summary
       def summarize_legacy_hash(diff)
         parts = ["Not equivalent:"]
-        parts << "#{diff[:diff_code_description]} at #{diff[:path]}" if diff[:path]
+        if diff[:path]
+          label = diff[:diff_code_description] ||
+            Canon::Comparison.code_label(diff[:diff_code])
+          parts << "#{label} at #{diff[:path]}"
+        end
 
         if diff[:value1] && diff[:value2]
           parts << "(#{truncate_preview(diff[:value1].to_s)} vs #{truncate_preview(diff[:value2].to_s)})"

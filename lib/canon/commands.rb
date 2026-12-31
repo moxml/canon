@@ -9,5 +9,6 @@ module Canon
     autoload :FormatCommand, "canon/commands/format_command"
     autoload :MergeCommand, "canon/commands/merge_command"
     autoload :PatchCommand, "canon/commands/patch_command"
+    autoload :VersionCommand, "canon/commands/version_command"
   end
 end

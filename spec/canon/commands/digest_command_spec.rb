@@ -27,6 +27,25 @@ RSpec.describe Canon::Commands::DigestCommand do
     $stdout = old_stdout
   end
 
+  def invoke(options, *args)
+    stdout = StringIO.new
+    stderr = StringIO.new
+    old_stdout = $stdout
+    old_stderr = $stderr
+    $stdout = stdout
+    $stderr = stderr
+    status = 0
+    begin
+      described_class.new(options).run(*args)
+    rescue SystemExit => e
+      status = e.status
+    ensure
+      $stdout = old_stdout
+      $stderr = old_stderr
+    end
+    [stdout.string, stderr.string, status]
+  end
+
   describe "file mode" do
     it "prints the canonical digest of a file" do
       path = write("a.json", '{"b":2,"a":1}')
@@ -55,11 +74,11 @@ RSpec.describe Canon::Commands::DigestCommand do
       expect(parsed["digest"]).to eq(Canon.digest_xml('<r b="2" a="1"/>'))
     end
 
-    it "aborts on an unknown extension without --format" do
+    it "exits 2 on an unknown extension without --format" do
       path = write("data.txt", '{"a":1}')
       expect { described_class.new.run(path) }
         .to raise_error(SystemExit) do |error|
-          expect(error.status).to eq(1)
+          expect(error.status).to eq(2)
         end
     end
 
@@ -138,6 +157,75 @@ RSpec.describe Canon::Commands::DigestCommand do
         .to output(/Specify FILE or --tree DIR/).to_stderr.and(
           raise_error(SystemExit),
         )
+    end
+  end
+
+  describe "--check" do
+    it "exits 0 silently when the file digest matches" do
+      path = write("a.json", '{"a":1}')
+      digest = Canon.digest_json('{"a":1}')
+      stdout, stderr, status = invoke({ check: digest }, path)
+      expect(status).to eq(0)
+      expect(stdout).to eq("")
+      expect(stderr).to eq("")
+    end
+
+    it "matches the expected digest case-insensitively" do
+      path = write("a.json", '{"a":1}')
+      digest = Canon.digest_json('{"a":1}')
+      _stdout, _stderr, status = invoke({ check: digest.upcase }, path)
+      expect(status).to eq(0)
+    end
+
+    it "exits 1 and reports the mismatch on stderr" do
+      path = write("a.json", '{"a":1}')
+      stdout, stderr, status = invoke({ check: "deadbeef" }, path)
+      expect(status).to eq(1)
+      expect(stdout).to eq("")
+      expect(stderr).to include("Digest mismatch: expected deadbeef, got")
+      expect(stderr).to include(Canon.digest_json('{"a":1}'))
+    end
+
+    it "adds expected and match to the JSON report" do
+      path = write("a.json", '{"a":1}')
+      digest = Canon.digest_json('{"a":1}')
+      stdout, _stderr, status = invoke({ check: digest, json: true }, path)
+      expect(status).to eq(0)
+      parsed = Canon::JsonParsing.parse(stdout)
+      expect(parsed["digest"]).to eq(digest)
+      expect(parsed["expected"]).to eq(digest)
+      expect(parsed["match"]).to be(true)
+
+      stdout, _stderr, status = invoke({ check: "nope", json: true }, path)
+      expect(status).to eq(1)
+      parsed = Canon::JsonParsing.parse(stdout)
+      expect(parsed["expected"]).to eq("nope")
+      expect(parsed["match"]).to be(false)
+    end
+
+    it "checks a tree digest with --tree and --ignore" do
+      write("a.json", '{"a":1}')
+      write("skip.tmp", "x")
+      digest = Canon.digest_tree(temp_dir, ignore: ["*.tmp"])
+      stdout, stderr, status = invoke(
+        { tree: temp_dir, ignore: [["*.tmp"]], check: digest }, nil
+      )
+      expect(status).to eq(0)
+      expect(stdout).to eq("")
+      expect(stderr).to eq("")
+
+      _stdout, stderr, status = invoke(
+        { tree: temp_dir, ignore: [["*.tmp"]], check: "0000" },
+      )
+      expect(status).to eq(1)
+      expect(stderr).to include("Digest mismatch")
+    end
+
+    it "rejects an empty expected digest" do
+      path = write("a.json", '{"a":1}')
+      _stdout, stderr, status = invoke({ check: "  " }, path)
+      expect(status).to eq(2)
+      expect(stderr).to include("--check requires an expected digest")
     end
   end
 end

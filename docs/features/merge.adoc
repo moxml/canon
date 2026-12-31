@@ -320,9 +320,10 @@ use `--format` when none matches.
 === Exit-code contract
 
 * `0` — clean merge; the rendered result is the merge output.
-* `1` — conflicts remain, or an error occurred. The best-effort merged
-  document (or marker text / JSON report, per style) is still written to
-  stdout or `--output`.
+* `1` — conflicts remain. The best-effort merged document (or marker
+  text / JSON report, per style) is still written to stdout or `--output`.
+* `2` — an error occurred (usage error, missing or malformed input); no
+  merged document is written.
 
 With `report` and `markers` styles each conflict is also listed on stderr as
 `Conflict at <pointer> (<reason>)` (`(root)` for the empty pointer; the

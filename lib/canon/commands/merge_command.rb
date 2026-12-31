@@ -7,11 +7,13 @@ module Canon
     # THEIRS` merges two divergent JSON, YAML, XML or HTML edits of a
     # common ancestor at the data-model level.
     #
-    # Exit status: 0 for a clean merge, 1 when conflicts remain (and on
-    # errors). `--output` receives the rendered result (the canonical
-    # merged document for `report`, the marker text for `markers`, or
-    # the JSON structured report for `json`).
+    # Exit status: 0 for a clean merge, 1 when conflicts remain, 2 on
+    # errors (see {Canon::Cli::ExitCodes}). `--output` receives the
+    # rendered result (the canonical merged document for `report`, the
+    # marker text for `markers`, or the JSON structured report for `json`).
     class MergeCommand
+      include Canon::Cli::Failure
+
       FORMAT_BY_EXTENSION = {
         ".json" => :json,
         ".yaml" => :yaml,
@@ -37,16 +39,16 @@ module Canon
         report_conflicts(result) unless result.clean? || conflict_style == :json
         exit(1) unless result.clean?
       rescue Errno::ENOENT => e
-        abort "Error: #{e.message}"
+        error!(e.message)
       rescue Canon::Error => e
-        abort "Error: #{e.message}"
+        error!(e.message)
       end
 
       private
 
       def require_option(name)
         value = @options[name]
-        abort "Error: Missing required option --#{name}" if value.nil? || value.to_s.empty?
+        error!("Missing required option --#{name}") if value.nil? || value.to_s.empty?
 
         value.to_s
       end
@@ -64,11 +66,11 @@ module Canon
         return Canon::Merge::DEFAULT_MARKER_SIZE if value.nil?
 
         size = Integer(value)
-        abort "Error: Invalid marker size: #{value}" unless size.positive?
+        error!("Invalid marker size: #{value}") unless size.positive?
 
         size
       rescue ArgumentError, TypeError
-        abort "Error: Invalid marker size: #{value}"
+        error!("Invalid marker size: #{value}")
       end
 
       def detect_format
@@ -81,8 +83,8 @@ module Canon
           return fmt if fmt
         end
         ext = File.extname(@options[:base].to_s).downcase
-        abort "Error: Cannot detect format from extension '#{ext}'. " \
-              "Please specify --format (json, yaml, xml or html)"
+        error!("Cannot detect format from extension '#{ext}'. " \
+               "Please specify --format (json, yaml, xml or html)")
       end
 
       def write(text)
