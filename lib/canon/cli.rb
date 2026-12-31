@@ -397,5 +397,73 @@ module Canon
     def digest(file = nil)
       Commands::DigestCommand.new(options).run(file)
     end
+
+    desc "merge",
+         "Structurally merge BASE, OURS and THEIRS (JSON or YAML) with " \
+         "conflict reporting"
+    long_desc <<~DESC
+      Structurally merge two divergent edits of a common base document at
+      the data-model level (RFC 6901 JSON Pointers) — not textually, so
+      reformatting, key reordering and other canonical-equivalent
+      differences are never conflicts. JSON and YAML are supported; XML
+      and HTML are refused.
+
+      A conflicted merge still writes a deterministic best-effort document
+      (ours wins at every conflict; every non-conflicting theirs change is
+      applied) and reports each conflict.
+
+      Conflict styles:
+      - report (default): the canonical merged document; conflicts are
+        listed on stderr
+      - markers: the merged document followed by git conflict-marker
+        blocks, one per conflict (for a git merge driver)
+      - json: a JSON report { "merged", "clean", "conflicts" } for tooling
+
+      Exit status: 0 on a clean merge, 1 when conflicts remain (and on
+      errors).
+
+      Examples:
+
+        $ canon merge --base base.json --ours ours.json --theirs theirs.json
+        $ canon merge --base b.yml --ours a.yml --theirs t.yml --output merged.yml
+        $ canon merge --base b.json --ours a.json --theirs t.json --conflict-style json
+        $ canon merge --base b.json --ours a.json --theirs t.json --conflict-style markers
+    DESC
+    method_option :base,
+                  type: :string,
+                  required: true,
+                  desc: "Common ancestor document (BASE)"
+    method_option :ours,
+                  type: :string,
+                  required: true,
+                  desc: "Our document (OURS)"
+    method_option :theirs,
+                  type: :string,
+                  required: true,
+                  desc: "Their document (THEIRS)"
+    method_option :format,
+                  aliases: "-f",
+                  type: :string,
+                  enum: %w[json yaml],
+                  desc: "Format type (json or yaml; auto-detected from the file extension)"
+    method_option :output,
+                  aliases: "-o",
+                  type: :string,
+                  desc: "Output file (default: stdout)"
+    method_option :conflict_style,
+                  type: :string,
+                  enum: %w[report markers json],
+                  default: "report",
+                  desc: "Conflict output style: report, markers, or json"
+    method_option :marker_size,
+                  type: :numeric,
+                  default: Canon::Merge::DEFAULT_MARKER_SIZE,
+                  desc: "Conflict marker width for --conflict-style markers (git %L)"
+    method_option :path,
+                  type: :string,
+                  desc: "Repository pathname hint for format detection (git %P)"
+    def merge
+      Commands::MergeCommand.new(options).run
+    end
   end
 end

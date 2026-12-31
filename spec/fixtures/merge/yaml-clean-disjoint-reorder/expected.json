@@ -1,0 +1,6 @@
+{
+  "format": "yaml",
+  "clean": true,
+  "merged": "---\na: 10\nb: 2\nc: 3\n",
+  "conflicts": []
+}

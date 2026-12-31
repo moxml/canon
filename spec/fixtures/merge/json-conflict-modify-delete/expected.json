@@ -1,0 +1,14 @@
+{
+  "format": "json",
+  "clean": false,
+  "merged": "{\"a\":2}",
+  "conflicts": [
+    {
+      "path": "/a",
+      "base": 1,
+      "ours": 2,
+      "theirs": null,
+      "reason": "modify_delete"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "format": "yaml",
+  "clean": false,
+  "merged": "---\na: 2\n",
+  "conflicts": [
+    {
+      "path": "/a",
+      "base": 1,
+      "ours": 2,
+      "theirs": 3,
+      "reason": "value"
+    }
+  ]
+}

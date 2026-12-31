@@ -1,0 +1,290 @@
+---
+title: Structural Merge
+parent: Features
+nav_order: 9
+---
+= Structural merge
+:toc:
+:toclevels: 3
+
+== Purpose
+
+Two people edit the same JSON or YAML file on different branches. Line-based
+git merge sees text; canon sees the data model. `Canon.merge` combines two
+divergent edits of a common base document at the RFC 6901 JSON Pointer level,
+so reformatting, key reordering and other canonical-equivalent differences
+are never conflicts — and conflicting edits are reported structurally, by
+pointer and reason, instead of as opaque textual hunks.
+
+JSON and YAML are supported. XML and HTML merge is a documented follow-up
+(the RFC 5261 patch model is the substrate); requesting them raises
+`Canon::Error` with `Unsupported merge format`.
+
+== Ruby API
+
+[source,ruby]
+----
+result = Canon.merge(base, ours, theirs)            # format auto-detected
+result = Canon.merge(base, ours, theirs, format: :json)
+
+result.clean?          # => true when no conflicts
+result.merged          # => canonical merged document (String)
+result.conflicts       # => [{path:, base:, ours:, theirs:, reason:}, ...]
+result.render          # => merged document in the requested conflict style
+result.markers         # => git conflict-marker rendering (always available)
+result.report          # => { merged:, clean:, conflicts: }
+----
+
+`Canon.merge` is a shorthand for `Canon::Merge.merge`, which returns a
+`Canon::Merge::Result`. The three documents are either Strings or already
+parsed Hash/Array values (parsed values always take the pure-Ruby lane).
+`format:` is `:json` or `:yaml`; when omitted the format is detected from the
+document content. Anything else raises `Canon::Error`
+(`Unsupported merge format: ...`).
+
+The engine is canon-rs's Rust merge core behind the magnus extension
+(`Canon::Native.merge`) when it is loaded and all three inputs are Strings;
+the pure-Ruby implementation mirrors it exactly and serves when the extension
+is absent. `native: false` forces the pure-Ruby lane, `native: true` forces
+the native lane; `spec/canon/merge_spec.rb` pins the differential parity of
+the two lanes.
+
+== Semantics
+
+For each pointer the merge compares the base, ours and theirs values by the
+format's canonical equality — the same key-sorted canonical form the
+formatters, the digest and the patch layer define:
+
+* *ours and theirs agree* — the value is taken once (identical edits,
+  including identical deletions, merge cleanly);
+* *only one side changed the value* — the changed side wins (this covers a
+  deletion accepted from one side);
+* *both sides changed the value differently* — the rules below apply.
+
+Mappings recurse key by key. Sequences are aligned by longest common
+subsequence against the base, and each side's edits are expressed as hunks
+over base positions:
+
+* hunks from opposite sides that do not overlap compose;
+* overlapping hunks whose results agree merge cleanly;
+* an overlap whose base region, ours result and theirs result all have the
+  same length recurses element-wise — two sides editing different fields of
+  the same record merge cleanly, and a conflict is reported at the element
+  field's pointer;
+* any other overlap is a `sequence_overlap` conflict on the sequence
+  pointer, carrying the conflicting base/ours/theirs slices as sequences;
+* past the array `base × side` cell budget (4,000,000 cells, measured per
+  side) the LCS alignment is skipped and the whole array is one region.
+
+=== Conflict reasons
+
+[cols="1,4"]
+|===
+| Reason | Meaning
+
+| `:value`
+| both sides changed the value at the pointer to different values
+
+| `:add_add`
+| both sides added the same mapping key with different values (`base` is `nil`)
+
+| `:modify_delete`
+| one side modified the value at the pointer while the other deleted it
+(the deleting side is `nil`)
+
+| `:sequence_overlap`
+| both sides changed overlapping regions of the same sequence
+|===
+
+=== Conflict shape and ordering
+
+Each conflict is a Symbol-keyed Hash
+`{ path:, base:, ours:, theirs:, reason: }`: `path` is the RFC 6901 pointer
+(`""` for the document root), `reason` is one of the symbols above, and the
+values are in JSON-shaped Ruby form (mapping keys as Strings, YAML symbols
+and dates as Strings). Conflicts are reported in ascending pointer order.
+
+A conflict inside a sequence element carries the aligned element's position
+in the base sequence as its index token (`/list/3/name`); a sequence-region
+conflict addresses the sequence itself and carries the conflicting
+base/ours/theirs slices as sequences.
+
+Detection is symmetric: swapping `ours` and `theirs` yields the same conflict
+paths and reasons, with the `ours`/`theirs` values swapped.
+
+=== Conflict resolution policy (best-effort merged document)
+
+A conflicted merge still emits a deterministic, valid document: at every
+conflict the *ours* value (including an ours deletion) is kept, and every
+non-conflicting *theirs* change is applied. The result is always rendered in
+the format's canonical form — RFC 8785 JCS for JSON, canonical key-sorted
+YAML for YAML.
+
+== Conflict styles
+
+`conflict_style:` selects what `Result#render` (and `canon merge`) emits;
+`Result#merged` is always the canonical merged document and `Result#conflicts`
+is always the structured list.
+
+[cols="1,3"]
+|===
+| Style | Rendering
+
+| `:report` (default)
+| the canonical merged document
+
+| `:markers`
+| the canonical merged document followed, when conflicted, by one git
+conflict-marker block per conflict; identical to the merged document when
+clean
+
+| `:json`
+| a JSON report for tooling: `{ "merged", "clean", "conflicts" }`,
+pretty-printed, with each conflict's `reason` as a string
+|===
+
+=== Conflict-marker rendering
+
+The `markers` rendering begins with the canonical merged document (the
+best-effort result, so non-conflicting changes are preserved) and appends
+one block per conflict, in ascending pointer order:
+
+....
+<canonical merged document>
+<<<<<<< ours "<pointer>" (<reason>)
+<ours value>
+||||||| base
+<base value>
+=======
+<theirs value>
+>>>>>>> theirs
+....
+
+* Marker lines are `<`, `|`, `=` and `>` repeated `marker_size` times
+(default 7; `--marker-size`; git's `%L`).
+* The opening marker's label is `ours "<pointer>" (<reason>)`: the RFC 6901
+pointer as a quoted string (`""` for the root).
+* Present values render through the format's canonical value rendering —
+RFC 8785 JSON for JSON, canonical YAML for YAML with the leading `---`
+document marker stripped; a present null value renders as `null`.
+* An absent value renders as an empty section: the base of an `add_add`
+conflict, and the nil side of a `modify_delete` conflict.
+
+== Command line
+
+[source,bash]
+----
+$ canon merge --base base.json --ours ours.json --theirs theirs.json
+$ canon merge --base b.yml --ours a.yml --theirs t.yml --output merged.yml
+$ canon merge --base b.json --ours a.json --theirs t.json --conflict-style json
+$ canon merge --base b.json --ours a.json --theirs t.json --conflict-style markers
+----
+
+[cols="1,3"]
+|===
+| Option | Behavior
+
+| `--base FILE`
+| common ancestor document (required)
+
+| `--ours FILE`
+| our document (required)
+
+| `--theirs FILE`
+| their document (required)
+
+| `--format json\|yaml`
+| overrides format auto-detection
+
+| `--output FILE`
+| writes the rendered result to FILE instead of stdout
+
+| `--conflict-style report\|markers\|json`
+| output style (default `report`)
+
+| `--marker-size N`
+| conflict marker width for `markers` (default 7, git `%L`)
+
+| `--path PATH`
+| repository pathname hint for format detection when the input paths have
+no recognized extension (git `%P`)
+|===
+
+Format auto-detection uses the extension of `--path`, then of the base,
+ours and theirs files (`.json`, `.yaml`, `.yml`); use `--format` when none
+matches.
+
+=== Exit-code contract
+
+* `0` — clean merge; the rendered result is the merge output.
+* `1` — conflicts remain, or an error occurred. The best-effort merged
+  document (or marker text / JSON report, per style) is still written to
+  stdout or `--output`.
+
+With `report` and `markers` styles each conflict is also listed on stderr as
+`Conflict at <pointer> (<reason>)` (`(root)` for the empty pointer); the
+`json` style is self-contained and writes nothing to stderr.
+
+== Git integration
+
+=== Merge driver recipe
+
+Register canon as a custom merge driver and select it in `.gitattributes`:
+
+[source,bash]
+----
+git config merge.canon.name "canon structural merge"
+git config merge.canon.driver 'canon merge --base "%O" --ours "%A" --theirs "%B" --marker-size "%L" --path "%P" --output "%A" --conflict-style markers'
+----
+
+[source,gitattributes]
+----
+*.json merge=canon
+*.yaml merge=canon
+*.yml  merge=canon
+----
+
+The driver placeholders are git's `%O` (base ancestor), `%A` (our version —
+also the file the driver overwrites with the result), `%B` (their version),
+`%L` (conflict-marker size) and `%P` (the pathname in the repository). On a
+clean merge `canon merge` writes the canonical merged document to `%A` and
+exits 0, and git stages it. On conflicts it writes the merged document plus
+the conflict-marker blocks to `%A` and exits 1, so git leaves the path
+unmerged; resolve the listed pointers in the file, delete the marker blocks,
+and stage the result.
+
+The driver string is run by the shell; keep the placeholders double-quoted
+so paths with spaces survive.
+
+=== Diff textconv recipe
+
+Point git's diff driver at `canon format` so JSON/YAML diffs are shown in
+canon's key-sorted pretty form — key reordering and whitespace-only edits
+disappear from `git diff` output:
+
+[source,bash]
+----
+git config diff.canon.textconv "canon format"
+git config diff.canon.cachetextconv true
+----
+
+[source,gitattributes]
+----
+*.json diff=canon
+*.yaml diff=canon
+*.yml  diff=canon
+----
+
+A textconv is a display transformation only: it never changes `git diff`
+exit status, `git patch` output, or what is committed.
+
+== Gate
+
+The semantics, conflict reasons, sequence alignment, property invariants
+(`merge(base, x, x) == canonical(x)`, `merge(base, base, theirs) ==
+canonical(theirs)`, conflict symmetry), conflict styles and the differential
+parity with the native engine are gated by `spec/canon/merge_spec.rb`; the
+merge corpus (clean, reformat/key-reorder non-conflict, and conflicting
+fixtures in JSON and YAML) lives under `spec/fixtures/merge/`; the CLI by
+`spec/canon/commands/merge_command_spec.rb` and `spec/canon/cli_spec.rb`;
+this document by `spec/canon/docs/merge_spec.rb`.

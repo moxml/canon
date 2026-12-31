@@ -1,0 +1,6 @@
+{
+  "format": "json",
+  "clean": true,
+  "merged": "{\"a\":1,\"b\":{\"c\":9,\"d\":4}}",
+  "conflicts": []
+}
