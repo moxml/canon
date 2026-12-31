@@ -358,7 +358,12 @@ module Canon
     end
 
     def error_for_jcs(error)
-      Error.new(error.message, reason: reason_from_message(error.message))
+      reason = reason_from_message(error.message)
+      if reason == :invalid_input &&
+          error.cause.is_a?(::Yeptris::JSON::ParseError)
+        reason = :malformed_json
+      end
+      Error.new(error.message, reason: reason)
     end
 
     def reason_from_message(message)
