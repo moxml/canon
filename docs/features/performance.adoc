@@ -154,9 +154,9 @@ Never lower a reference to make a regression pass: a ratio shift means
 the work per call changed. Verify the change is intentional before
 re-baselining.
 
-== SOTA Board
+== Field board
 
-The SOTA board (`docs/_references/sota-board.adoc`) is the reference
+The field board (`docs/_references/field-board.adoc`) is the reference
 run of canon against the field on the same documents (libxml2/Nokogiri,
 lxml, xmllint, jcs, canonicaljson, xmldiff, cbor2, the Python toml
 library, Psych): one table per operation canon sells, with the ratio
@@ -166,13 +166,13 @@ or no field baseline is available (W3.2).
 [source,bash]
 ----
 $ bundle exec rake performance:competitors   # print the tables
-$ bundle exec rake performance:board         # regenerate docs/_references/sota-board.adoc
+$ bundle exec rake performance:board         # regenerate docs/_references/field-board.adoc
 ----
 
 Run it on a quiet machine: the reference run records the machine,
 engine/tool versions and the load average (the same-run ratios are the
 durable signal; absolute ops/s on a shared, loaded host are not). The
-`CANON_SOTA_STREAM_BYTES` environment variable overrides the streaming
+`CANON_FIELD_STREAM_BYTES` environment variable overrides the streaming
 row's document size for a constrained host (default 1 GB).
 
 == Threshold Configuration

@@ -13,7 +13,7 @@ require "canon/digest"
 require "canon/json/jcs"
 require "canon/xml/c14n"
 
-# The SOTA board: canon against the field on the same documents
+# The field board: canon against the field on the same documents
 # (moxml/canon#408, W3.2 — canon leads or the page states why).
 #
 # In-process lanes (canon, Nokogiri/libxml2, Psych) are timed with
@@ -22,11 +22,11 @@ require "canon/xml/c14n"
 # true per-invocation wall clock and is reported separately).
 #
 # `rake performance:competitors` prints the tables;
-# `rake performance:board` also renders docs/_references/sota-board.adoc
+# `rake performance:board` also renders docs/_references/field-board.adoc
 # (the committed page is the reference run).
 class CompetitorBench
-  REPORT_PATH = "tmp/sota-board.yml"
-  OUTPUT = "docs/_references/sota-board.adoc"
+  REPORT_PATH = "tmp/field-board.yml"
+  OUTPUT = "docs/_references/field-board.adoc"
 
   FIXTURE = "spec/fixtures/xml/isodoc-figures-spec-1-prex.xml"
   FIXTURE_PAIR = [
@@ -47,7 +47,7 @@ class CompetitorBench
   JSONLD_SIZES = { "50 KB" => 50_000, "200 KB" => 200_000 }.freeze
   JSONL_SIZES = { "100 KB" => 100_000, "1 MB" => 1_000_000 }.freeze
   MERGE_SIZES = { "100 KB" => 100_000, "1 MB" => 1_000_000 }.freeze
-  STREAM_BYTES = Integer(ENV.fetch("CANON_SOTA_STREAM_BYTES", "1000000000"))
+  STREAM_BYTES = Integer(ENV.fetch("CANON_FIELD_STREAM_BYTES", "1000000000"))
   STREAM_LABEL = if STREAM_BYTES == 1_000_000_000
                    "1 GB"
                  else
@@ -251,10 +251,10 @@ class CompetitorBench
               "break\n    " \
               "print(count / (now - start))\n"
 
-  def initialize(run_time: nil, warmup: nil)
-    @run_time = run_time || Float(ENV.fetch("CANON_SOTA_RUN_TIME", "1.0"))
-    @warmup = warmup || Float(ENV.fetch("CANON_SOTA_WARMUP", "0.2"))
-    relax_input_limits!
+  def initialize(run_time: nil, warmup: nil, relax: true)
+    @run_time = run_time || Float(ENV.fetch("CANON_FIELD_RUN_TIME", "1.0"))
+    @warmup = warmup || Float(ENV.fetch("CANON_FIELD_WARMUP", "0.2"))
+    relax_input_limits! if relax
   end
 
   # The bench's own generated documents (up to 10 MB and a 1 GB stream)
@@ -287,12 +287,12 @@ class CompetitorBench
   end
 
   def self.render_adoc(result)
-    new.render_adoc(result)
+    new(relax: false).render_adoc(result)
   end
 
   def render_adoc(result)
     lines = []
-    lines << "= SOTA board: canon against the field (W3.2)"
+    lines << "= Field board: canon against the field (W3.2)"
     lines << ":toc:"
     lines << ":toclevels: 3"
     lines << ""
@@ -312,7 +312,7 @@ class CompetitorBench
   # --- result assembly ----------------------------------------------------
 
   def build_result
-    Dir.mktmpdir("canon-sota") do |dir|
+    Dir.mktmpdir("canon-field") do |dir|
       docs = {
         "xml" => xml_documents(dir),
         "stream" => stream_documents(dir),
@@ -1199,7 +1199,7 @@ class CompetitorBench
     end
     if STREAM_BYTES != 1_000_000_000
       detail += "; streaming row document #{STREAM_LABEL} " \
-                "(CANON_SOTA_STREAM_BYTES override; quiet-box default 1 GB)"
+                "(CANON_FIELD_STREAM_BYTES override; quiet-box default 1 GB)"
     end
     "| Conditions | #{detail} |"
   end
@@ -1294,7 +1294,7 @@ class CompetitorBench
       "----",
       "",
       "In-process lanes are timed with benchmark-ips (1 s measured, 0.2 s",
-      "warm-up; `CANON_SOTA_RUN_TIME` / `CANON_SOTA_WARMUP` override the",
+      "warm-up; `CANON_FIELD_RUN_TIME` / `CANON_FIELD_WARMUP` override the",
       "window for a constrained host and are recorded in the Conditions",
       "row); Python lanes run in their own process and time themselves",
       "(perf_counter, 1 s); xmllint is invoked per document and its wall",

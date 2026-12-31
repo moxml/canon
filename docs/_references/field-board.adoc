@@ -1,4 +1,4 @@
-= SOTA board: canon against the field (W3.2)
+= Field board: canon against the field (W3.2)
 :toc:
 :toclevels: 3
 
@@ -13,7 +13,7 @@ page states why.
 |===
 | Generated | 2026-12-31T21:22:23Z
 | Machine | Apple M1 Max — macOS 14.1.1
-| Conditions | load average (1m/5m/15m): 133.71 143.27 146.59 — shared, heavily loaded host: absolute ops/s and same-row ratios reflect the load, re-run on a quiet host for reference numbers; benchmark-ips window 0.25 s (warm-up 0.05 s); streaming row document 50 MB (CANON_SOTA_STREAM_BYTES override; quiet-box default 1 GB) |
+| Conditions | load average (1m/5m/15m): 133.71 143.27 146.59 — shared, heavily loaded host: absolute ops/s and same-row ratios reflect the load, re-run on a quiet host for reference numbers; benchmark-ips window 0.25 s (warm-up 0.05 s); streaming row document 50 MB (CANON_FIELD_STREAM_BYTES override; quiet-box default 1 GB) |
 | Ruby | 4.0.7
 | Engines | moxml 0.6.97, leptris 1.10.32.0, yeptris 0.6.127.0, teptris 0.3.42.1, psych 5.5.5
 | Tools | ruby: 4.0.7; nokogiri: 1.20.0; libxml2 (nokogiri): 2.13.9; xmllint: xmllint: using libxml version 20913; python: Python 3.10.5; lxml: 6.0.2; xmldiff: present; jcs: 0.3.0; canonicaljson: 2.0.0; cbor2: present; toml: 0.10.2
@@ -310,7 +310,7 @@ $ bundle exec rake performance:board         # regenerate this page
 ----
 
 In-process lanes are timed with benchmark-ips (1 s measured, 0.2 s
-warm-up; `CANON_SOTA_RUN_TIME` / `CANON_SOTA_WARMUP` override the
+warm-up; `CANON_FIELD_RUN_TIME` / `CANON_FIELD_WARMUP` override the
 window for a constrained host and are recorded in the Conditions
 row); Python lanes run in their own process and time themselves
 (perf_counter, 1 s); xmllint is invoked per document and its wall
