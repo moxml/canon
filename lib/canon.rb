@@ -14,6 +14,7 @@ module Canon
   autoload :ColorDetector, "canon/color_detector"
   autoload :DiffFormatter, "canon/diff_formatter"
   autoload :Digest, "canon/digest"
+  autoload :Explain, "canon/explain"
   autoload :Json, "canon/json"
   autoload :Merge, "canon/merge"
   autoload :Native, "canon/native"
@@ -213,6 +214,19 @@ module Canon
     options = { format: format, conflict_style: conflict_style,
                 native: native, identity_attribute: identity_attribute }
     Canon::Merge.merge(base, ours, theirs, **options)
+  end
+
+  # Natural-language change explanations derived strictly from canon's
+  # deterministic diff (moxml/canon#485). Offline by default; see
+  # Canon::Explain for the summary shape and the opt-in provider contract.
+  def self.explain(first, second = nil, **options)
+    Explain.explain(first, second, **options)
+  end
+
+  # The deterministic structured change summary for two documents (or a
+  # diff result). See Canon::Explain.summary.
+  def self.explain_summary(first, second = nil, **options)
+    Explain.summary(first, second, **options)
   end
 
   # The deterministic CBOR face (RFC 8949 Section 4.2.1, moxml/canon#445):

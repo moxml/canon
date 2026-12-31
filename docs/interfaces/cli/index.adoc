@@ -25,6 +25,7 @@ shell. It provides four main commands:
 
 * `canon format` - Format files in XML, HTML, JSON, or YAML
 * `canon diff` - Compare files semantically
+* `canon explain` - Summarize the changes between two documents in plain language
 * `canon patch` - Emit the standard patch between two JSON, YAML or XML files
 * `canon apply` - Apply a patch document and print the canonical result
 
@@ -581,6 +582,61 @@ $ canon apply a.xml patch.xml
 <doc>
   <a>2</a>
 </doc>
+----
+
+== Explain command
+
+The `explain` command prints a deterministic, offline change summary
+derived strictly from canon's diff between two documents.
+
+=== Syntax
+
+[source,bash]
+----
+canon explain FILE1 FILE2 [OPTIONS]
+----
+
+=== Options
+
+`-f, --format FORMAT`:: `xml`, `html`, `json` or `yaml` (auto-detected
+from FILE1's extension otherwise)
+
+`-p, --profile PROFILE`:: Match profile: `strict`, `rendered`,
+`spec_friendly`, or `content_only`
+
+`--json`:: Emit the deterministic structured summary as JSON instead of
+the narrative text
+
+`--provider-endpoint URL`:: Opt-in: POST the structured summary to this
+LLM endpoint and print the returned narrative (same as setting
+`CANON_EXPLAIN_ENDPOINT`)
+
+`--redact VALUE`:: Mask every occurrence of VALUE as `[REDACTED]` before
+the payload is sent or printed (repeatable)
+
+By default the explanation is generated locally with no network access.
+Only the structured summary — never the documents — is sent to a
+provider; `CANON_EXPLAIN_MODEL` and `CANON_EXPLAIN_API_KEY` configure the
+request. See link:../../features/explain/[Change explanations] for the
+data-handling contract.
+
+=== Exit codes
+
+`0`:: The documents are equivalent
+`1`:: The documents differ (and on errors)
+
+=== Examples
+
+[source,bash]
+----
+$ canon explain old.json new.json
+The two json documents differ: 1 change (1 changed).
+- Changed value at b: 2 → 3.
+
+$ canon explain a.xml b.xml --profile spec_friendly
+$ canon explain a.yaml b.yaml --json
+$ canon explain old.json new.json --redact "secret-token"
+$ canon explain old.json new.json --provider-endpoint http://localhost:8080/explain
 ----
 
 == Help command

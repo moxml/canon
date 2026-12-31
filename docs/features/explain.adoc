@@ -1,0 +1,306 @@
+---
+title: Change Explanations
+parent: Features
+nav_order: 10
+---
+= Change explanations
+:toc:
+:toclevels: 3
+
+== Purpose
+
+Canon's comparison answers "are these equivalent, and what differs?" with
+exact, deterministic structured diff data. `canon explain` answers the
+follow-up question — "what changed, in plain language?" — as an optional
+explanation layer built strictly on top of that diff:
+
+* the *deterministic summary* is generated locally, offline, with no
+  network access, from canon's diff result alone;
+* an *optional provider adapter* (an LLM endpoint or any callable) can
+  rewrite the structured summary as a narrative. It is opt-in and
+  disabled by default.
+
+The explanation layer is derived strictly from deterministic diff data.
+It never changes equivalence, canonical form or digest results, and it
+never sends the documents themselves — only the structured change summary
+(see <<data-handling>>).
+
+== Ruby API
+
+[source,ruby]
+----
+summary = Canon::Explain.summary(first, second)            # => Canon::Explain::Summary
+summary = Canon::Explain.summary(first, second, format: :json, profile: :strict)
+
+summary.format           # => :json
+summary.equivalent?      # => false
+summary.counts           # => { total: 2, normative: 2, ..., added: 1, changed: 1 }
+summary.changes          # => [Canon::Explain::Change, ...]
+summary.changes.first.path        # => "b"
+summary.changes.first.kind        # => :changed
+summary.changes.first.dimension   # => :value
+summary.changes.first.description # => "Changed value at b: 2 → 3."
+summary.text             # => deterministic offline narrative
+summary.to_h             # => stable JSON-ready Hash
+summary.to_json          # => compact JSON
+
+# Explain offline (default) — returns the deterministic narrative
+narrative = Canon::Explain.explain(first, second, format: :json)
+
+# Or from an existing diff result / summary
+summary = Canon::Explain.summary(result)     # result is a ComparisonResult
+narrative = Canon::Explain.explain(summary)
+narrative = Canon::Explain.narrate(summary, provider: provider, redact: [...])
+----
+
+`Canon.explain` and `Canon.explain_summary` are shorthands for
+`Canon::Explain.explain` and `Canon::Explain.summary`.
+
+`Canon::Explain.summary` accepts two documents (Strings, or parsed
+Hash/Array values for JSON/YAML) or a single diff result — a
+`Canon::Comparison::ComparisonResult` or the verbose differences Array.
+The `profile:` option takes a preset name (`:strict`, `:spec_friendly`,
+`:rendered`, `:content_only`) or a custom profile Hash; `diff_algorithm:`
+selects `:dom` (default) or `:semantic`.
+
+=== Summary shape
+
+`summary.to_h` returns the stable structured shape:
+
+[source,ruby]
+----
+{
+  format: "json",          # document format
+  equivalent: false,       # equivalence under the profile
+  profile: :strict,        # nil, the profile name, or the custom Hash
+  algorithm: "dom",        # "dom" or "semantic"
+  counts: {
+    total: 2, normative: 2, informative: 0, formatting: 0,
+    added: 1, removed: 0, changed: 1, reordered: 0,
+  },
+  changes: [
+    {
+      path: "b", kind: :changed, dimension: :value,
+      normative: true, formatting: false,
+      before: 2, after: 3, reason: "primitives differ",
+      description: "Changed value at b: 2 → 3.",
+    },
+  ],
+  text: "The two json documents differ: 1 change (1 changed).\n- Changed value at b: 2 → 3.",
+}
+----
+
+Each `Canon::Explain::Change` carries:
+
+[cols="1,3"]
+|===
+| Field | Meaning
+
+| `path`
+| The change location: the comparator's diff path (`a.b`, `a[0].c` for
+JSON/YAML; the canonical element path for XML/HTML); `(root)` at the root.
+
+| `kind`
+| One of `:added` (present only in the second document), `:removed`
+(present only in the first), `:changed` (different content), `:reordered`
+(order-only change), or `:formatting` (formatting-only diff).
+
+| `dimension`
+| The match dimension that differed (e.g. `:text_content`,
+`:attribute_values`, `:element_structure`, `:key_presence`, `:key_order`,
+`:value`).
+
+| `normative`
+| Whether the change affects equivalence.
+
+| `formatting`
+| Whether the change is formatting-only.
+
+| `before` / `after`
+| The differing values (JSON/YAML data values, or the serialized
+before/after content for XML/HTML).
+
+| `reason`
+| The diff's own reason string.
+
+| `description`
+| The deterministic human-readable sentence for the change.
+|===
+
+`counts` holds the totals: `total`, `normative`, `informative`,
+`formatting`, and the per-kind `added`, `removed`, `changed`, `reordered`,
+`formatting` counts. Informative changes (e.g. attribute order under a
+profile that ignores it) are tracked in `changes` and in `counts` without
+affecting equivalence.
+
+A null-valued JSON/YAML member that was added or removed is
+disambiguated from the compared documents (`:added` / `:removed`). When a
+bare diff result is summarized without the documents, that case is
+reported as `:changed` with the description "null-valued key added or
+removed".
+
+== CLI
+
+[source,bash]
+----
+canon explain FILE1 FILE2 [OPTIONS]
+----
+
+The command prints the deterministic summary and exits `0` when the
+documents are equivalent and `1` when they differ (and on errors) —
+the same exit-code convention as `canon diff`.
+
+[cols="1,3"]
+|===
+| Option | Meaning
+
+| `-f, --format FORMAT`
+| `xml`, `html`, `json` or `yaml`; auto-detected from FILE1's extension
+otherwise.
+
+| `-p, --profile PROFILE`
+| Match profile: `strict`, `rendered`, `spec_friendly`,
+`content_only`.
+
+| `--json`
+| Print the deterministic structured summary as JSON instead of the
+narrative text.
+
+| `--provider-endpoint URL`
+| Opt-in: POST the structured summary to this LLM endpoint and print
+the returned narrative.
+
+| `--redact VALUE`
+| Mask every occurrence of VALUE as `[REDACTED]` before the payload is
+sent or printed (repeatable).
+|===
+
+.Examples
+[source,bash]
+----
+$ canon explain old.json new.json
+The two json documents differ: 1 change (1 changed).
+- Changed value at b: 2 → 3.
+
+$ canon explain a.xml b.xml --profile spec_friendly
+$ canon explain a.yaml b.yaml --json
+$ canon explain old.json new.json --redact "secret-token"
+$ canon explain old.json new.json --provider-endpoint http://localhost:8080/explain
+----
+
+== Provider adapters (opt-in)
+
+`Canon::Explain.explain` is offline by default: with no `provider:` it
+returns the deterministic narrative and opens no network connection. A
+provider is used only when passed explicitly:
+
+* a Proc — called as `provider.call(prompt)`;
+* any object implementing `#complete(prompt)` — the documented provider
+contract;
+* a config Hash — `{ endpoint:, model:, api_key:, open_timeout:,
+read_timeout: }`;
+* `:http` — the built-in `Canon::Explain::HttpProvider`, configured from
+the environment at call time;
+* a `Canon::Explain::HttpProvider` instance.
+
+The prompt passed to the provider is a fixed instruction preamble followed
+by the JSON of the structured summary payload (see <<data-handling>>).
+
+Provider failures — a raising provider, a non-String result, an HTTP error
+status, a non-JSON response, a response missing the `text` member, or an
+invalid or unreachable endpoint — are reported as
+`Canon::Explain::ProviderError` (a `Canon::Error`). Error messages never
+contain credentials, request headers or the raw endpoint URL, and nothing
+is logged.
+
+=== Built-in HTTP provider
+
+`Canon::Explain::HttpProvider` reads its configuration at call time:
+
+[cols="2,3"]
+|===
+| Setting | Source
+
+| Endpoint | constructor `endpoint:`, else `CANON_EXPLAIN_ENDPOINT`
+| Model | constructor `model:`, else `CANON_EXPLAIN_MODEL` (omitted from the request when unset)
+| API key | constructor `api_key:`, else `CANON_EXPLAIN_API_KEY` (sent only as the `Authorization: Bearer` header; no header when unset)
+|===
+
+The CLI uses the built-in provider when `--provider-endpoint URL` is
+passed or when `CANON_EXPLAIN_ENDPOINT` is set; the model and API key come
+from `CANON_EXPLAIN_MODEL` and `CANON_EXPLAIN_API_KEY`. With neither the
+flag nor the environment variable, `canon explain` is fully offline.
+
+.Wire contract
+[cols="1,3"]
+|===
+| Direction | Shape
+
+| Request
+| `POST` to the endpoint with `Content-Type: application/json`, an
+`Authorization: Bearer <key>` header when a key is configured, and the
+JSON body `{"model": "<model>", "prompt": "<prompt>"}` (`model` omitted
+when unset).
+
+| Response
+| HTTP 2xx with a JSON object carrying the narrative in a string `text`
+member: `{"text": "<narrative>"}`.
+|===
+
+[source,ruby]
+----
+provider = Canon::Explain::HttpProvider.new(
+  endpoint: "https://llm.example.test/explain",
+  model: "model-name",
+  api_key: ENV["MY_PROVIDER_KEY"],
+)
+text = Canon::Explain.explain(first, second, provider: provider)
+----
+
+[[data-handling]]
+== Data handling
+
+*Offline by default.* `Canon::Explain.explain`, `Canon::Explain.summary`,
+`Canon::Explain.narrate` and `canon explain` perform no network access
+unless a provider is explicitly configured (a `provider:` argument, or the
+CLI `--provider-endpoint` flag / `CANON_EXPLAIN_ENDPOINT` variable).
+
+*What is sent.* Only the structured summary payload — `summary.to_h`,
+i.e. the format label, equivalence flag, profile, algorithm, `counts`,
+`changes` (path, kind, dimension, before/after diff values, reason,
+description) and the deterministic `text` — is sent to a provider. The
+raw documents are never sent, and unchanged document content never
+appears in the payload.
+
+*Redaction.* `redact:` (API) and `--redact` (CLI) mask values before the
+payload is sent to a provider or printed: every literal String occurrence
+and every Regexp match is replaced with `[REDACTED]`. Redaction applies to
+the whole payload — before/after values, paths, reasons, descriptions and
+the narrative text — and to `--json` output.
+
+*Secrets.* The API key is read from `CANON_EXPLAIN_API_KEY` or the
+constructor and is sent only as the `Authorization: Bearer` header. It is
+never logged, never included in error messages, and never echoed from
+invalid endpoint URLs.
+
+*Evaluation.* The explanation layer calls `Canon::Comparison` read-only.
+Equivalence results, canonical form and digest results are never
+influenced by it; `Canon::Explain.summary` never mutates its inputs.
+
+== Tests
+
+The explanation layer is gated by:
+
+* `spec/canon/explain_spec.rb` — deterministic summaries for XML, HTML,
+JSON and YAML; profiles; redaction; the provider contract and errors; the
+built-in `Canon::Explain::HttpProvider` against a real local HTTP stub
+server (`spec/support/explain_http_stub.rb`, stdlib `TCPServer` on an
+ephemeral loopback port — no external network, no test doubles); and the
+isolation of canonical form, digest and equivalence results.
+* `spec/canon/commands/explain_command_spec.rb` — the `canon explain`
+command: text and `--json` output, `--format`, `--profile`, `--redact`,
+provider endpoint and environment configuration, exit codes and errors.
+* `spec/canon/cli_spec.rb` — CLI wiring and exit status.
+* `spec/canon/docs/explain_spec.rb` — this document's review gate.
+
+See also: link:../interfaces/cli/#explain-command[CLI: explain command].

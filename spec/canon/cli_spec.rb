@@ -186,6 +186,59 @@ RSpec.describe Canon::Cli do
     end
   end
 
+  describe "explain command" do
+    it "prints the summary and exits 0 when files are equivalent" do
+      with_temp_file("<doc><a>1</a></doc>", ".xml") do |file1|
+        with_temp_file("<doc><a>1</a></doc>", ".xml") do |file2|
+          output = capture_stdout do
+            expect do
+              described_class.start(["explain", file1, file2])
+            end.to raise_error(SystemExit) do |error|
+              expect(error.status).to eq(0)
+            end
+          end
+
+          expect(output).to include("The two xml documents are equivalent.")
+        end
+      end
+    end
+
+    it "prints the summary and exits 1 when files differ" do
+      with_temp_file("<doc><a>1</a></doc>", ".xml") do |file1|
+        with_temp_file("<doc><a>2</a></doc>", ".xml") do |file2|
+          output = capture_stdout do
+            expect do
+              described_class.start(["explain", file1, file2])
+            end.to raise_error(SystemExit) do |error|
+              expect(error.status).to eq(1)
+            end
+          end
+
+          expect(output)
+            .to include("The two xml documents differ: 1 change (1 changed).")
+          expect(output).to include("- Changed text content at ")
+        end
+      end
+    end
+
+    it "emits the structured summary with --json" do
+      with_temp_file('{"a":1}', ".json") do |file1|
+        with_temp_file('{"a":2}', ".json") do |file2|
+          output = capture_stdout do
+            expect do
+              described_class.start(["explain", file1, file2, "--json"])
+            end.to raise_error(SystemExit) do |error|
+              expect(error.status).to eq(1)
+            end
+          end
+
+          expect(output).to include('"equivalent": false')
+          expect(output).to include('"kind": "changed"')
+        end
+      end
+    end
+  end
+
   describe "digest command" do
     it "prints the canonical digest of a file" do
       with_temp_file('{"b":2,"a":1}', ".json") do |input|

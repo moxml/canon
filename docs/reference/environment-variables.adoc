@@ -495,6 +495,31 @@ export CANON_VERBOSE_DIFF=true
 canon diff file1.xml file2.xml --verbose
 ----
 
+== Explain Provider Variables
+
+The change explanation layer (`canon explain` / `Canon::Explain`) reads
+its optional provider configuration at call time. With none of these set
+the layer is fully offline and performs no network access:
+
+[cols="1,3"]
+|===
+|Variable |Purpose
+
+|`CANON_EXPLAIN_ENDPOINT`
+|LLM endpoint URL to POST the structured change summary to (opt-in; the
+CLI equivalent is `--provider-endpoint`)
+
+|`CANON_EXPLAIN_MODEL`
+|Model name sent in the provider request body (omitted when unset)
+
+|`CANON_EXPLAIN_API_KEY`
+|Bearer key sent only in the `Authorization` header; never logged and
+never included in error messages
+|===
+
+See link:../features/explain/[Change explanations] for the wire contract
+and data-handling notes.
+
 == See Also
 
 * link:../features/environment-configuration/index.html[Environment Configuration]

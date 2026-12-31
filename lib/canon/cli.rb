@@ -288,6 +288,57 @@ module Canon
       Commands::DiffCommand.new(options).run(file1, file2)
     end
 
+    desc "explain FILE1 FILE2",
+         "Summarize the changes between two documents in plain language"
+    long_desc <<~DESC
+      Print a deterministic change summary derived strictly from canon's
+      diff between FILE1 and FILE2 (XML, HTML, JSON or YAML). The
+      explanation layer never changes equivalence, canonical form or
+      digest results.
+
+      The default is fully offline: the summary is generated locally with
+      no network access. With --provider-endpoint URL (or the
+      CANON_EXPLAIN_ENDPOINT environment variable) the structured change
+      summary is POSTed to an LLM provider and the returned narrative is
+      printed; CANON_EXPLAIN_MODEL and CANON_EXPLAIN_API_KEY configure
+      the request. Only the structured summary is sent — never the
+      documents themselves — and --redact masks the given values.
+
+      Exit status: 0 when the documents are equivalent, 1 when they differ
+      (and on errors).
+
+      Examples:
+
+        $ canon explain old.json new.json
+        $ canon explain a.xml b.xml --profile spec_friendly
+        $ canon explain a.yaml b.yaml --json
+        $ canon explain old.json new.json --redact "secret-token"
+        $ canon explain old.json new.json --provider-endpoint http://localhost:8080/explain
+    DESC
+    method_option :format,
+                  aliases: "-f",
+                  type: :string,
+                  enum: %w[xml html json yaml],
+                  desc: "Format type (auto-detected from FILE1's extension)"
+    method_option :profile,
+                  aliases: "-p",
+                  type: :string,
+                  desc: "Match profile: strict, rendered, spec_friendly, content_only"
+    method_option :json,
+                  type: :boolean,
+                  default: false,
+                  desc: "Emit the deterministic structured summary as JSON"
+    method_option :provider_endpoint,
+                  type: :string,
+                  desc: "POST the structured summary to this LLM endpoint (opt-in)"
+    method_option :redact,
+                  type: :array,
+                  repeatable: true,
+                  desc: "Value to mask as [REDACTED] before sending or printing (repeatable)"
+    def explain(file1, file2)
+      Commands::ExplainCommand.new(options).run(file1, file2)
+    end
+
     desc "patch FILE1 FILE2",
          "Emit the standard patch between two JSON, YAML or XML files " \
          "(RFC 6902 JSON Patch, RFC 5261 XML Patch)"

@@ -60,6 +60,10 @@ Start with link:understanding/architecture[Architecture] to understand Canon's d
 * link:features/merge/[Structural merge] - three-way merge for JSON and YAML
 * link:interfaces/cli/#merge-command[CLI: merge command]
 
+**Explain changes**::
+* link:features/explain/[Change explanations] - deterministic change summaries, offline by default
+* link:interfaces/cli/#explain-command[CLI: explain command]
+
 **Test XML generation**::
 * link:guides/choosing-configuration/[Guide: Choosing Configuration]
 * link:interfaces/rspec/#basic-usage[RSpec Matchers]
@@ -123,6 +127,7 @@ Choose your interface:
 * link:reference/environment-variables[Environment Variables] - Configure Canon via ENV variables
 * link:features/patch/[Patch formats] - Standard edit scripts from a comparison
 * link:features/merge/[Structural merge] - Three-way merge over RFC 6901 pointers
+* link:features/explain/[Change explanations] - Deterministic change summaries and opt-in LLM provider
 * link:features/configuration-profiles/[Configuration Profiles] - YAML presets with element-level whitespace control
 * link:understanding/architecture/#match-profiles[Match Profiles] - Pre-configured comparison strategies
 * link:features/diff-formatting/colors-and-symbols[Color-Coded Diffs] - Understanding diff output
