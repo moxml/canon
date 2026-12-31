@@ -32,7 +32,7 @@ RSpec.describe "agent-payload-canonicalization document review" do
     [
       "RFC 8785", "RFC 7493", "RFC 7638", "RFC 7515", "RFC 8949",
       "RFC 9052", "C2PA 2.2", "Section 4.2.1", "moxml/canon#480",
-      "ECMA-262", "UTF-16 code units"
+      "moxml/canon#448", "ECMA-262", "UTF-16 code units"
     ].each do |anchor|
       expect(doc).to include(anchor), "missing spec anchor #{anchor}"
     end

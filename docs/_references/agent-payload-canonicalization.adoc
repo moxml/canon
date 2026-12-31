@@ -25,9 +25,10 @@ key order) breaks those signatures. `Canon::AgentPayload` and
 `canon_rs::agent_payload` are thin, strict facades over canon's shipped
 RFC 8785 JCS (`Canon::Json::JCS` / `jcs_canonicalize`), RFC 8949
 deterministic CBOR (`Canon::Cbor` / `cbor`), and — in Ruby — the
-XMLDSig toolkit's JOSE helpers (`Canon::Xmldsig`). No new format or CLI
-command is required, and no cryptography beyond digesting is performed:
-signature creation and verification stay with the caller.
+XMLDSig toolkit's JOSE helpers (`Canon::Xmldsig`, delivered for
+moxml/canon#448). No new format or CLI command is required, and no
+cryptography beyond digesting is performed: signature creation and
+verification stay with the caller.
 
 == 2. Entry points
 
