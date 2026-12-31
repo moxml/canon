@@ -3,6 +3,7 @@
 require "spec_helper"
 require "canon/cli"
 require "tempfile"
+require "tmpdir"
 
 RSpec.describe Canon::Cli do
   describe "format command" do
@@ -181,6 +182,66 @@ RSpec.describe Canon::Cli do
 
           expect(output).to include("Visual Diff:")
         end
+      end
+    end
+  end
+
+  describe "digest command" do
+    it "prints the canonical digest of a file" do
+      with_temp_file('{"b":2,"a":1}', ".json") do |input|
+        output = capture_stdout do
+          described_class.start(["digest", input])
+        end
+        expect(output.strip).to eq(Canon.digest_json('{"b":2,"a":1}'))
+      end
+    end
+
+    it "honors --algorithm and --format" do
+      with_temp_file('{"a":1}', ".txt") do |input|
+        output = capture_stdout do
+          described_class.start(["digest", input, "--format", "json",
+                                 "--algorithm", "sha512"])
+        end
+        expect(output.strip)
+          .to eq(Canon.digest_json('{"a":1}', algorithm: "sha512"))
+      end
+    end
+
+    it "digests a directory with --tree and --json" do
+      Dir.mktmpdir do |dir|
+        File.write(File.join(dir, "a.xml"), "<a/>")
+        File.write(File.join(dir, "b.json"), '{"a":1}')
+        output = capture_stdout do
+          described_class.start(["digest", "--tree", dir, "--json"])
+        end
+        parsed = Canon::JsonParsing.parse(output)
+        expect(parsed["digest"]).to eq(Canon.digest_tree(dir))
+        expect(parsed["files"].map { |file| file["path"] })
+          .to eq(["a.xml", "b.json"])
+      end
+    end
+
+    it "treats a directory argument as tree mode" do
+      Dir.mktmpdir do |dir|
+        File.write(File.join(dir, "a.json"), '{"a":1}')
+        output = capture_stdout do
+          described_class.start(["digest", dir])
+        end
+        expect(output.strip).to eq(Canon.digest_tree(dir))
+      end
+    end
+
+    it "accepts repeated --ignore flags" do
+      Dir.mktmpdir do |dir|
+        File.write(File.join(dir, "a.xml"), "<a/>")
+        File.write(File.join(dir, "b.tmp"), "x")
+        File.write(File.join(dir, "c.log"), "y")
+        output = capture_stdout do
+          described_class.start(["digest", "--tree", dir,
+                                 "--ignore", "*.tmp", "--ignore", "*.log"])
+        end
+        expect(output.strip)
+          .to eq(Canon.digest_tree(dir, ignore: ["*.tmp", "*.log"]))
       end
     end
   end

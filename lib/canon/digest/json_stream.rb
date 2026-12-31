@@ -39,8 +39,15 @@ module Canon
       INDENT = "  "
 
       def self.digest(io, sink, chunk:)
-        new(io, sink, chunk: chunk).run
+        write(io, sink, chunk: chunk)
         sink.hexdigest
+      end
+
+      # Stream the canonical JSON bytes into `sink` without hashing —
+      # the canonicalize lane's entry point ({Canon::Digest.canonicalize_io}).
+      def self.write(io, sink, chunk:)
+        new(io, sink, chunk: chunk).run
+        sink
       end
 
       def initialize(io, sink, chunk:)

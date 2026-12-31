@@ -348,5 +348,54 @@ module Canon
     def apply(file, patch_file)
       Commands::PatchCommand.new(options).apply(file, patch_file)
     end
+
+    desc "digest [FILE]",
+         "Compute the canonical digest of a file or a directory tree"
+    long_desc <<~DESC
+      Compute the canonical digest of FILE — the OpenSSL hash of its
+      canonical form — or of a directory tree with --tree DIR (a
+      directory argument also selects tree mode).
+
+      Formats are detected from the file extension (.xml, .html/.htm,
+      .json, .yaml/.yml); use --format to override. In tree mode each
+      file is detected individually and files with other extensions are
+      hashed as raw bytes. A tree digest walks deterministically:
+      relative paths are sorted, "/" is the path separator, symlinks
+      are never followed and are skipped, hidden files are included
+      unless excluded by --ignore, and empty directories do not
+      contribute.
+
+      Examples:
+
+        $ canon digest document.xml
+        $ canon digest document.json --algorithm sha512
+        $ canon digest --tree fixtures/
+        $ canon digest fixtures/
+        $ canon digest --tree fixtures/ --ignore "*.tmp" --json
+    DESC
+    method_option :format,
+                  aliases: "-f",
+                  type: :string,
+                  enum: %w[xml json yaml html html4 html5],
+                  desc: "Format type (auto-detected from the file extension by default)"
+    method_option :algorithm,
+                  aliases: "-a",
+                  type: :string,
+                  default: Canon::Digest::DEFAULT_ALGORITHM,
+                  desc: "OpenSSL digest algorithm (default: sha256)"
+    method_option :tree,
+                  type: :string,
+                  desc: "Digest the directory tree at DIR instead of a single file"
+    method_option :ignore,
+                  type: :array,
+                  repeatable: true,
+                  desc: "Glob pattern to exclude from a tree digest (repeatable)"
+    method_option :json,
+                  type: :boolean,
+                  default: false,
+                  desc: "Emit the result as JSON (tree mode includes the file manifest)"
+    def digest(file = nil)
+      Commands::DigestCommand.new(options).run(file)
+    end
   end
 end

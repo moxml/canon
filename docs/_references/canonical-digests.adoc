@@ -42,7 +42,10 @@ format lane's shorthands.
 
 The streaming face — `Canon::Digest.digest_io(io, format, algorithm:
 "sha256", chunk: 65_536, xml_profile: :c14n10_stream)` and
-`digest_file(path, format, ...)` — is section 5.
+`digest_file(path, format, ...)` — is section 5. The streaming
+canonical output and equivalence entry points (`canonicalize_io`,
+`equivalent_io?`) and the directory tree digest (`digest_tree`) are
+sections 6–8; each also has a top-level `Canon.` wrapper.
 
 == 4. Stability contract
 
@@ -75,8 +78,10 @@ lanes claim identity the digest equals `digest(content, format)`.
   apex-attribute rules (xml:base fixup, inherited xml:lang/xml:space
   rendering, xml:id) do not apply to a whole document, so the
   inclusive whole-document form matches the in-memory C14N 1.1 lane
-  outside the ledgered cases in `spec/canon/digest_stream_parity_spec.rb`
-  (SAX engine limits: internal DTD subsets, non-ASCII element names on
+  outside the ledgered cases in
+  `spec/support/stream_digest_parity.rb` (the ledger is shared by the
+  digest gate and the canonicalize byte-parity gate; SAX engine limits:
+  internal DTD subsets, non-ASCII element names on
   the streaming transport, raw PI payload spacing; literal attribute
   whitespace normalizes the same as one a character reference
   produced).
@@ -93,9 +98,93 @@ lanes claim identity the digest equals `digest(content, format)`.
   the in-memory lane.
 
 `spec/canon/digest_stream_parity_spec.rb` is the corpus gate (every
-divergence from the in-memory digest is ledgered per lane, with its
-family); `spec/canon/digest_streaming_spec.rb` is the writers'
+divergence from the in-memory digest is ledgered per lane in
+`spec/support/stream_digest_parity.rb`, with its family);
+`spec/canon/canonicalize_stream_parity_spec.rb` gates the streaming
+canonical output's byte identity against the same ledger;
+`spec/canon/digest_streaming_spec.rb` is the writers'
 behaviour contract and the constant-memory check; the allocation
 budgets lanes (`digest_stream_xml`, `digest_stream_json`,
 `digest_stream_yaml`) carry the per-call allocation ceilings, and
 the SOTA board carries the streaming digest rows.
+
+== 6. Streaming canonical output
+
+`Canon::Digest.canonicalize_io(io, out, format: :xml, chunk: 65_536,
+xml_profile: :c14n10_stream)` (top-level `Canon.canonicalize_io`)
+writes the canonical form of the document read from `io` to `out`
+without holding the document. `out` is any object that accepts `<<`
+with a String — an IO opened in binary mode, a StringIO, or a String.
+The io is read from its current position to EOF; it is not rewound or
+closed, and on a validation error the output may have received a
+partial canonical prefix.
+
+The writers are the digest lane's own streaming writers: the bytes
+written are exactly the bytes `digest_io` hashes, so their digest
+equals `digest_io`'s and the output is byte-identical to
+`canonical_form(content, format)` wherever the streaming lane claims
+identity — the same ledger carries the exceptions
+(`spec/support/stream_digest_parity.rb`, gated by
+`spec/canon/canonicalize_stream_parity_spec.rb`). XML rides the
+SAX-fed `:c14n10_stream` C14N writer (the inclusive C14N 1.0
+rendering of section 5; only that profile is offered), JSON and YAML
+ride their streaming writers (JSON objects buffer one object, YAML
+non-sequence roots buffer one root value), and HTML has no streaming
+lane: it reads the io whole through the in-memory canonical form.
+The stream writers feed `Canon::Digest::OutputSink`, the buffered
+output sibling of the hashing `Sink`.
+
+== 7. Streaming equivalence
+
+`Canon.equivalent_io?(io1, io2, format: :xml, algorithm: "sha256",
+chunk: 65_536, xml_profile: :c14n10_stream)` (top-level
+`Canon.equivalent_io?`) returns true when both sources have the same
+canonical digest: the digest-equality short-circuit, computed in
+constant memory and never holding either document. Both ios are read
+from their current positions to EOF — neither is rewound, reset, or
+closed; pass two independent io objects. Validation errors propagate.
+`algorithm` and `xml_profile` apply identically to both sides. HTML
+reads each side whole through the in-memory lane.
+
+== 8. Directory tree digests
+
+`Canon::Digest.digest_tree(path, format: :auto, algorithm: "sha256",
+ignore: [], manifest: false, chunk: 65_536,
+xml_profile: :c14n10_stream)` (top-level `Canon.digest_tree`) hashes a
+directory tree deterministically. Each regular file is digested by its
+format's canonical lane and the file digests feed a sorted manifest
+hashed with the same algorithm:
+
+* The tree digest is the OpenSSL hash of the RFC 8785 canonical JSON
+  (JCS) array of `[relative_path, format, file_digest]` triples sorted
+  by relative path. Relative paths always use `/` separators.
+* `format: :auto` detects each file's format from its extension
+  (case-insensitively): `.xml` to `:xml`, `.html`/`.htm` to `:html`,
+  `.json` to `:json`, `.yaml`/`.yml` to `:yaml`. Any other extension is
+  hashed as raw bytes and recorded as `:raw`. An explicit format
+  (including `:raw`) forces that lane for every file.
+* Only regular files contribute. Directories — including empty
+  directories — are not entries; symlinks (to files or directories,
+  inside or outside the tree) are never followed and are skipped;
+  special files are skipped. Hidden files and directories are
+  included. File modes are not hashed.
+* `ignore` globs exclude entries: a pattern containing `/` matches the
+  relative path (`File.fnmatch` with `FNM_PATHNAME | FNM_DOTMATCH`); a
+  pattern without `/` matches any entry's basename at any depth. A
+  matched directory is pruned with everything beneath it.
+* Known formats ride `digest_io` per file (streaming, bounded by the
+  largest container); raw files are hashed in chunks.
+
+`manifest: true` returns the structured manifest instead of just the
+hex digest: `{ digest:, algorithm:, files: [{ path:, format:, digest:
+}] }`, with `files` in the same sorted order the tree digest hashes.
+Symlinks are skipped entirely and an empty directory leaves the digest
+unchanged.
+
+== 9. CLI
+
+`canon digest FILE [--format FORMAT] [--algorithm ALG] [--json]`
+prints the streaming digest of a file. `canon digest --tree DIR` (or a
+directory argument) prints the tree digest; `--ignore GLOB` excludes
+tree entries (repeatable) and `--json` emits the structured manifest
+(and the file report for a single file).
