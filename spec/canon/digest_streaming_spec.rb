@@ -126,7 +126,7 @@ STREAM_DIGEST_YAML_SAMPLE =
 # The streaming canonical digest (moxml/canon#411): digest_io /
 # digest_file hash the canonical form while reading, never holding the
 # document. The corpus parity gate is
-# spec/canon/digest_stream_parity_spec.rb; this spec is the behaviour
+# spec/support/stream_digest_parity.rb; this spec is the behaviour
 # contract of the writers themselves.
 RSpec.describe Canon::Digest do
   def c14n_bytes(xml)

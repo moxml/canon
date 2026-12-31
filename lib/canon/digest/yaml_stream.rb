@@ -19,6 +19,13 @@ module Canon
       private_constant :DONE_SIGNAL
 
       def self.digest(io, sink)
+        write(io, sink)
+        sink.hexdigest
+      end
+
+      # Stream the canonical YAML bytes into `sink` without hashing —
+      # the canonicalize lane's entry point ({Canon::Digest.canonicalize_io}).
+      def self.write(io, sink)
         handler = new(sink)
         parser = Psych::Parser.new(handler)
         begin
@@ -30,7 +37,7 @@ module Canon
           raise Canon::ValidationError.new(e.message, format: :yaml)
         end
         handler.finish
-        sink.hexdigest
+        sink
       end
 
       def initialize(sink)

@@ -21,7 +21,7 @@ module Canon
     #
     # The whole-document inclusive form is byte-identical to the
     # in-memory C14N 1.1 lane outside the ledgered cases recorded in
-    # spec/canon/digest_stream_parity_spec.rb (the subset-only C14N 1.1
+    # spec/support/stream_digest_parity.rb (the subset-only C14N 1.1
     # apex-attribute rules — xml:base fixup, inherited xml:lang/xml:space
     # rendering, xml:id — never apply to a whole document; xml:space is
     # consulted by the blank-run classification in both lanes; PI

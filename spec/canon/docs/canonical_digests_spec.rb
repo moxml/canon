@@ -3,6 +3,7 @@
 require "spec_helper"
 require "openssl"
 require "stringio"
+require "tmpdir"
 
 # W6.3 review gate for the canonical-digests document: the law
 # tokens asserted here read the implementation's own methods, so a
@@ -64,5 +65,35 @@ RSpec.describe "canonical-digests document review" do
     source = "<r a='1'><b>t</b></r>"
     expect(Canon::Digest.digest_io(StringIO.new(source), :xml))
       .to eq(Canon::Digest.digest(source, :xml))
+  end
+
+  it "cites the streaming output, equivalence and tree digest entry points" do
+    expect(doc).to include("Canon::Digest.canonicalize_io")
+    expect(doc).to include("Canon::Digest::OutputSink")
+    expect(doc).to include("Canon.equivalent_io?")
+    expect(doc).to include("Canon::Digest.digest_tree")
+    expect(doc).to include("manifest: true")
+    expect(doc).to include(":raw")
+  end
+
+  it "exercises the streaming output and equivalence lanes the doc states" do
+    source = "<r b='2' a='1'/>"
+    out = StringIO.new(+"")
+    Canon.canonicalize_io(StringIO.new(source), out, format: :xml)
+    expect(out.string).to eq(Canon::Digest.canonical_form(source, :xml))
+    expect(Canon.equivalent_io?(StringIO.new(source),
+                                StringIO.new('<r a="1" b="2"/>'))).to be(true)
+    expect(Canon.equivalent_io?(StringIO.new(source),
+                                StringIO.new('<r a="1" b="3"/>'))).to be(false)
+  end
+
+  it "exercises the tree digest and manifest shape the doc states" do
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "a.json"), '{"b":2,"a":1}')
+      manifest = Canon.digest_tree(dir, manifest: true)
+      expect(manifest[:digest]).to eq(Canon.digest_tree(dir))
+      expect(manifest[:files].first[:path]).to eq("a.json")
+      expect(manifest[:files].first[:format]).to eq(:json)
+    end
   end
 end

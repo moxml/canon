@@ -4,6 +4,7 @@ module Canon
   # Thor command implementations invoked by {CLI}. Children are autoloaded.
   module Commands
     autoload :DiffCommand, "canon/commands/diff_command"
+    autoload :DigestCommand, "canon/commands/digest_command"
     autoload :FormatCommand, "canon/commands/format_command"
     autoload :PatchCommand, "canon/commands/patch_command"
   end

@@ -144,6 +144,40 @@ module Canon
     Canon::Digest.digest(content, format, algorithm: algorithm)
   end
 
+  # Stream the canonical form of io into out. See
+  # Canon::Digest.canonicalize_io for the streaming lanes and their
+  # byte-identity contract.
+  def self.canonicalize_io(io, out, format: :xml,
+                           chunk: Canon::Digest::DEFAULT_CHUNK_SIZE,
+                           xml_profile: :c14n10_stream)
+    Canon::Digest.canonicalize_io(io, out, format: format, chunk: chunk,
+                                           xml_profile: xml_profile)
+  end
+
+  # Whether two document sources have the same canonical digest,
+  # computed in constant memory. See Canon::Digest.equivalent_io?.
+  def self.equivalent_io?(io1, io2, format: :xml,
+                          algorithm: Canon::Digest::DEFAULT_ALGORITHM,
+                          chunk: Canon::Digest::DEFAULT_CHUNK_SIZE,
+                          xml_profile: :c14n10_stream)
+    Canon::Digest.equivalent_io?(io1, io2, format: format,
+                                           algorithm: algorithm,
+                                           chunk: chunk,
+                                           xml_profile: xml_profile)
+  end
+
+  # The deterministic digest of a directory tree. See
+  # Canon::Digest.digest_tree and Canon::Digest::Tree.
+  def self.digest_tree(path, format: :auto,
+                       algorithm: Canon::Digest::DEFAULT_ALGORITHM,
+                       ignore: [], manifest: false,
+                       chunk: Canon::Digest::DEFAULT_CHUNK_SIZE,
+                       xml_profile: :c14n10_stream)
+    Canon::Digest.digest_tree(path, format: format, algorithm: algorithm,
+                                    ignore: ignore, manifest: manifest,
+                                    chunk: chunk, xml_profile: xml_profile)
+  end
+
   # The standard patch taking one JSON/YAML document to another: an
   # RFC 6902 JSON Patch over the canonical data model (canon#410). See
   # Canon::Patch for the round-trip guarantee.
