@@ -1,0 +1,208 @@
+= JSON-LD Expansion and CBOR-LD 1.0 Readiness
+
+This document specifies canon's JSON-LD 1.1 expansion lane as shipped
+by `Canon::Jsonld` (moxml/canon#486), its offline context loader and
+hazard limits, and the tracking hook for W3C CBOR-LD 1.0. Reviewed
+against the implementation by
+`spec/canon/docs/jsonld_and_cborld_spec.rb` (the W6.3 review-gate
+pattern); the JSON-LD 1.1 `toRdf` test-suite subset is driven by
+`spec/canon/jsonld_spec.rb` over the vendored fixtures in
+`spec/fixtures/jsonld/`.
+
+== 1. Scope
+
+JSON-LD 1.1 documents are expanded to an RDF dataset and then
+canonicalized under W3C RDF Dataset Canonicalization 1.0
+(RDFC-1.0): the canonical N-Quads form, its SHA-256 digest and
+dataset equivalence. This is the graph-shaped sibling of Canonical
+XML and JCS for JSON-LD documents (Verifiable Credentials,
+knowledge graphs, linked-data packages): one byte-stable
+serialization of a dataset whose blank node labels, JSON property
+order and JSON-LD compaction differ between producers.
+
+Expansion follows the W3C JSON-LD 1.1 Processing Algorithms and API
+(Recommendation of 2020) Expansion Algorithm (Section 5.1) and
+Deserialize JSON-LD to RDF algorithm (Section 8.1). The canonical
+form is RDFC-1.0 canonical N-Quads (Appendix A of the RDFC-1.0
+Recommendation); see link:rdfc-10.adoc[RDFC-1.0].
+
+== 2. The entry points
+
+`Canon::Jsonld.canonical_rdf(input, **options)` returns the canonical
+N-Quads form of a JSON-LD document. `Canon::Jsonld.canonical_digest(input,
+**options)` returns the lowercase SHA-256 hex digest of those bytes;
+`Canon::Jsonld.equivalent?(first, second, **options)` is true when two
+JSON-LD documents describe the same RDF dataset (identical canonical
+N-Quads; only blank node labels are renamed). `Canon::Jsonld.expand(input,
+**options)` returns the expanded `Canon::Rdfc::Dataset` of
+`Canon::Rdfc::Quad`s, with deterministic blank node labels (`_:b0`,
+`_:b1`, ... in processing order) before RDFC-1.0 relabeling.
+
+The top-level shorthands `Canon.jsonld_canonical_rdf`,
+`Canon.jsonld_canonical_digest` and `Canon.jsonld_equivalent?` delegate
+to these methods.
+
+Keyword options: `contexts:` (the static offline context loader),
+`resolver:` (an explicit context resolver), `base:` (the document base
+URL), `expand_context:` (a context document applied before the
+document's own `@context`), `rdf_direction:` (`:i18n_datatype`,
+`:compound_literal` or nil), and the hazard limits `max_depth:`,
+`max_nodes:`, `max_quads:` and `max_context_depth:`.
+
+The Rust runtime exposes the same surface as `canon_rs::jsonld`
+(`expand`, `canonical_rdf`, `canonical_digest`, `equivalent` and their
+`_with` / `_with_loader` forms, `JsonLdOptions`, `RdfDirection`) and
+the root functions `jsonld_canonical_rdf`, `jsonld_canonical_digest`
+and `jsonld_equivalent`; the C ABI exposes `canon_jsonld_canonical_rdf`,
+`canon_jsonld_canonical_digest` and `canon_jsonld_equivalent`.
+
+== 3. Supported JSON-LD surface
+
+The expansion covers the JSON-LD 1.1 expansion and toRDF algorithms
+for interchange documents:
+
+* `@context` processing with `@base`, `@vocab`, `@language`,
+  `@direction`, `@version` (1.1), `@import`, `@propagate` and
+  `@protected`; term definitions with `@id`, `@type` (`@id`,
+  `@vocab`, `@json`, `@none` and datatype IRIs), `@reverse`,
+  `@container` (`@list`, `@set`, `@index`, `@language`, `@id`,
+  `@type`, `@graph` and the legal combinations), `@index`
+  (property-valued indexes), `@language`, `@direction`, `@nest`,
+  `@prefix` and scoped `@context` (property-scoped and type-scoped,
+  including non-propagated contexts).
+* Node objects with `@id`, `@type`, `@graph`, `@included`, `@nest`,
+  `@reverse`, `@index`, `@set` and `@list` (including lists of lists);
+  value objects with `@value`, `@language`, `@direction` and `@type`.
+  A top-level object consisting only of `@graph` is unwrapped to its
+  `@graph` value (Section 9.1 of the API specification), so its nodes
+  live in the default graph.
+* Named graphs (node objects carrying `@graph`), blank nodes,
+  list-to-RDF conversion (`rdf:first`, `rdf:rest`, `rdf:nil`), reverse
+  properties, and the well-formedness filter: malformed IRIs,
+  language tags and blank node labels are dropped from quads rather
+  than emitted (Section 8.1).
+* Native JSON values in canonical XSD lexical form (Section 8.6):
+  booleans become `xsd:boolean` (`"true"` / `"false"`), numbers with
+  no non-zero fractional part and an absolute value below 10^21
+  become `xsd:integer` (`1.0` is `"1"`, `-0e0` is `"0"`), and
+  fractional numbers, numbers at or above 10^21 and explicitly
+  `xsd:double`-coerced values become `xsd:double` in the canonical
+  form `(value).toExponential(15).replace(/(\d)0*e\+?/, '$1E')`
+  (`5.3E0`, `1.0E21`, zero `0.0E0`).
+* `@json` literals (datatype `rdf:JSON`) canonicalized with RFC 8785
+  JCS (`Canon::Json::JCS`); for example the specification's Example
+  22 `[56.0, {"d": true, "10": null, "1": []}]` becomes
+  `[56,{"1":[],"10":null,"d":true}]`.
+* `@direction` output: ignored when `rdf_direction:` is nil (the
+  default), `:i18n_datatype` produces datatype
+  `https://www.w3.org/ns/i18n#<language>_<direction>` (language
+  lower-cased, empty when absent), and `:compound_literal` produces a
+  blank node with `rdf:value`, `rdf:language` and `rdf:direction`
+  triples.
+* Blank node identifiers are minted deterministically (`_:b0`,
+  `_:b1`, ... by the Node Map Generation issuer, then canonical
+  `_:c14n0`, `_:c14n1`, ... by RDFC-1.0); language tags and datatype
+  IRIs are preserved as written except where the specification
+  prescribes lower-casing (the i18n datatype and compound-literal
+  `rdf:language`).
+
+== 4. Offline context loader (no network, no SSRF)
+
+Remote contexts (`@context` string values and `@import` URLs) are
+never fetched over the network. They are resolved against the
+document base URL and looked up in the caller-supplied static context
+map `contexts:` (URL => context document as a Hash or JSON text with
+a top-level `@context` entry). A remote context that is not in the map
+is refused with `Canon::JsonLdRemoteContextError` (Rust:
+`Error::JsonLdRemoteContext`): for example, a remote context
+reference without a loader raises `remote context refused: <url>`.
+A caller that needs other sources supplies an explicit `resolver:`
+callable (the Rust `*_with_loader` functions); that resolver is the
+only place a URL is ever dereferenced. `expand_context:` is a local
+context document applied before the document's own `@context` (the
+API's `expandContext` option).
+
+== 5. Hazard limits
+
+The 2026 security analysis of JSON-LD/RDFC verification pipelines
+flags remote `@context` SSRF and context injection alongside the
+RDFC poison-graph DoS. canon's defenses:
+
+* No network access: remote contexts resolve only through the static
+  loader or an explicit caller resolver (Section 4).
+* `MAX_DEPTH` = `128`: maximum JSON nesting depth walked by expansion
+  and node map generation; past it, `Canon::SizeLimitExceededError`
+  with `limit_type` `:jsonld_depth` (Rust: `SizeLimitExceeded` with
+  `kind: "jsonld_depth"`).
+* `MAX_NODES` = `1_000_000`: maximum JSON values visited by expansion;
+  past it, `:jsonld_nodes` (`kind: "jsonld_nodes"`).
+* `MAX_QUADS` = `1_000_000`: maximum distinct quads produced; past it,
+  `:jsonld_quads` (`kind: "jsonld_quads"`).
+* `MAX_CONTEXT_DEPTH` = `16`: maximum remote-context chaining depth,
+  the specification's context-overflow guard (a remote context cycle
+  exhausts it); past it, `:jsonld_context_depth`
+  (`kind: "jsonld_context_depth"`).
+* RDFC-1.0's own work budget still applies to the canonicalization
+  step (Hash N-Degree Quads poison defense; see link:rdfc-10.adoc).
+
+Each limit is configurable per call (`max_depth:`, `max_nodes:`,
+`max_quads:`, `max_context_depth:`; `JsonLdOptions` fields in Rust).
+
+Error surface: `Canon::JsonLdError` (malformed or invalid JSON-LD),
+`Canon::JsonLdRemoteContextError` (refused remote context, subclass of
+`Canon::JsonLdError`), `Canon::SizeLimitExceededError` (hazard
+limits), `Canon::RdfcError` (RDFC-1.0 work budget). In Rust:
+`Error::JsonLd`, `Error::JsonLdRemoteContext`, `Error::SizeLimitExceeded`,
+`Error::Rdfc`, and the JSON parser's `Error::JsonParse` /
+`Error::JsonDuplicateKey`.
+
+== 6. CBOR-LD 1.0 readiness
+
+The W3C JSON-LD Working Group was rechartered in January 2026 to
+deliver CBOR-LD 1.0 (expected Q1 2027) and JSON-LD 1.2 (expected Q4
+2027). canon does not invent encoding rules ahead of the
+specification:
+
+* `Canon::Jsonld::SPEC_STATUS` records the tracking status:
+  `"W3C CBOR-LD 1.0 is expected Q1 2027; canon implements no CBOR-LD
+  encoding until the specification is published"`.
+* `Canon::Jsonld.cbor_ld_available?` is `false`.
+* `Canon::Jsonld.cbor_ld_decode(bytes)` and
+  `Canon::Jsonld.cbor_ld_encode(jsonld)` are the refusal-shaped hooks
+  a future standards-based codec fills: both raise
+  `Canon::JsonLdError` carrying `SPEC_STATUS` today.
+* Rust: the `canon_rs::jsonld::cbor_ld` module exposes `SPEC_STATUS`,
+  `available()` (`false`), `decode` and `encode` with the same
+  refusal (`Error::JsonLd`).
+
+A decoded CBOR-LD payload is a JSON-LD document and enters
+`Canon::Jsonld.canonical_rdf` unchanged, so CBOR-LD canonical digests
+need no API change once the specification defines the encoding.
+
+== 7. Conformance and out of scope
+
+The vendored W3C JSON-LD 1.1 `toRdf` evaluation suite subset
+(`spec/fixtures/jsonld/`, upstream `w3c/json-ld-api` commit
+`fd4f7eb41f679fb73a54923143c473c3a1d06093`, `PROVENANCE.md` and
+`LICENSE.md` alongside) gates the lane with 78 tests: every positive
+test must produce canonical N-Quads identical to the RDFC-1.0
+canonical form of the expected dataset, and every negative test must
+raise an error. Running the full upstream `toRdf` manifest locally
+(optional Rust test `tests/jsonld_w3c.rs` via `CANON_JSONLD_W3C_TESTS`,
+the same filter set as the local suite run) passes all 433
+evaluation tests: 340 positive rows and 93 negative rows; 35 tests are
+excluded as out of scope (16 `PositiveSyntaxTest` rows, 11
+`specVersion: json-ld-1.0` rows, 8 `processingMode: json-ld-1.0` rows;
+generalised-RDF `produceGeneralizedRdf` tests are not exercised).
+
+Out of scope: the JSON-LD 1.0 processing mode (`processingMode:
+json-ld-1.0`; relative `@vocab` and other 1.0 rules are not
+selected), framing (`frameExpansion`), generalised RDF (blank node
+predicates are dropped, the 1.1 default), network document loading,
+compaction and flattening APIs, and any CBOR-LD encoding before the
+W3C specification is published.
+
+Idempotence: the canonical N-Quads form is invariant under blank node
+relabeling, JSON property reordering and compaction of the same
+dataset, and re-canonicalizing it with RDFC-1.0 reproduces it
+byte-for-byte.

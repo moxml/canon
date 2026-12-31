@@ -65,7 +65,8 @@ module Canon
     #
     # @param limit_type [Symbol] The type of limit exceeded (:file_size,
     #   :node_count, :diff_lines, :document_depth, :entity_expansion,
-    #   :cbor_depth, :cbor_nodes, :rdfc_quads, :rdfc_depth)
+    #   :cbor_depth, :cbor_nodes, :rdfc_quads, :rdfc_depth,
+    #   :jsonld_depth, :jsonld_nodes, :jsonld_quads, :jsonld_context_depth)
     # @param actual [Integer] The actual size that exceeded the limit
     # @param limit [Integer] The configured limit
     def initialize(limit_type, actual, limit)
@@ -223,4 +224,17 @@ module Canon
   # (the dataset poisoning defense) is exhausted, or an unsupported
   # hash algorithm is requested.
   class RdfcError < Error; end
+
+  # Error raised when JSON-LD processing refuses a document: a malformed
+  # expanded value object, an invalid keyword combination, an unsupported
+  # term definition, a non-finite JSON number, or any other
+  # specification-defined expansion or toRDF error (moxml/canon#486).
+  class JsonLdError < Error; end
+
+  # Error raised when a JSON-LD remote context (`@context` URL or
+  # `@import`) is refused: the resolved URL is not available from the
+  # static context loader (`contexts:`) and no explicit resolver supplied
+  # it, or its document is not a valid context. Canon performs no network
+  # access.
+  class JsonLdRemoteContextError < JsonLdError; end
 end

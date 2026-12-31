@@ -324,7 +324,11 @@ module Canon
       # @param bytes [String] the data to hash
       # @return [String] 64 lowercase hex characters
       def sha256_hex(bytes)
-        OpenSSL::Digest::SHA256.hexdigest(bytes)
+        # Instantiate the digest rather than calling the OpenSSL digest
+        # class method: the class methods are defined with blocks and
+        # cannot be called from a worker Ractor (the JSON-LD lane runs
+        # canonicalization from worker Ractors).
+        OpenSSL::Digest.new("SHA256").hexdigest(bytes)
       end
 
       private
