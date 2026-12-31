@@ -57,21 +57,22 @@ element_parent: true)
       end
 
       # C14N parse rule (libxml2 XML_PARSE_NOBLANKS's areBlanks
-      # heuristic, as libleptris DROP_WS_TEXT implements it): given a
-      # tree built with `preserve_whitespace: true`, drop the
-      # whitespace-only text nodes that are formatting between
-      # elements. A blank text node survives when an earlier sibling is
-      # a text node (the engine's mixed-content state: once character
-      # data has been attached to the element, later blank runs are
-      # content), when it is the element's only child (a
-      # whitespace-only leaf such as `<spec>\n</spec>`), or when the
+      # heuristic): given a tree built with `preserve_whitespace: true`,
+      # drop the whitespace-only text nodes that are formatting between
+      # elements. A blank text node survives when it is the element's
+      # only child (a whitespace-only leaf such as `<spec>\n</spec>`),
+      # when its immediately preceding kept sibling is a text node, or
+      # when the element's first kept child is a text node (libxml2's
+      # areBlanks last-child-text / first-child-text mixed-content
+      # checks: text that appeared between elements without being the
+      # first child does not keep a later blank run), or when the
       # element is under `xml:space="preserve"` — inherited from an
-      # ancestor until a descendant sets `xml:space="default"` (the
-      # areBlanks xml:space rule). A CDATA section is literal content,
-      # never a blank-run candidate, and does not enter the
-      # mixed-content state. A blank node dropped earlier never counts
-      # as a child; a blank run kept under preserve counts as text for
-      # the mixed-content state.
+      # ancestor until a descendant sets `xml:space="default"`. A CDATA
+      # section is literal content, never a blank-run candidate, never
+      # counts as a text node for the two text checks, and does not
+      # enter the mixed-content state. A blank node dropped earlier
+      # never counts as a child; a blank run kept under preserve counts
+      # as the text child it is.
       def prune_ignorable_blanks(node, preserve: false)
         children = node.children
         return if children.empty?
@@ -79,16 +80,19 @@ element_parent: true)
         preserve = xml_space_preserve(node, preserve)
 
         kept = []
-        seen_text = false
+        first_text = false
+        prev_text = false
         only_child = children.size == 1
         children.each do |child|
-          if child.node_type == :text && !child.cdata?
-            blank = child.text_content.match?(SAX_DROPPED)
-            next if blank && !preserve && !(seen_text || only_child)
-
-            seen_text = true
+          text_node = child.node_type == :text && !child.cdata?
+          if text_node && child.text_content.match?(SAX_DROPPED) &&
+              !preserve && !(only_child || prev_text || first_text)
+            next
           end
+
           kept << child
+          first_text = text_node if kept.size == 1
+          prev_text = text_node
           prune_ignorable_blanks(child, preserve: preserve) if child.node_type == :element
         end
         node.children = kept if kept.size != children.size

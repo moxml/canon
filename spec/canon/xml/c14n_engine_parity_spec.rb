@@ -73,6 +73,8 @@ PENDING_UPSTREAM = {
                            "native emits spec-correct document order; Ruby emits root-first non-conformant"],
   "CR reference preservation" => ["<r><e>&#xD;</e>text</r>",
                                   "canon-side: the DOM records parse drops the CR text node (SAX keeps it) — native preserves &#xD; correctly per C14N"],
+  "mixed-content blank after element" => ["<a><b/>x<c/>\n</a>",
+                                          "native lane (libleptris DROP_WS_TEXT) keeps the blank run once any text child appeared; libxml2 areBlanks requires the first or last kept child to be text (leptris/leptris#2605)"],
 }.freeze
 
 RSpec.describe "C14N engine parity" do
@@ -191,6 +193,17 @@ RSpec.describe "C14N engine parity" do
         expect(native).to eq(ruby_canonicalize(xml))
         expect(streaming_canonicalize(xml)).to eq(native)
       end
+    end
+
+    it "mirrors libxml2 areBlanks mixed-content checks in the Ruby and streaming lanes" do
+      expect(ruby_canonicalize("<a><b/>x<c/>\n</a>"))
+        .to eq("<a><b></b>x<c></c></a>")
+      expect(streaming_canonicalize("<a><b/>x<c/>\n</a>"))
+        .to eq("<a><b></b>x<c></c></a>")
+      expect(ruby_canonicalize("<a>x<b/>\n<c/>\n</a>"))
+        .to eq("<a>x<b></b>\n<c></c>\n</a>")
+      expect(streaming_canonicalize("<a>x<b/>\n<c/>\n</a>"))
+        .to eq("<a>x<b></b>\n<c></c>\n</a>")
     end
   end
 end

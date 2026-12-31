@@ -8,12 +8,14 @@ module Canon
     # omitted where it repeats the nearest rendered ancestor's value;
     # attributes sort by (namespace URI, local name); character data
     # coalesces across parser chunks; whitespace-only text nodes are
-    # dropped under the same per-element classification as the
-    # in-memory lanes (libxml2 XML_PARSE_NOBLANKS / libleptris
-    # DROP_WS_TEXT: a blank run survives when its element already has a
-    # text child, when it is the element's only content, or while the
-    # element is under an inherited xml:space="preserve" — see
-    # #close_text); comments are not rendered; document-level
+    # dropped under the in-memory lanes' per-element classification
+    # (libxml2 XML_PARSE_NOBLANKS areBlanks, mirrored by the Ruby lane
+    # and WhitespacePolicy.prune_ignorable_blanks: a blank run survives
+    # when it is the element's only content, when its preceding kept
+    # sibling is a text node, when the element's first kept child is a
+    # text node, or while the element is under an inherited
+    # xml:space="preserve" — see #close_text); comments are not
+    # rendered; document-level
     # processing instructions are emitted in document order, separated
     # by LF.
     #
@@ -62,11 +64,14 @@ module Canon
         @scope_stack = []
         @depth = 0
         # Per-open-element whitespace classification state (parallel to
-        # the element stack, indexed by depth - 1): whether the element
-        # has a text-node child, whether it has any child at all, and
-        # the effective xml:space preserve state inherited from its
-        # ancestors (until the element's own xml:space sets it).
-        @has_text = []
+        # the element stack, indexed by depth - 1), mirroring libxml2's
+        # areBlanks heuristic: whether the element's first kept child is
+        # a text node, whether its most recent kept child is a text
+        # node, whether it has any kept child at all, and the effective
+        # xml:space preserve state inherited from its ancestors (until
+        # the element's own xml:space sets it).
+        @first_text = []
+        @prev_text = []
         @has_children = []
         @space_preserve = []
         @root_seen = false
@@ -89,9 +94,11 @@ module Canon
           @output_started = true
         elsif @depth.positive?
           @has_children[@depth - 1] = true
+          @prev_text[@depth - 1] = false
         end
         @depth += 1
-        @has_text << false
+        @first_text << false
+        @prev_text << false
         @has_children << false
         if attributes.empty?
           @space_preserve << (@space_preserve.last || false)
@@ -110,7 +117,8 @@ module Canon
         return if @fatal_error
 
         close_text(true)
-        @has_text.pop
+        @first_text.pop
+        @prev_text.pop
         @has_children.pop
         @space_preserve.pop
         if @scope_depth == @depth
@@ -171,10 +179,10 @@ module Canon
 
       # CDATA is its own character-data node: a blank run inside it is
       # literal content (the in-memory lanes keep a whitespace-only
-      # CDATA section verbatim), and a CDATA child is not a text child
-      # for the blank-run classification (`last_child.text?` is false
-      # in the engine, so a following blank run does not count as
-      # adjacent to text).
+      # CDATA section verbatim), and a CDATA child is never a text node
+      # for the blank-run classification (libxml2's xmlNodeIsText is
+      # false for CDATA), so it counts neither as the element's first
+      # child text nor as a preceding text sibling.
       def cdata(text)
         return if @fatal_error
 
@@ -250,18 +258,18 @@ module Canon
 
       # Close the pending character-data node at a markup boundary and
       # classify a whitespace-only run the way the in-memory lanes do
-      # (libxml2 XML_PARSE_NOBLANKS's areBlanks heuristic, as
-      # implemented by libleptris DROP_WS_TEXT and
-      # WhitespacePolicy.prune_ignorable_blanks): the run is dropped
-      # only while its element is element-only content. It survives
-      # while the element is under an inherited xml:space="preserve"
-      # (until a descendant sets xml:space="default"), when the element
-      # already has a text child (the engine's mixed-content state), or
-      # when the run is the element's only content and the markup is
-      # that element's end tag (a whitespace-only leaf such as
-      # `<spec>\n</spec>`). A run that became non-blank is already
-      # attached and needs no decision; a run kept under preserve
-      # counts as text for the mixed-content state.
+      # (libxml2 XML_PARSE_NOBLANKS's areBlanks heuristic, mirrored by
+      # WhitespacePolicy.prune_ignorable_blanks): a blank run is dropped
+      # unless it is the element's only content before its end tag (a
+      # whitespace-only leaf such as `<spec>\n</spec>`), its immediately
+      # preceding kept sibling is a text node, its element's first kept
+      # child is a text node (the last-child-text / first-child-text
+      # mixed-content checks — text between elements that is not the
+      # first child does not keep a later blank run), or the element is
+      # under an inherited xml:space="preserve" (until a descendant sets
+      # xml:space="default"). A run that became non-blank is already
+      # attached and needs no decision; a kept run becomes a text child
+      # for the checks above.
       #
       # @param before_end_tag [Boolean] the markup is the closing tag
       #   of the current element
@@ -272,11 +280,12 @@ module Canon
         return if @depth.zero?
 
         depth = @depth - 1
-        return unless @space_preserve[depth] || @has_text[depth] ||
-          (before_end_tag && !@has_children[depth])
+        return unless @space_preserve[depth] || @prev_text[depth] ||
+          @first_text[depth] || (before_end_tag && !@has_children[depth])
 
-        @has_text[depth] = true
+        @first_text[depth] = true unless @has_children[depth]
         @has_children[depth] = true
+        @prev_text[depth] = true
         out = @out
         # Whitespace is usually spaces/tabs/newlines; a kept CR (from
         # `&#xD;`, the only way a literal CR reaches the text lane) must
@@ -318,8 +327,9 @@ module Canon
       # the element now has a text child.
       def attach_text
         depth = @depth - 1
-        @has_text[depth] = true
+        @first_text[depth] = true unless @has_children[depth]
         @has_children[depth] = true
+        @prev_text[depth] = true
       end
 
       # Mark a non-text child (element, CDATA, comment, PI) on the
@@ -327,7 +337,9 @@ module Canon
       def mark_child
         return if @depth.zero?
 
-        @has_children[@depth - 1] = true
+        depth = @depth - 1
+        @has_children[depth] = true
+        @prev_text[depth] = false
       end
 
       def flush_output
