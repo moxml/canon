@@ -144,7 +144,7 @@ Boolean canonical-equivalence answer under a match profile
 | Ruby canon | shipped | `Canon::Comparison.equivalent?` | —
 | Rust canon-rs | shipped | `equivalent`, `equivalent_with_options`, `equivalent_with_profile` | —
 | Python canon-py | shipped | `equivalent` | —
-| TypeScript canon-ts | shipped | `equivalent` | —
+| TypeScript canon-ts | shipped | `equivalent` | profile and per-dimension match options
 |===
 
 === Structured diff (`diff`)
@@ -158,7 +158,7 @@ DOM/position-based comparison returning structured differences
 | Ruby canon | shipped | `Canon::Comparison.dom_diff`, `Canon::Comparison.equivalent?` | equivalent? with verbose: true returns the structured ComparisonResult
 | Rust canon-rs | shipped | `compare`, `diff`, `diff_with_match_options`, `diff_with_options`, `diff_with_profile` | —
 | Python canon-py | shipped | `diff` | profile, per-dimension match options and custom ProfileDefinition
-| TypeScript canon-ts | shipped | `diff` | profile only
+| TypeScript canon-ts | shipped | `diff` | profile and per-dimension match options
 |===
 
 === Semantic tree diff (`semantic_diff`)
@@ -242,7 +242,7 @@ Structural three-way merge for XML and HTML documents
 | Ruby canon | shipped | `Canon.merge`, `Canon::Merge.merge`, `Canon::Merge.merge_elementwise` | —
 | Rust canon-rs | shipped | `MergeOptions`, `merge::merge_with_options`, `merge_with_options` | merge and merge_with_options accept XML/HTML; MergeOptions carries identity_attribute, conflict markers and conflict_style
 | Python canon-py | planned (moxml/canon#478) | — | canon-py 0.1.4 pins canon-rs 0.1.11; XML/HTML merge is still refused
-| TypeScript canon-ts | planned (moxml/canon#478) | — | canon-ts pins canon-rs 0.1.11; XML/HTML merge is still refused
+| TypeScript canon-ts | planned (moxml/canon#478) | — | canon-ts pins canon-rs 0.1.12; XML/HTML merge is not exposed on the TypeScript surface yet
 |===
 
 === Deterministic CBOR (RFC 8949 4.2.1) (`cbor`)
@@ -466,7 +466,7 @@ Per-dimension match option names and behaviors
 | Ruby canon | shipped | `attribute_order`, `attribute_presence`, `attribute_values`, `comments`, `element_position`, `key_order`, `namespace_prefix`, `structural_whitespace`, `text_content` | match: hash; xml and html share 8 dimensions, json has 3, yaml has 4
 | Rust canon-rs | shipped | `attribute_order`, `attribute_values`, `canonicalize_first`, `comments`, `element_position`, `key_order`, `namespace_prefix`, `text_content` | XmlMatchOptions, JsonMatchOptions and YamlMatchOptions fields
 | Python canon-py | shipped | `attribute_order`, `attribute_values`, `canonicalize_first`, `comments`, `element_position`, `key_order`, `namespace_prefix`, `text_content` | diff()/equivalent() match keyword; per-dimension options mirror canon-rs XmlMatchOptions / JsonMatchOptions / YamlMatchOptions; custom canon.ProfileDefinition profiles
-| TypeScript canon-ts | planned (moxml/canon-ts#4) | — | diff() takes profile only; semanticDiffOptions.match carries comments, attributeOrder, attributeValues, textContent and elementPosition
+| TypeScript canon-ts | shipped | `attribute_order`, `attribute_values`, `canonicalize_first`, `comments`, `element_position`, `key_order`, `namespace_prefix`, `text_content` | MatchOptions on equivalent()/diff() options; XML and HTML take the XML dimensions, JSON takes key_order
 |===
 
 === Preprocessing modes (`preprocessing`)
