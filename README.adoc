@@ -15,6 +15,9 @@ Key features:
 * **RDF dataset canonicalization (RDFC-1.0)**: strict N-Quads parsing,
   deterministic blank node relabeling in canonical N-Quads, SHA-256 canonical
   digest, dataset equivalence and statement-level diff
+* **Document packages (OOXML, ODF, EPUB)**: deterministic canonical package
+  digest independent of ZIP order/timestamps/compression, and semantic
+  part-level diff with added/removed/changed parts
 * **Semantic comparison**: Compare meaning, not formatting — attributes by
   expanded name (namespace URI + local name), prefixes never affect results
 * **Multiple interfaces**: Ruby API, CLI, RSpec matchers
@@ -194,6 +197,8 @@ $ canon help
 * **link:docs/INPUT_VALIDATION[Input validation]** - Error handling
 * **link:docs/_references/cbor-canonical-form.adoc[Canonical CBOR form]** -
   RFC 8949 Section 4.2.1 deterministic encoding, digest and diff
+* **link:docs/_references/package-formats.adoc[Document package formats]** -
+  OOXML/ODF/EPUB canonical digest and semantic part comparison
 * **link:docs/features/regenerate-expected[Regenerating expected heredocs]** -
   `CANON_REGENERATE_EXPECTED=true` to rewrite failing `be_*_equivalent_to`
   heredocs in-place from the prettyprinted received value
@@ -289,6 +294,33 @@ InclusiveNamespaces PrefixList), with SHA-256, SHA-384, SHA-512 and legacy
 SHA-1 digests; cryptography stays with the caller's OpenSSL code. See
 link:docs/_references/xmldsig-toolkit.adoc[**the XMLDSig toolkit
 reference**].
+=== Document packages (OOXML, ODF, EPUB)
+
+ZIP-packaged office documents and e-books — OOXML (`docx`/`xlsx`/`pptx`),
+ODF (`odt`/`ods`/`odp`) and EPUB — have a deterministic canonical
+package digest and a semantic part diff:
+
+[source,ruby]
+----
+Canon.package_digest("report.docx")              # SHA-256 hex over every part
+Canon.package_equivalent?(a_bytes, b_bytes)      # same canonical digest?
+result = Canon.package_diff(a_bytes, b_bytes)
+result.equivalent?                               # no added/removed/changed parts
+result.parts_added, result.parts_removed, result.parts_changed
+result.changed_parts.first.differences           # Canon::Comparison DiffNodes
+----
+
+The digest hashes, per part, XML via Canonical XML 1.1, (X)HTML via
+canon's HTML canonical form and every other part raw, then hashes the
+RFC 8785 manifest of sorted `[path, format, digest]` triples — so ZIP
+entry order, timestamps and compression never change it. All parts are
+digested (opt-in `ignore:` globs exclude volatile parts); timestamps
+inside content count. The pure-Ruby ZIP reader (stdlib zlib) supports
+stored, deflate and ZIP64 in memory only, refuses encrypted entries,
+unsupported compression and zip-slip paths, and enforces part-count,
+uncompressed-size and compression-ratio bomb limits. See
+link:docs/_references/package-formats.adoc[**document package
+formats**] for the full specification.
 
 === Benchmarks
 
