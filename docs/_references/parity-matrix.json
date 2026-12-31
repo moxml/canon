@@ -215,6 +215,7 @@
           ]
         },
         "typescript": {
+          "note": "profile and per-dimension match options",
           "status": "shipped",
           "symbols": [
             "equivalent"
@@ -253,7 +254,7 @@
           ]
         },
         "typescript": {
-          "note": "profile only",
+          "note": "profile and per-dimension match options",
           "status": "shipped",
           "symbols": [
             "diff"
@@ -470,7 +471,7 @@
           ]
         },
         "typescript": {
-          "note": "canon-ts pins canon-rs 0.1.11; XML/HTML merge is still refused",
+          "note": "canon-ts pins canon-rs 0.1.12; XML/HTML merge is not exposed on the TypeScript surface yet",
           "ref": "moxml/canon#478",
           "status": "planned"
         }
@@ -1170,9 +1171,18 @@
           ]
         },
         "typescript": {
-          "note": "diff() takes profile only; semanticDiffOptions.match carries comments, attributeOrder, attributeValues, textContent and elementPosition",
-          "ref": "moxml/canon-ts#4",
-          "status": "planned"
+          "note": "MatchOptions on equivalent()/diff() options; XML and HTML take the XML dimensions, JSON takes key_order",
+          "status": "shipped",
+          "values": [
+            "attribute_order",
+            "attribute_values",
+            "canonicalize_first",
+            "comments",
+            "element_position",
+            "key_order",
+            "namespace_prefix",
+            "text_content"
+          ]
         }
       },
       "summary": "Per-dimension match option names and behaviors"
