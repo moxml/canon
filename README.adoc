@@ -227,6 +227,9 @@ $ canon help
 * **link:docs/_references/xmldsig-toolkit.adoc[XMLDSig canonicalization and signing helpers]** -
   SignedInfo signing input, Reference transforms and digests, JWS/JCS
   signing input and RFC 7638 JWK thumbprint
+* **link:docs/_references/jsonld-and-cborld[JSON-LD expansion and CBOR-LD 1.0 readiness]** -
+  JSON-LD 1.1 expansion to RDF, offline context loader, hazard limits and
+  the CBOR-LD tracking hook
 
 == Features
 
@@ -355,6 +358,45 @@ E.validate(xml, schematron_result: svrl)        # validation report
 $ canon diff --format xml --profile ubl-invoice old.xml new.xml
 $ canon digest --format xml --profile cii invoice.xml
 ----
+=== JSON-LD 1.1 expansion and CBOR-LD 1.0 readiness
+
+JSON-LD 1.1 documents are expanded to an RDF dataset and canonicalized
+under RDFC-1.0:
+
+[source,ruby]
+----
+doc = '{"@context":{"ex":"http://example.org/"},"@id":"http://example.org/a",' \
+      '"ex:name":"Alice"}'
+Canon.jsonld_canonical_rdf(doc)
+# => "<http://example.org/a> <http://example.org/name> \"Alice\" .\n"
+Canon.jsonld_canonical_digest(doc)
+# => "25004c257c0e7f52a66392c785deafc1d8e8826dfda0cc3796df1bce05b6cf00"
+Canon.jsonld_equivalent?(doc, '{"@id":"http://example.org/a","@context":' \
+  '{"ex":"http://example.org/"},"ex:name":"Alice"}') # => true
+----
+
+Surface: `Canon::Jsonld` (`expand`, `canonical_rdf`, `canonical_digest`,
+`equivalent?`, `cbor_ld_available?`, `cbor_ld_decode`, `cbor_ld_encode`)
+and the top-level `Canon.jsonld_canonical_rdf`,
+`Canon.jsonld_canonical_digest` and `Canon.jsonld_equivalent?` wrappers.
+Options: `contexts:` (the static offline context loader: remote context
+URL => context document; no network access), `resolver:` (an explicit
+context resolver), `base:`, `expand_context:`, `rdf_direction:`
+(`:i18n_datatype` or `:compound_literal`), and the hazard limits
+`max_depth:`, `max_nodes:`, `max_quads:` and `max_context_depth:`.
+Remote contexts are refused by default with
+`Canon::JsonLdRemoteContextError` (no SSRF); hazard limits are
+`Canon::Jsonld::MAX_DEPTH` (128, `:jsonld_depth`), `MAX_NODES`
+(1,000,000, `:jsonld_nodes`), `MAX_QUADS` (1,000,000, `:jsonld_quads`)
+and `MAX_CONTEXT_DEPTH` (16, `:jsonld_context_depth`). Native numbers
+use canonical XSD lexical forms (Section 8.6), `@json` literals use
+RFC 8785 JCS, and `@direction` renders as `i18n-datatype` or
+`compound-literal` output. CBOR-LD 1.0 (expected Q1 2027) is tracked
+without inventing encoding rules: `Canon::Jsonld::SPEC_STATUS`,
+`cbor_ld_available?` (`false`) and the refusal-shaped
+`cbor_ld_decode` / `cbor_ld_encode` hooks. See
+link:docs/_references/jsonld-and-cborld.adoc[**JSON-LD expansion and
+CBOR-LD 1.0 readiness**] for the full specification.
 
 === Benchmarks
 

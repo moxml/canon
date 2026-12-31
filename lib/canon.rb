@@ -17,6 +17,7 @@ module Canon
   autoload :Digest, "canon/digest"
   autoload :Explain, "canon/explain"
   autoload :Json, "canon/json"
+  autoload :Jsonld, "canon/jsonld"
   autoload :Merge, "canon/merge"
   autoload :Native, "canon/native"
   autoload :Package, "canon/package"
@@ -379,6 +380,26 @@ module Canon
     Canon::Package.diff(first, second, algorithm: algorithm,
                                        ignore: ignore,
                                        semantic: semantic, **limits)
+  end
+
+  # The RDFC-1.0 canonical N-Quads form of a JSON-LD document's RDF
+  # dataset (moxml/canon#486): JSON-LD 1.1 expansion to RDF followed by
+  # RDFC-1.0 canonicalization. See Canon::Jsonld for the supported
+  # surface, the offline context loader and the hazard limits.
+  def self.jsonld_canonical_rdf(content, **options)
+    Jsonld.canonical_rdf(content, **options)
+  end
+
+  # The lowercase SHA-256 hex digest of the canonical N-Quads form of a
+  # JSON-LD document's RDF dataset.
+  def self.jsonld_canonical_digest(content, **options)
+    Jsonld.canonical_digest(content, **options)
+  end
+
+  # Whether two JSON-LD documents describe equivalent RDF datasets:
+  # identical canonical N-Quads forms.
+  def self.jsonld_equivalent?(first, second, **options)
+    Jsonld.equivalent?(first, second, **options)
   end
 end
 

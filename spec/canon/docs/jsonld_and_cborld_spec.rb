@@ -1,0 +1,137 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+
+# W6.3 review gate for docs/_references/jsonld-and-cborld.adoc: the
+# JSON-LD expansion and CBOR-LD document must match SHIPPED behavior —
+# the law tokens asserted here read the implementation's own constants
+# and methods, so a JSON-LD lane change without a doc update fails.
+RSpec.describe "jsonld-and-cborld document review" do
+  let(:path) do
+    File.join(__dir__, "../../../docs/_references/jsonld-and-cborld.adoc")
+  end
+  let(:doc) { File.read(path) }
+
+  it "exists with the W3C anchors and the test-suite provenance" do
+    expect(File.exist?(path)).to be(true)
+    expect(doc).to include("JSON-LD 1.1")
+    expect(doc).to include("W3C JSON-LD 1.1 Processing Algorithms and API")
+    expect(doc).to include("Recommendation of 2020")
+    expect(doc).to include("Section 5.1")
+    expect(doc).to include("Section 8.1")
+    expect(doc).to include("Section 8.6")
+    expect(doc).to include("Section 9.1")
+    expect(doc).to include("RFC 8785")
+    expect(doc).to include("fd4f7eb41f679fb73a54923143c473c3a1d06093")
+    expect(doc).to include("PROVENANCE.md")
+    expect(doc).to include("LICENSE.md")
+    expect(doc).to include("spec/fixtures/jsonld/")
+  end
+
+  it "cites the entry points and option names" do
+    %w[Canon::Jsonld.canonical_rdf
+       Canon::Jsonld.canonical_digest
+       Canon::Jsonld.equivalent?
+       Canon::Jsonld.expand
+       Canon.jsonld_canonical_rdf
+       Canon.jsonld_canonical_digest
+       Canon.jsonld_equivalent?
+       canon_rs::jsonld
+       jsonld_canonical_rdf
+       jsonld_canonical_digest
+       jsonld_equivalent
+       Canon::Rdfc::Dataset
+       Canon::Rdfc::Quad].each do |token|
+      expect(doc).to include(token), "entry point #{token} not documented"
+    end
+    %w[contexts: resolver: base: expand_context: rdf_direction:
+       max_depth: max_nodes: max_quads: max_context_depth:].each do |token|
+      expect(doc).to include(token), "option #{token} not documented"
+    end
+    expect(doc).to include(":i18n_datatype")
+    expect(doc).to include(":compound_literal")
+    expect(doc).to include("JsonLdOptions")
+    expect(doc).to include("RdfDirection")
+  end
+
+  it "cites the JSON-LD keywords" do
+    %w[@context @base @vocab @language @direction @version @import
+       @propagate @protected @id @type @json @none @reverse @container
+       @list @set @index @nest @prefix @graph @included @value].each do |token|
+      expect(doc).to include(token), "keyword #{token} not documented"
+    end
+  end
+
+  it "cites the canonical literal rules" do
+    %w[xsd:boolean xsd:integer xsd:double 5.3E0 1.0E21 0.0E0 rdf:JSON
+       rdf:first rdf:rest rdf:nil rdf:value rdf:language rdf:direction
+       https://www.w3.org/ns/i18n# _:b0 _:c14n0].each do |token|
+      expect(doc).to include(token), "literal token #{token} not documented"
+    end
+    expect(doc).to include('[56,{"1":[],"10":null,"d":true}]')
+  end
+
+  it "cites the offline context loader and refusal" do
+    expect(doc).to include("SSRF")
+    expect(doc).to include("never fetched over the network")
+    expect(doc).to include("Canon::JsonLdRemoteContextError")
+    expect(doc).to include("remote context refused")
+    expect(doc).to include("expandContext")
+  end
+
+  it "cites the hazard limits from the implementation" do
+    expect(doc).to include(Canon::Jsonld::MAX_DEPTH.to_s)
+    expect(doc).to include("MAX_DEPTH")
+    expect(doc).to include("MAX_NODES")
+    expect(doc).to include("MAX_QUADS")
+    expect(doc).to include("MAX_CONTEXT_DEPTH")
+    expect(Canon::Jsonld::MAX_DEPTH).to eq(128)
+    expect(Canon::Jsonld::MAX_NODES).to eq(1_000_000)
+    expect(Canon::Jsonld::MAX_QUADS).to eq(1_000_000)
+    expect(Canon::Jsonld::MAX_CONTEXT_DEPTH).to eq(16)
+    %w[:jsonld_depth :jsonld_nodes :jsonld_quads :jsonld_context_depth
+       Canon::JsonLdError Canon::JsonLdRemoteContextError
+       Canon::SizeLimitExceededError Canon::RdfcError].each do |token|
+      expect(doc).to include(token), "limit token #{token} not documented"
+    end
+    expect(Canon::JsonLdRemoteContextError.ancestors).to include(
+      Canon::JsonLdError, Canon::Error
+    )
+  end
+
+  it "cites the CBOR-LD 1.0 tracking hook" do
+    expect(doc).to include("CBOR-LD 1.0")
+    expect(doc).to include("Q1 2027")
+    expect(doc).to include("Canon::Jsonld::SPEC_STATUS")
+    expect(doc).to include("cbor_ld_available?")
+    expect(doc).to include("cbor_ld_decode")
+    expect(doc).to include("cbor_ld_encode")
+    expect(doc).to include("canon_rs::jsonld::cbor_ld")
+    expect(doc.gsub(/\s+/, " ")).to include(Canon::Jsonld::SPEC_STATUS)
+    expect(Canon::Jsonld.cbor_ld_available?).to be(false)
+  end
+
+  it "exercises the documented canonicalization, limits and refusals" do
+    input = '{"@context":{"ex":"http://example.org/"},"@id":' \
+            '"http://example.org/a","ex:name":"Alice"}'
+    expect(Canon::Jsonld.canonical_rdf(input))
+      .to eq("<http://example.org/a> <http://example.org/name> \"Alice\" .\n")
+    expect(Canon::jsonld_canonical_digest(input))
+      .to eq("25004c257c0e7f52a66392c785deafc1d8e8826dfda0cc3796df1bce05b6cf00")
+    expect(Canon::Jsonld.canonical_digest(input))
+      .to eq(Canon.jsonld_canonical_digest(input))
+    expect { Canon::Jsonld.canonical_rdf('{"@context":"https://e.org/c"}') }
+      .to raise_error(Canon::JsonLdRemoteContextError, /remote context refused/)
+    two_quads = '{"@context":{"ex":"http://example.org/"},"@id":' \
+                '"http://example.org/a","ex:name":"Alice","ex:age":30}'
+    expect { Canon::Jsonld.canonical_rdf(two_quads, max_quads: 1) }
+      .to raise_error(Canon::SizeLimitExceededError)
+    expect { Canon::Jsonld.cbor_ld_decode("") }
+      .to raise_error(Canon::JsonLdError, /CBOR-LD 1.0/)
+    expect(Canon::Jsonld.equivalent?(
+             input,
+             '{"@id":"http://example.org/a","@context":' \
+             '{"ex":"http://example.org/"},"ex:name":"Alice"}',
+           )).to be(true)
+  end
+end
