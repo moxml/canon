@@ -1,0 +1,316 @@
+= XMLDSig canonicalization and signing helpers
+
+This document specifies canon's XMLDSig and JOSE signing toolkit as
+shipped by `Canon::Xmldsig` (moxml/canon#448): Reference transform
+processing and digests, SignedInfo canonicalization (the signing
+input), RFC 7515 JWS signing input over JCS, and the RFC 7638 JWK
+thumbprint. Reviewed against the implementation by
+`spec/canon/docs/xmldsig_toolkit_spec.rb` (the W6.3 review-gate
+pattern); the vectors live in `spec/canon/xmldsig_spec.rb`.
+
+== 1. The law
+
+XMLDSig (W3C XML Signature 1.1) signs XML node-sets, not byte
+strings. The toolkit exposes the canonicalization and digest pieces
+of a signature flow:
+
+* *Reference processing* — dereference a same-document URI to an
+  XPath node-set, apply the configured transforms in order, and hash
+  the resulting octet stream.
+* *SignedInfo canonicalization* — canonicalize the `ds:SignedInfo`
+  element subtree with its `CanonicalizationMethod`; the result is the
+  signing input a caller verifies or signs with its own OpenSSL key.
+* *JOSE helpers* — RFC 7515 JWS signing input over a
+  JCS-canonicalized protected header, and the RFC 7638 JWK thumbprint.
+
+Canon does not perform cryptography: RSA, ECDSA and HMAC signature
+generation and verification stay with the caller's OpenSSL code.
+Every helper is pure Ruby on the `openssl` stdlib plus canon's C14N
+processors and JCS canonicalizer.
+
+The node-set is the parsed XPath data model: *whitespace text nodes
+and comments are preserved exactly as parsed*. The XMLDSig lane does
+not use `Canon::Xml::C14n.canonicalize`'s comparison form, which
+prunes ignorable blank runs. For example:
+
+[source,ruby]
+----
+Canon::Xmldsig.reference_octets("<a> <b/> </a>", uri: "",
+                                transforms: [Canon::Xmldsig::C14N11_URI])
+# => "<a> <b></b> </a>"
+----
+
+== 2. Entry points
+
+Module `Canon::Xmldsig` (autoloaded as `Canon::Xmldsig`):
+
+|===
+| Method | Purpose
+
+| `Canon::Xmldsig.reference_octets(xml, uri: "", transforms: [])`
+| The octet stream a Reference digests.
+| `Canon::Xmldsig.reference_digest(xml, uri: "", transforms: [],
+  digest_algorithm: Canon::Xmldsig::DEFAULT_DIGEST_ALGORITHM,
+  encoding: :hex)`
+| The hash of the reference octets.
+| `Canon::Xmldsig.reference_matches?(xml, digest_value:, uri: "",
+  transforms: [])`
+| Whether the digest equals a base64 `ds:DigestValue`.
+| `Canon::Xmldsig.signed_info_octets(xml)`
+| The canonicalized `ds:SignedInfo` signing input.
+| `Canon::Xmldsig.signed_info_digest(xml, digest_algorithm: :sha256)`
+| The digest of the SignedInfo signing input.
+| `Canon::Xmldsig.jcs_signing_input(header, payload)`
+| The RFC 7515 JWS signing input over JCS.
+| `Canon::Xmldsig.jwk_thumbprint(jwk_hash, digest: :sha256)`
+| The RFC 7638 JWK thumbprint.
+|===
+
+Top-level `Canon.` wrappers: `Canon.xmldsig_reference_octets`,
+`Canon.xmldsig_reference_digest`, `Canon.xmldsig_reference_matches?`,
+`Canon.xmldsig_signed_info_octets`, `Canon.xmldsig_signed_info_digest`,
+`Canon.jcs_signing_input`, `Canon.jwk_thumbprint`.
+
+== 3. Reference dereferencing
+
+A Reference URI is a same-document reference (XMLDSig 1.1 §4.4.3.3):
+
+|===
+| URI | Node-set | Comments
+
+| `""` (null URI)
+| every node of the document
+| removed at dereference
+
+| `#id` (shortname XPointer)
+| the element with that ID, its descendants, attribute and namespace
+  nodes
+| removed at dereference
+
+| `#xpointer(/)`
+| the whole document (root replaced by its children)
+| retained
+
+| `#xpointer(id('ID'))` (single or double quotes)
+| the element with that ID and its descendants, attribute and
+  namespace nodes
+| retained
+|===
+
+The ID lookup accepts an unqualified `id`, `Id` or `ID` attribute and
+`xml:id`. Any other URI — an external URI, an unsupported XPointer
+expression, an empty fragment `#`, or an unknown ID — raises
+`Canon::Error`.
+
+== 4. Reference transforms
+
++transforms+ is an Array (or a single transform) of algorithm URI
+strings or Hash descriptors:
+`{ algorithm: <uri>, inclusive_ns_prefixes: [...] }`. The
+InclusiveNamespaces PrefixList accepts an Array of tokens or a
+whitespace-delimited String (`prefix_list:` is accepted as an alias
+for `inclusive_ns_prefixes:`); tokens include `#default`.
+
+Supported algorithm URIs (`Canon::Xmldsig` constants):
+
+* `Canon::Xmldsig::ENVELOPED_SIGNATURE_URI` —
+  `http://www.w3.org/2000/09/xmldsig#enveloped-signature`: removes the
+  whole `ds:Signature` element containing the transform from the
+  node-set (XMLDSig 1.1 §6.6.4). A document with one `ds:Signature`
+  needs no selector; with two or more, pass `signature_id:` to name
+  the containing signature; a document with none, or an ambiguous
+  multiple-signature document without `signature_id:`, raises
+  `Canon::Error`.
+* `Canon::Xmldsig::C14N10_URI` —
+  `http://www.w3.org/TR/2001/REC-xml-c14n-20010315` (Canonical XML
+  1.0).
+* `Canon::Xmldsig::C14N10_WITH_COMMENTS_URI` —
+  `http://www.w3.org/TR/2001/REC-xml-c14n-20010315#WithComments`.
+* `Canon::Xmldsig::C14N11_URI` —
+  `http://www.w3.org/2006/12/xml-c14n11` (Canonical XML 1.1).
+* `Canon::Xmldsig::C14N11_WITH_COMMENTS_URI` —
+  `http://www.w3.org/2006/12/xml-c14n11#WithComments`.
+* `Canon::Xmldsig::EXC_C14N_URI` —
+  `http://www.w3.org/2001/10/xml-exc-c14n#` (Exclusive C14N 1.0,
+  InclusiveNamespaces PrefixList honored).
+* `Canon::Xmldsig::EXC_C14N_WITH_COMMENTS_URI` —
+  `http://www.w3.org/2001/10/xml-exc-c14n#WithComments`
+  (InclusiveNamespaces PrefixList honored).
+
+An InclusiveNamespaces PrefixList on an inclusive C14N algorithm is
+not a parameter of that algorithm and raises `Canon::Error`. Any other
+transform URI raises `Canon::Error` (`Unsupported transform algorithm`).
+
+Transform conversion follows XMLDSig 1.1 §4.4.3.2: a transform that
+requires a node-set after an octet stream parses the octets as XML,
+and a node-set remaining after the last transform is converted with
+Canonical XML 1.0 (no comments) — so `transforms: []` and
+`transforms: [enveloped-signature]` both yield the inclusive C14N 1.0
+octets. A canonicalization transform also accepts octet input, so a
+sequence such as `[C14N11_URI, EXC_C14N_URI]` re-parses the C14N 1.1
+octets and canonicalizes the parsed document exclusively.
+
+== 5. Reference digests
+
+`reference_digest` hashes the reference octets with
+`digest_algorithm:` — an OpenSSL name (`:sha256`, `:sha384`, `:sha512`
+or legacy `:sha1`, with `"SHA-256"`-style spellings accepted) or an
+XMLDSig DigestMethod URI:
+
+|===
+| Algorithm | DigestMethod URI
+
+| `:sha256` (default, `Canon::Xmldsig::DEFAULT_DIGEST_ALGORITHM`)
+| `http://www.w3.org/2001/04/xmlenc#sha256`
+| `:sha384`
+| `http://www.w3.org/2001/04/xmldsig-more#sha384`
+| `:sha512`
+| `http://www.w3.org/2001/04/xmlenc#sha512`
+| `:sha1` (legacy, XMLDSig 1.0)
+| `http://www.w3.org/2000/09/xmldsig#sha1`
+|===
+
+`Canon::Xmldsig::DIGEST_METHOD_URIS` maps names to URIs and
+`Canon::Xmldsig::DIGEST_ALGORITHMS` maps URIs back. An unsupported
+algorithm raises `Canon::Error`.
+
+`encoding:` selects the digest representation: `:hex` (default, the
+canon digest convention), `:base64` (the `ds:DigestValue` form) or
+`:binary` (raw digest bytes). `reference_matches?` takes the base64
+`ds:DigestValue` text in `digest_value:` — XML whitespace is ignored
+and decoding is strict: malformed base64 raises `Canon::Error` rather
+than returning false.
+
+== 6. SignedInfo canonicalization
+
+`signed_info_octets` locates the first `ds:SignedInfo` in the document
+(or, with `signature_id:`, the `ds:SignedInfo` of the `ds:Signature`
+carrying that Id), reads its `ds:CanonicalizationMethod`, and
+canonicalizes the SignedInfo element subtree — SignedInfo, its
+descendants and their attribute and namespace nodes. Namespaces
+declared on ancestors are in scope on the apex and inclusive C14N
+renders them there.
+
+The CanonicalizationMethod Algorithm may be any of the six
+canonicalization URIs above. For exclusive C14N the
+`InclusiveNamespaces` child's `PrefixList` is applied. C14N 1.1
+inherits `xml:lang`/`xml:space` from omitted ancestors and performs
+xml:base fixup (joining ancestor bases with the apex's own xml:base,
+merged in canonical attribute order); C14N 1.0 inherits neither.
+`xml:id` is never inherited. A missing SignedInfo, a missing
+CanonicalizationMethod or Algorithm attribute, or an unsupported
+algorithm raises `Canon::Error`.
+
+`signed_info_digest` returns the digest of those bytes under
+`digest_algorithm:` (default `:sha256`; pass the hash of the
+signature's `SignatureMethod`) in `encoding:` `:hex` (default),
+`:base64` or `:binary`.
+
+== 7. JWS/JCS signing input
+
+`jcs_signing_input(header, payload)` builds the RFC 7515 §5.1 JWS
+Signing Input:
+
+  BASE64URL(UTF8(JCS(header))) || '.' || BASE64URL(payload)
+
+* The header Hash is JCS-canonicalized (RFC 8785; Symbol keys are
+  normalized to Strings).
+* A Hash or Array payload is JCS-canonicalized; a String payload is
+  the raw payload octets.
+* BASE64URL is base64url without padding (RFC 7515 §2). The
+  `base64url` and `base64url_decode` helpers expose the codec; a
+  malformed base64url value raises `Canon::Error`.
+
+The RFC 7515 Appendix A.1 header and payload, JCS-canonicalized:
+
+[source,ruby]
+----
+Canon::Xmldsig.jcs_signing_input(
+  { "typ" => "JWT", "alg" => "HS256" },
+  { "iss" => "joe", "exp" => 1300819380,
+    "http://example.com/is_root" => true }
+)
+# => "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjEzMDA4MTkzODAsImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlLCJpc3MiOiJqb2UifQ"
+----
+
+RFC 7515's presented header and payload are non-canonical JSON (CRLF
+and spaces); the JCS form reorders the members lexicographically.
+
+== 8. RFC 7638 JWK thumbprint
+
+`jwk_thumbprint(jwk_hash, digest: :sha256)` computes the RFC 7638
+thumbprint:
+
+1. Build the JSON object holding only the required members for the
+   key's `kty` (extra members such as `alg`, `kid`, `use` or private
+   key members are ignored);
+2. JCS-canonicalize it (lexicographic member order, no whitespace);
+3. Hash the UTF-8 octets with `digest:` (SHA-256 by default; SHA-384,
+   SHA-512 and URI spellings accepted) and encode the digest as
+   unpadded base64url.
+
+|===
+| `kty` | Required members
+
+| `RSA` | `e`, `kty`, `n`
+| `EC` | `crv`, `kty`, `x`, `y`
+| `OKP` | `crv`, `kty`, `x` (RFC 8037 §2)
+| `oct` | `k`, `kty`
+|===
+
+The RFC 7638 §3.1 example RSA JWK (with `alg` and `kid` present)
+produces:
+
+[source,ruby]
+----
+Canon::Xmldsig.jwk_thumbprint(jwk)
+# => "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs"
+----
+
+Symbol keys are accepted. A missing `kty`, an unsupported or
+non-String `kty`, a missing or non-String required member, duplicate
+member names (including Symbol/String duplicates) and an unsupported
+digest all raise `Canon::Error`.
+
+== 9. Error surface
+
+Every refusal raises `Canon::Error`: unsupported transform or
+canonicalization algorithm URIs, malformed transform descriptions,
+InclusiveNamespaces on an inclusive algorithm, unsupported Reference
+URIs and XPointer expressions, unknown IDs, an enveloped-signature
+transform without a unique `ds:Signature`, malformed base64
+`ds:DigestValue` and base64url values, unsupported digest algorithms
+and encodings, malformed JWK inputs and malformed JWS headers or
+payloads.
+
+== 10. Provenance and vectors
+
+* RFC 7638 §3.1 — the RSA JWK example and its SHA-256 thumbprint
+  `NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs`.
+* RFC 7515 Appendix A.1 — the HMAC SHA-256 JWS header and payload
+  (JCS-canonicalized; base64url values computed independently).
+* W3C XMLDSig 1.1 §4.4.3.3 and §6.6.4 — the same-document node-set
+  derivation, comment rules, transform conversions and the
+  enveloped-signature transform.
+* W3C Canonical XML 1.1 §2.4 — document-subset xml:base fixup ordering
+  and joining.
+* Element-subtree C14N 1.0 and exclusive oracle outputs and the
+  exclusive C14N digest vectors are libxml2's canonical output; the
+  exc-c14n InclusiveNamespaces corpus the C14N processor is gated on
+  lives in `spec/fixtures/corpora/exc-c14n`.
+
+== 11. Limitations
+
+* Same-document Reference URIs only (`""`, `#id`, `#xpointer(/)`,
+  `#xpointer(id('ID'))`). External URI references are not dereferenced.
+* The XPath, XPath Filter, XSLT and base64 transforms are not
+  implemented; their URIs raise `Canon::Error`.
+* SignatureValue verification and generation are the caller's
+  cryptography (OpenSSL).
+* Whole-document transforms follow canon's Ruby C14N lane for
+  document-level processing instructions (prolog PIs serialize after
+  the document element); signed documents carrying prolog PIs are not
+  covered by the vector suite.
+* The W3C XMLDSig test-vector corpus is not vendored yet; the vector
+  suite pins the RFC 7638, RFC 7515, libxml2-oracle and canonical
+  digest known answers.

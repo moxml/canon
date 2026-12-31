@@ -14,9 +14,15 @@ module Canon
       end
 
       # Process attribute axis of an element
-      # Includes handling of simple inheritable attributes for document subsets
+      # Includes handling of simple inheritable attributes for document subsets.
+      # +fixed_base+ is the C14N 1.1 xml:base fixup value (nil when no
+      # fixup applies): RFC-xml-c14n11 §2.4 merges the fixed up attribute
+      # lexicographically with E's attribute axis nodes in the node-set,
+      # replacing any xml:base attribute E carries and rendering nothing
+      # when the fixup value is empty.
       # rubocop:disable-next Metrics/MethodLength
-      def process_attributes(element, output, omitted_ancestors = [])
+      def process_attributes(element, output, omitted_ancestors = [],
+                             fixed_base: nil)
         # An element not in the node-set still processes its attribute
         # axis: the attributes that are in the node-set render bare (no
         # start tag, no inherited xml:* attributes)
@@ -26,6 +32,9 @@ module Canon
           else
             element.sorted_attribute_nodes.select(&:in_node_set?)
           end
+        unless fixed_base.nil?
+          attributes = apply_xml_base_fixup(attributes, fixed_base)
+        end
 
         # Sort and process attributes
         attributes.each do |attr|
@@ -37,7 +46,22 @@ module Canon
         end
       end
 
+      XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace"
+
       private
+
+      # Merge the fixed up xml:base attribute into the sorted attribute
+      # axis (RFC-xml-c14n11 §2.4).
+      def apply_xml_base_fixup(attributes, fixed_base)
+        merged = attributes.reject(&:xml_base?)
+        unless fixed_base.empty?
+          merged << Nodes::AttributeNode.new(
+            name: "base", value: fixed_base,
+            namespace_uri: XML_NAMESPACE, prefix: "xml"
+          )
+        end
+        merged.sort_by { |attr| [attr.namespace_uri.to_s, attr.local_name] }
+      end
 
       # Collect attributes including inherited simple inheritable attributes
       def collect_attributes(element, omitted_ancestors)

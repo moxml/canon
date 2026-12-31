@@ -12,11 +12,18 @@ module Canon
       def fixup_xml_base(element, omitted_ancestors)
         return nil if omitted_ancestors.empty?
 
+        # The fixup is only performed when at least one omitted ancestor
+        # carried an xml:base attribute (REC-xml-c14n11 §2.4); an apex's
+        # own xml:base alone is an ordinary attribute.
+        has_ancestor_base = omitted_ancestors.any? do |ancestor|
+          ancestor.attribute_nodes.any?(&:xml_base?)
+        end
+        return nil unless has_ancestor_base
+
         # Collect xml:base values from omitted ancestors
         base_values = collect_base_values(element, omitted_ancestors)
         return nil if base_values.empty?
 
-        # Join the base values in reverse document order
         join_base_values(base_values)
       end
 

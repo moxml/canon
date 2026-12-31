@@ -91,27 +91,17 @@ module Canon
         output << "</" << node.qname << ">"
       end
 
-      # rubocop:disable Metrics/MethodLength
       def process_element_attributes(node, output, omitted_ancestors)
-        # First process regular attributes
-        @attribute_handler.process_attributes(node, output,
-                                              omitted_ancestors)
-
-        # Then handle xml:base fixup if needed (C14N 1.1 only —
-        # Exclusive C14N performs no xml:base fixup)
-        if @xml_base_fixup && omitted_ancestors.any?
-          fixed_base = @xml_base_handler.fixup_xml_base(node,
+        # xml:base fixup (C14N 1.1 only — Exclusive C14N performs no
+        # xml:base fixup): the fixed up attribute is merged into the
+        # attribute axis and sorted with it (RFC-xml-c14n11 §2.4).
+        fixed_base = if @xml_base_fixup && omitted_ancestors.any?
+                       @xml_base_handler.fixup_xml_base(node,
                                                         omitted_ancestors)
-          if fixed_base && !fixed_base.empty?
-            # Check if element already has xml:base
-            has_base = node.attribute_nodes.any?(&:xml_base?)
-            unless has_base
-              output << ' xml:base="'
-              output << @encoder.encode_attribute(fixed_base)
-              output << '"'
-            end
-          end
-        end
+                     end
+        @attribute_handler.process_attributes(node, output,
+                                              omitted_ancestors,
+                                              fixed_base: fixed_base)
       end
 
       def process_text_node(node, output)
