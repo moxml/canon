@@ -39,6 +39,7 @@ module Canon
       # --- Parsing ---
 
       def parse(xml_string, options = {})
+        Canon::Limits.check_xml_input!(xml_string, format: :xml)
         if XmlBackend.nokogiri?
           nokogiri_parse(xml_string, options)
         else
@@ -66,6 +67,7 @@ module Canon
       # >= 1.9.80 and nokogiri alike). Anything else re-raises:
       # malformed XML stays loud.
       def parse_with_html_fallback(xml_string, options = {})
+        Canon::Limits.check_xml_input!(xml_string, format: :xml)
         doc = moxml_context.parse(xml_string, options)
 
         # Engines differ in how strict:false treats malformed input —
@@ -77,17 +79,23 @@ module Canon
         if recorded.any?
           raise Moxml::ParseError, recorded.join("; ") unless html_shaped?(xml_string)
 
+          Canon::Limits.check_html_input!(xml_string, format: :html)
           return moxml_context.parse_html(xml_string)
         end
 
         doc
       rescue Moxml::ParseError
-        raise unless html_shaped?(xml_string)
+        unless html_shaped?(xml_string)
+          Canon::Limits.check_xml_depth_on_failure!(xml_string, format: :xml)
+          raise
+        end
 
+        Canon::Limits.check_html_input!(xml_string, format: :html)
         moxml_context.parse_html(xml_string)
       end
 
       def parse_fragment(xml_string)
+        Canon::Limits.check_xml_input!(xml_string, format: :xml)
         if XmlBackend.nokogiri?
           Nokogiri::XML.fragment(xml_string).children.to_a
         else
@@ -313,6 +321,9 @@ module Canon
 
       def nokogiri_parse(xml_string, options)
         doc = Nokogiri::XML.parse(xml_string)
+        doc.errors.each do |err|
+          Canon::Limits.raise_for_xml_engine_error!(err, :xml)
+        end
         doc = doc.remove_namespaces! if options[:remove_namespaces]
         doc
       end
@@ -327,6 +338,10 @@ module Canon
       def moxml_parse(xml_string, options)
         readonly = options.fetch(:readonly, true)
         moxml_context.parse(xml_string, readonly: readonly)
+      rescue Moxml::ParseError => e
+        Canon::Limits.raise_for_xml_entity_error!(e, :xml)
+        Canon::Limits.check_xml_depth_on_failure!(xml_string, format: :xml)
+        raise
       end
 
       def moxml_node_type(node)

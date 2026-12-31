@@ -425,6 +425,7 @@ module Canon
       config_key :max_file_size, type: :integer, default: 5_242_880
       config_key :max_node_count, type: :integer, default: 10_000
       config_key :max_diff_lines, type: :integer, default: 10_000
+      config_key :max_depth, type: :integer, default: 1_000
 
       # Pretty-printer keys are declared here so they participate in
       # +config_keys+ (for EnvSchema discovery and validation) even
@@ -477,6 +478,7 @@ module Canon
           max_file_size: max_file_size,
           max_node_count: max_node_count,
           max_diff_lines: max_diff_lines,
+          max_depth: max_depth,
           theme: theme,
         }
       end

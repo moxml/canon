@@ -34,6 +34,7 @@ module Canon
       # materialize-records fast path; the wrapper walk serves the
       # rare non-element top-level nodes (text, comments).
       def self.engine_fragment(html)
+        Canon::Limits.check_html_input!(html, format: :html)
         frag = Canon::XmlParsing.moxml_context.parse_html_fragment(html)
         root = Canon::Xml::Nodes::RootNode.new
         frag.children.each do |child|
@@ -47,6 +48,7 @@ module Canon
             end
           root.add_child(node) if node
         end
+        Canon::Limits.check_tree_node_count!(root, :html)
         root
       end
 
@@ -68,7 +70,10 @@ module Canon
 
       # Parse a full HTML document through the engine WHATWG lane.
       def self.engine_html_parse(html)
-        Canon::XmlParsing.moxml_context.parse_html(html)
+        Canon::Limits.check_html_input!(html, format: :html)
+        doc = Canon::XmlParsing.moxml_context.parse_html(html)
+        Canon::Limits.check_moxml_tree!(doc, :html)
+        doc
       end
 
       def self.strip_insignificant_whitespace!(node)

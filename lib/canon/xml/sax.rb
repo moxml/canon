@@ -50,6 +50,7 @@ module Canon
 
         # Drive `builder` with the runtime's SAX engine.
         def parse(xml_string, builder)
+          Canon::Limits.check_xml_input!(xml_string, format: :xml)
           xml_string = strip_bom(xml_string)
           if Canon::XmlParsing.moxml_adapter_name == :nokogiri
             NokogiriDriver.new(builder).parse(xml_string)

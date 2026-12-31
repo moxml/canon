@@ -1,0 +1,297 @@
+= Canonicalization hazard limits
+
+This document specifies canon's parse-hardening hazard limits
+(moxml/canon#449): every resource limit canon applies to untrusted
+input, the configuration knob behind it, the deterministic error
+taxonomy, and what the underlying engines guarantee. Reviewed against
+the implementation by `spec/canon/docs/hazard_limits_spec.rb` (the
+W6.3 review-gate pattern); the behavior itself is pinned by
+`spec/canon/hazard_audit_spec.rb`.
+
+== 1. Scope and threat model
+
+Canonicalization and comparison pipelines process attacker-controlled
+documents for signatures, digests, patch/merge and equivalence
+decisions. The hazard classes covered here are the known
+denial-of-service and memory-exhaustion shapes of those pipelines:
+
+* *Entity expansion* — XML internal entities nested so their
+  replacement text grows exponentially ("billion laughs"), including
+  entity references in attribute values.
+* *External entity retrieval (XXE)* — `SYSTEM`/`PUBLIC` entities and
+  external DTD subsets that would read local files or fetch remote
+  URLs.
+* *Nesting depth* — XML, HTML, JSON and YAML documents nested deeply
+  enough to exhaust parser stacks or trigger quadratic tree work.
+* *Alias expansion* — YAML anchors/aliases whose resolved object graph
+  is exponentially larger than the document text.
+* *Tree size* — documents (or YAML alias expansions) whose node count
+  drives quadratic diff/alignment work.
+* *Input bytes* — oversized documents held in memory.
+* *Diff output* — unbounded diff rendering.
+* *Poison-graph work* — RDFC-1.0 Hash N-Degree Quads permutations.
+* *Deep/binary items* — CBOR nesting and item counts.
+
+Remote context loading (JSON-LD `@context` SSRF / context injection)
+is not a hazard in canon: canon has no JSON-LD or remote-context
+loader, and `Canon::Rdfc` operates strictly on N-Quads input with a
+work budget (Section 6).
+
+== 2. The error taxonomy
+
+Every limit breach raises `Canon::SizeLimitExceededError` (a
+`Canon::Error`) with a `limit_type`:
+
+[cols="1,3"]
+|===
+| `limit_type` | Meaning
+| `:file_size` | Input bytes exceed `max_file_size`.
+| `:node_count` | Parsed tree/value nodes exceed `max_node_count`. For YAML the count is the alias-expanded count: every alias occurrence contributes its substituted nodes.
+| `:document_depth` | Element/container nesting exceeds `max_depth` (clamped by the engine's own parser cap where one is lower). `actual` may be `nil` when the engine detects the depth before canon can count it.
+| `:entity_expansion` | XML internal-entity expansion exceeds the expanded-byte budget (Section 4).
+| `:cbor_depth`, `:cbor_nodes` | CBOR nesting/item limits (`Canon::Cbor::MAX_DEPTH`, `Canon::Cbor::MAX_NODES`).
+| `:rdfc_quads`, `:rdfc_depth` | RDFC-1.0 quad count / Hash N-Degree Quads recursion limits.
+|===
+
+`SizeLimitExceededError` carries `actual` and `limit`. Malformed
+input keeps its existing parse error (`Canon::ValidationError` on the
+validator/formatter surfaces, engine parse errors where canon
+documents them); an engine nesting-depth failure is normalized to
+`SizeLimitExceededError` with `limit_type: :document_depth`, and an
+engine entity-amplification failure is normalized to
+`:entity_expansion`.
+
+Diff output past `max_diff_lines` is a truncation, not an exception:
+`Canon::DiffFormatter` emits `... Output truncated at N lines ...` plus
+the increase-limit hint (Section 7).
+
+== 3. Configuration knobs
+
+Limits live on the per-format `Canon::Config::DiffConfig`
+(`Canon::Config.instance.<format>.diff`), so every knob is readable
+from the global `CANON_<KEY>` environment variable and the
+format-specific `CANON_<FORMAT>_DIFF_<KEY>` variable, and writable
+programmatically. A value of zero or less disables the Canon-side
+check; engine parser caps are never disabled.
+
+[cols="1,1,2"]
+|===
+| Knob | Default | Environment variables
+| `max_file_size` | 5,242,880 bytes (5 MB) | `CANON_MAX_FILE_SIZE`, `CANON_<FORMAT>_DIFF_MAX_FILE_SIZE`
+| `max_node_count` | 10,000 | `CANON_MAX_NODE_COUNT`, `CANON_<FORMAT>_DIFF_MAX_NODE_COUNT`
+| `max_depth` | 1,000 | `CANON_MAX_DEPTH`, `CANON_<FORMAT>_DIFF_MAX_DEPTH`
+| `max_diff_lines` | 10,000 | `CANON_MAX_DIFF_LINES`, `CANON_<FORMAT>_DIFF_MAX_DIFF_LINES`
+|===
+
+`Canon::Limits` is the single home for the derived limits and
+constants: `Canon::Limits::MAX_DEPTH` (1,000),
+`Canon::Limits::XML_ENGINE_DEPTH` (256),
+`Canon::Limits::JSON_ENGINE_DEPTH` (999),
+`Canon::Limits::YAML_ENGINE_DEPTH` (1,000) and
+`Canon::Limits::MAX_ENTITY_AMPLIFICATION` (10). The effective depth
+limit is the configured `max_depth` clamped to the engine cap:
+
+* XML: `min(max_depth, 256)` — the XML DOM/SAX engines refuse
+  documents nested deeper than 256 without `XML_PARSE_HUGE`.
+* JSON: `min(max_depth, 999)` — the strict JSON engine refuses a
+  value enclosed by 1,000 containers; the streaming JSON writer's own
+  `Canon::Digest::JsonStream::MAX_DEPTH` is 1,000 and refuses the same
+  depth.
+* YAML: `min(max_depth, 1,000)` — both YAML engines refuse nesting
+  at 1,001 levels.
+* HTML: `max_depth` — the HTML engine has no depth cap; canon's
+  source-nesting scanner is the guard.
+
+Depth is counted in nested elements/containers, the root element or
+container being depth 1.
+
+== 4. XML: entities, DTD and external references
+
+* *External entities are never resolved.* The XML engines parse with
+  entity substitution off (`nonet`, no `noent`); `SYSTEM`/`PUBLIC`
+  entity references stay literal in the tree and are never fetched
+  from the filesystem or network. External DTD subsets are not
+  loaded.
+* *DTD ATTLIST defaults are off by default.* Default-attribute
+  materialization is an explicit opt-in (`dtdattr: true`, used by
+  Exclusive XML Canonicalization); canonicalization lanes that
+  require it still pass through the entity guard below.
+* *Internal entity expansion is bounded before the engine sees the
+  document.* When a document declares internal entities (`<!ENTITY`)
+  canon computes each entity's expanded size with memoization
+  (recursive declarations are rejected) and sums the expansion of
+  every reference in the document. Expansion is refused with
+  `SizeLimitExceededError` (`limit_type: :entity_expansion`) when the
+  expanded document bytes exceed either the format's `max_file_size`
+  or `Canon::Limits::MAX_ENTITY_AMPLIFICATION` (10) times the raw
+  input size. A bounded benign entity (for example one replacement
+  used a handful of times) passes.
+* *Engine guarantees.* The leptris DOM/SAX engines cap element
+  nesting at 256 and refuse entity amplification past their own
+  threshold; the Nokogiri engine uses libxml2's `Excessive depth`
+  and amplification guards. Canon normalizes both engine depth
+  failures to `:document_depth` and both engine amplification
+  failures to `:entity_expansion`, and rejects exponential expansion
+  before parsing.
+* `Canon::Xml::DataModel.from_xml`, `Canon::Xml::SaxBuilder.parse`,
+  `Canon::Xml::Sax.parse`, `Canon::Xml::C14n.canonicalize`,
+  `Canon::Xml::C14n.canonicalize_subset`,
+  `Canon::Xml::ExclusiveC14n.canonicalize`,
+  `Canon::PrettyPrinter::Xml#format`, the XML validators and the XML
+  patch lane (`Canon::Patch::Xml`) all apply the file-size, entity and
+  depth guards.
+
+== 5. YAML, JSON and HTML
+
+=== YAML anchor/alias bombs
+
+Both YAML engines resolve aliases to shared Ruby objects, so the
+parsed graph can be exponentially larger than the text when walked,
+sorted or dumped (a 300-byte document can expand to gigabytes).
+
+* The source is scanned for alias syntax (`*`); when present, the
+  loaded value is walked and every alias occurrence is counted
+  toward `max_node_count` and nesting depth (`max_depth`). The walk
+  raises as soon as either limit is crossed, so an exponential graph
+  is rejected in bounded time with `SizeLimitExceededError`
+  (`:node_count` or `:document_depth`).
+* The same walk guards `Canon::Formatters::YamlFormatter.sort_yaml_keys`,
+  which is the choke point for `Canon.format_yaml`, `Canon.digest_yaml`,
+  patch/merge rendering and the streaming YAML writer
+  (`Canon::Digest.digest_io(..., :yaml)`), so an alias bomb is
+  rejected on every YAML entry point including tree digests.
+* A cyclic YAML structure is caught by the depth limit.
+* Deep YAML nesting (past 1,000 levels) is reported as
+  `:document_depth`; on the Psych backend a parser `SystemStackError`
+  is normalized to the same error.
+
+=== JSON deep nesting
+
+`Canon::JsonParsing.parse` scans the text for container depth when the
+bracket count proves depth can exceed `min(max_depth, 999)`; brackets
+inside string literals are ignored. Violations raise
+`SizeLimitExceededError` (`:document_depth`) on every JSON entry point
+(`Canon.parse_json`, `Canon.format_json`, `Canon.digest_json`,
+comparison, patch and merge). The streaming JSON writer enforces the
+same 1,000-container guard with `Canon::ValidationError` from the
+streaming lane's syntax guard.
+
+=== HTML nesting and node limits
+
+The HTML engine has no nesting cap, so canon scans the source before
+parsing. Void elements (`br`, `img`, `meta`, ...), raw-text elements
+(`script`, `style`, `textarea`, `title`, ...) and optional-end
+elements (`p`, `li`, `td`, ...) do not count toward depth, so flat
+markup is not rejected; deeply nested containers (for example 1,000+
+`<div>`s) raise `SizeLimitExceededError` (`:document_depth`) before
+the engine builds the tree. Node count (`:node_count`) is enforced on
+`Canon.parse_html`, `Canon.format_html` and both comparison
+algorithms through `Canon::Html::DataModel` and the HTML validator.
+XHTML (XML) input additionally passes the XML entity and depth
+guards.
+
+== 6. Comparison, patch/merge and the binary lanes
+
+* *DOM and semantic comparison both enforce node counts.*
+  `Canon::Comparison.equivalent?` routes to the DOM or semantic
+  algorithm; the DOM algorithm checks `max_node_count` on the parsed Canon XML/HTML tree
+  and on parsed JSON/YAML values; the semantic algorithm's
+  `Canon::TreeDiff::TreeDiffIntegrator` reads the same configured
+  limit (default 10,000). Exceeding it raises
+  `SizeLimitExceededError` (`:node_count`) before the diff walk.
+  XML/HTML digest-certified equivalent pairs may skip tree
+  construction (O(n) digest) and therefore skip the node count.
+* *Patch and merge* load documents through the guarded JSON/YAML
+  formatters; the native merge lane (`Canon::Merge.merge`) applies the
+  byte, JSON depth and YAML alias guards before either engine runs.
+  The array-alignment budgets (`ARRAY_DIFF_CELL_BUDGET`,
+  `ARRAY_MERGE_CELL_BUDGET`) bound quadratic alignment.
+* *RDFC-1.0* (`Canon::Rdfc`) enforces `MAX_QUADS` (1,000,000,
+  `:rdfc_quads`), `MAX_RECURSION_DEPTH` (512, `:rdfc_depth`) and the
+  Hash N-Degree Quads work budget (`Canon::RdfcError`).
+* *CBOR* (`Canon::Cbor`) enforces `MAX_DEPTH` (128, `:cbor_depth`)
+  and `MAX_NODES` (1,000,000, `:cbor_nodes`) in both decoder and
+  encoder.
+
+== 7. Diff output (huge diffs)
+
+`max_diff_lines` (default 10,000) caps rendered diff lines in both
+`by_line` and `by_object` modes. Past the limit the output ends with
+`... Output truncated at N lines ...` and the
+`CANON_MAX_DIFF_LINES` hint; it is a truncation, not an exception.
+
+== 8. Streaming lanes and limits
+
+`Canon::Digest.digest_io`, `Canon::Digest.canonicalize_io`,
+`Canon::Digest.equivalent_io?` and `Canon::Digest.digest_tree` are
+constant-memory streaming APIs and deliberately do not apply
+`max_file_size` (nor a global tree file count / byte cap);
+`max_node_count` and `max_depth` therefore do not apply to a whole
+streamed document. What does apply per lane:
+
+* XML: the streaming SAX parser enforces its own element nesting cap
+  (`Canon::ValidationError: Element nesting too deep`) and rejects
+  DTD/entity input; no external entity is fetched.
+* JSON: the streaming writer refuses depth 1,000
+  (`Canon::ValidationError`, `JsonStream::MAX_DEPTH`).
+* YAML: aliases are expanded per item through
+  `Canon::Formatters::YamlFormatter.sort_yaml_keys`, so alias bombs
+  raise `SizeLimitExceededError` (`:node_count`).
+* Tree digest: each file rides the per-format streaming lane, so the
+  YAML alias guard, JSON depth guard and XML nesting guard apply. The
+  tree manifest holds one entry per regular file (no separate cap).
+
+For untrusted large inputs prefer the in-memory APIs (which enforce
+`max_file_size`) or enforce byte caps at the caller's I/O boundary.
+
+== 9. Per-entry-point enforcement matrix
+
+[cols="2,1,1,1,1"]
+|===
+| Entry point | Bytes | Depth | Nodes | Entities/aliases
+| XML format/parse/digest (`Canon.format_xml`, `Canon.parse_xml`, `Canon.digest_xml`, C14N, Exclusive C14N) | yes | yes | tree lanes only | yes
+| XML comparison (DOM + semantic) | yes | yes | yes | yes
+| JSON format/parse/digest (`Canon.format_json`, `Canon.parse_json`, `Canon.digest_json`) | yes | yes | format/comparison | n/a
+| YAML format/parse/digest (`Canon.format_yaml`, `Canon.parse_yaml`, `Canon.digest_yaml`) | yes | yes | format/comparison/aliases | yes (aliases)
+| HTML format/parse/digest (`Canon.format_html`, `Canon.parse_html`, `Canon.digest_html`) | yes | yes | yes | XHTML entity guard
+| `Canon::Patch`, `Canon::Merge` | yes | yes | via formatters | yes
+| `Canon::Cbor`, `Canon::Rdfc` | n/a | CBOR/RDFC constants | CBOR/RDFC constants | n/a
+| Streaming digest / tree digest | caller | engine caps | YAML aliases | no DTD support
+|===
+
+== 10. Recommended production settings
+
+For services that canonicalize or compare documents from untrusted
+callers:
+
+[source,bash]
+----
+# Byte cap: size the input to your legitimate maximum (5 MB default).
+export CANON_MAX_FILE_SIZE=5242880
+
+# Node cap: 10,000 is the default; raise only for trusted, known-large
+# document families (for example large SVG/XML rendering pipelines).
+export CANON_MAX_NODE_COUNT=10000
+
+# Nesting depth: 1,000 is the default ceiling; XML stays capped at 256
+# and JSON at 999 by their engines. Lower it for API payloads
+# (for example 64 for configuration/JSON APIs).
+export CANON_MAX_DEPTH=1000
+
+# Diff output cap: keep rendered diffs bounded in logs/UI.
+export CANON_MAX_DIFF_LINES=10000
+----
+
+* Reject oversized request bodies before calling canon (HTTP server
+  limit), and treat `Canon::SizeLimitExceededError` as a 4xx-class
+  input rejection, not a 500.
+* Prefer `Canon::Digest.digest_io`/`digest_tree` for hashing large
+  trusted files; enforce your own byte limit on the stream if the
+  source is untrusted.
+* Keep the default entity-amplification factor (10) and the XML
+  engine's nonet/no-entity-substitution behavior; never enable DTD
+  default attribute processing on untrusted XML except through the
+  Exclusive C14N lane.
+* Set `CANON_MAX_DEPTH` below the engine caps only when your schema
+  bounds nesting; the engines already refuse XML > 256, JSON > 999
+  and YAML > 1,000.

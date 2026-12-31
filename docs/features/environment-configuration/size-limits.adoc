@@ -10,7 +10,7 @@ nav_order: 1
 
 == Purpose
 
-Canon provides configurable size limits to prevent hangs or excessive resource usage when processing very large files. These limits apply uniformly across all interfaces (CLI, Ruby API, RSpec).
+Canon provides configurable size limits to prevent hangs or excessive resource usage when processing very large files. These limits apply uniformly across all interfaces (CLI, Ruby API, RSpec). Limit breaches raise `Canon::SizeLimitExceededError` with a `limit_type` (`:file_size`, `:node_count`, `:document_depth`, `:entity_expansion`); see link:../../_references/hazard-limits.adoc[Hazard limits] for the full parse-hardening audit (XML entity expansion, YAML alias bombs, HTML/JSON nesting depth, comparison guards and production settings).
 
 == Available limits
 
@@ -50,6 +50,22 @@ export CANON_XML_DIFF_MAX_NODE_COUNT=20000
 
 # Set globally (10,000 default)
 export CANON_MAX_NODE_COUNT=10000
+----
+
+=== Nesting depth limit
+
+Maximum element/container nesting depth before parsing is rejected.
+
+**Environment variable**: `CANON_MAX_DEPTH` or `CANON_{FORMAT}_DIFF_MAX_DEPTH`
+
+**Default**: 1,000 levels (clamped to the engine caps: XML 256, JSON 999, YAML 1,000)
+
+**When triggered**: Before/during parsing, when document nesting exceeds the effective limit
+
+[source,bash]
+----
+export CANON_MAX_DEPTH=1000
+export CANON_XML_DIFF_MAX_DEPTH=64
 ----
 
 === Diff output lines limit
@@ -133,43 +149,14 @@ WARNING: Disabling limits may cause Canon to hang or consume excessive memory on
 
 == Error messages
 
-When a limit is exceeded, Canon raises a clear error:
-
-=== File size exceeded
-
-[source]
-----
-Canon::ValidationError: File size exceeds maximum limit
-  Maximum: 5242880 bytes (5.0 MB)
-  Actual: 10485760 bytes (10.0 MB)
-
-  To increase this limit, set:
-    CANON_MAX_FILE_SIZE=10485760
-----
-
-=== Node count exceeded
-
-[source]
-----
-Canon::ValidationError: Node count exceeds maximum limit
-  Maximum: 10000 nodes
-  Actual: 25000 nodes
-
-  To increase this limit, set:
-    CANON_MAX_NODE_COUNT=25000
-----
-
-=== Diff lines exceeded
-
-[source]
-----
-Canon::DiffTruncationWarning: Diff output truncated
-  Maximum: 10000 lines
-  Actual: 15000 lines (truncated to 10000)
-
-  To increase this limit, set:
-    CANON_MAX_DIFF_LINES=15000
-----
+File size, node count, nesting depth and entity expansion breaches raise
+`Canon::SizeLimitExceededError` (`limit_type` `:file_size`,
+`:node_count`, `:document_depth`, `:entity_expansion`) with `actual`,
+`limit` and an increase-limit hint naming the environment variable.
+Diff output past `max_diff_lines` is truncated with a
+`... Output truncated at N lines ...` notice. See
+link:../../_references/hazard-limits.adoc[Hazard limits] for the
+complete taxonomy.
 
 == Programmatic configuration
 

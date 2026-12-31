@@ -36,16 +36,27 @@ module Canon
 
     def safe_load(yaml, permitted_classes: [Symbol, Date, Time],
                   aliases: true)
-      if YamlBackend.yeptris?
-        begin
-          ::Yeptris::YAML.load(yaml)
-        rescue ::Yeptris::ParseError => e
-          raise Psych::SyntaxError.new(nil, 0, 0, 0, e.message, "")
-        end
-      else
-        YAML.safe_load(yaml, permitted_classes: permitted_classes,
-                             aliases: aliases)
-      end
+      Canon::Limits.check_file_size!(yaml, :yaml)
+      value = if YamlBackend.yeptris?
+                begin
+                  ::Yeptris::YAML.load(yaml)
+                rescue ::Yeptris::ParseError => e
+                  Canon::Limits.raise_for_yaml_depth_error!(e, format: :yaml)
+                  raise Psych::SyntaxError.new(nil, 0, 0, 0, e.message, "")
+                end
+              else
+                begin
+                  YAML.safe_load(yaml, permitted_classes: permitted_classes,
+                                       aliases: aliases)
+                rescue Psych::SyntaxError => e
+                  Canon::Limits.raise_for_yaml_depth_error!(e, format: :yaml)
+                  raise
+                rescue SystemStackError => e
+                  Canon::Limits.raise_for_yaml_depth_error!(e, format: :yaml)
+                  raise
+                end
+              end
+      Canon::Limits.check_yaml_loaded!(yaml, value, format: :yaml)
     end
   end
 end

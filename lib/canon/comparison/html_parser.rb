@@ -30,6 +30,8 @@ module Canon
         def parse(content, format)
           return content unless content.is_a?(String)
 
+          Canon::Limits.check_html_input!(content, format: :html)
+
           # Normalize HTML to ensure consistent parsing by HTML4.fragment
           # The key issue is that HTML4.fragment treats newlines after </head>
           # differently than no newlines, causing inconsistent parsing

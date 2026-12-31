@@ -726,6 +726,22 @@ module Canon
           config&.xml&.diff&.max_diff_lines || 10_000 # rubocop:disable Style/SafeNavigationChainLength
         end
 
+        # Append the truncation notice when a line-oriented output buffer
+        # reaches max_diff_lines, keeping rendered diffs bounded.
+        def truncate_output_lines?(output)
+          max_lines = get_max_diff_lines
+          return false unless max_lines&.positive? && output.size >= max_lines
+
+          output << ""
+          output << colorize("... Output truncated at #{max_lines} lines ...",
+                             :yellow, :bold)
+          output << colorize(
+            "Increase limit via CANON_MAX_DIFF_LINES or config.diff.max_diff_lines",
+            :yellow,
+          )
+          true
+        end
+
         # Build set of children of matched parents
         #
         # @param matches [Array<Match>] Element matches

@@ -327,6 +327,7 @@ module Canon
               # Reflow summary: show collapsed formatting-only reflow
               output << format_reflow_summary(diff_line)
             end
+            break if truncate_output_lines?(output)
           end
 
           output.join("\n")
@@ -1004,6 +1005,7 @@ module Canon
                                                  new_highlighted)
               end
             end
+            break if truncate_output_lines?(output)
           end
 
           output.join("\n")

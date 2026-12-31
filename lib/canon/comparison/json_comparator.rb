@@ -68,13 +68,12 @@ module Canon
         private
 
         def parse_json(obj)
-          return obj unless obj.is_a?(String)
+          return Canon::Limits.check_value_node_count!(obj, :json) unless obj.is_a?(String)
 
-          begin
-            Canon::JsonParsing.parse(obj)
-          rescue ::Yeptris::JSON::ParseError
-            obj
-          end
+          value = Canon::JsonParsing.parse(obj)
+          Canon::Limits.check_value_node_count!(value, :json)
+        rescue ::Yeptris::JSON::ParseError
+          obj
         end
       end
     end

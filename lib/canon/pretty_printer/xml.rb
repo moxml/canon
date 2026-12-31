@@ -9,6 +9,7 @@ module Canon
       end
 
       def format(xml_string)
+        Canon::Limits.check_xml_input!(xml_string, format: :xml)
         # Output parity: pretty-printed bytes are canon's product. The
         # leptris serializer matches Nokogiri byte-for-byte for space
         # and tab indentation (moxml#153/#155/#156) and runs faster
@@ -27,6 +28,9 @@ module Canon
       def nokogiri_format(xml_string)
         Canon::NokogiriLoader.require!("Nokogiri-engine XML pretty-printing")
         doc = Nokogiri::XML(xml_string, &:noblanks)
+        doc.errors.each do |err|
+          Canon::Limits.raise_for_xml_engine_error!(err, :xml)
+        end
 
         # The loud/tolerant contract, Nokogiri-lane edition: the
         # non-strict parse recovers malformed input and records the

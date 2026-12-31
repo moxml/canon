@@ -191,6 +191,9 @@ $ canon help
   comparison
 * **link:docs/SEMANTIC_TREE_DIFF[Semantic tree diff algorithm]** - Comprehensive guide to semantic diff
 * **link:docs/ENV_CONFIG[Environment configuration]** - Configure via ENV variables including size limits
+* **link:docs/_references/hazard-limits.adoc[Hazard limits]** -
+  Parse-hardening byte, depth, node-count, entity-expansion and alias
+  limits: knobs, error taxonomy and production settings
 * **link:docs/DIFF_FORMATTING[Diff formatting]** - Customizing diff output
 * **link:docs/CHARACTER_VISUALIZATION[Character visualization]** -
   Whitespace and special characters
@@ -681,17 +684,27 @@ See link:docs/SEMANTIC_TREE_DIFF[Semantic tree diff algorithm] for comprehensive
 
 === Size limits for large files
 
-Canon provides configurable size limits to prevent hangs on pathologically large files:
+Canon provides configurable parse-hardening limits to prevent hangs and
+resource exhaustion on hostile or pathologically large files. Every
+limit breach raises `Canon::SizeLimitExceededError` with a deterministic
+`limit_type`:
 
-* **File size limit**: Default 5MB (configurable)
-* **Node count limit**: Default 10,000 nodes (configurable)
-* **Diff output limit**: Default 10,000 lines (configurable)
+* **File size limit**: Default 5MB (configurable; `:file_size`)
+* **Node count limit**: Default 10,000 nodes, including YAML alias
+  expansion (configurable; `:node_count`)
+* **Nesting depth limit**: Default 1,000 levels, clamped to the engine
+  caps (XML 256, JSON 999, YAML 1,000; configurable; `:document_depth`)
+* **Entity expansion limit**: XML internal entities bounded to 10x the
+  input bytes and `max_file_size` (`:entity_expansion`)
+* **Diff output limit**: Default 10,000 lines (configurable; truncated
+  with a notice, not an exception)
 
 [source,bash]
 ----
 # Configure via environment variables
 export CANON_MAX_FILE_SIZE=10485760      # 10MB
 export CANON_MAX_NODE_COUNT=50000        # 50,000 nodes
+export CANON_MAX_DEPTH=1000              # nesting depth limit
 export CANON_MAX_DIFF_LINES=20000        # 20,000 lines
 
 bundle exec rspec
@@ -702,10 +715,16 @@ bundle exec rspec
 # Or programmatically
 Canon::Config.instance.xml.diff.max_file_size = 10_485_760
 Canon::Config.instance.xml.diff.max_node_count = 50_000
+Canon::Config.instance.xml.diff.max_depth = 1_000
 Canon::Config.instance.xml.diff.max_diff_lines = 20_000
 ----
 
-See link:docs/ENV_CONFIG#size-limits[ENV_CONFIG] for details on size limit configuration.
+See link:docs/_references/hazard-limits.adoc[Hazard limits] for the
+complete hazard audit (entity expansion, deep nesting, YAML alias
+bombs, comparison guards, streaming lanes, CBOR/RDFC limits and
+recommended production settings) and
+link:docs/ENV_CONFIG#size-limits[ENV_CONFIG] for size limit
+configuration.
 
 === Smart diff output
 

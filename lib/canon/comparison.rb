@@ -417,6 +417,9 @@ module Canon
           end
         end
 
+        # Delegate parsing to comparators (reuses existing preprocessing).
+        doc1, doc2 = Pipeline.parse_pair(obj1, obj2, format1, match_opts_hash)
+
         # Normalize format for TreeDiff (html4/html5 -> html).
         tree_diff_format = normalize_format_for_tree_diff(format1)
 
@@ -433,9 +436,6 @@ module Canon
           )
           return native_equivalent unless native_equivalent.nil?
         end
-
-        # Delegate parsing to comparators (reuses existing preprocessing).
-        doc1, doc2 = Pipeline.parse_pair(obj1, obj2, format1, match_opts_hash)
 
         # Create TreeDiff integrator for the format.
         # CRITICAL: Use match_opts_hash (resolved options with profile)

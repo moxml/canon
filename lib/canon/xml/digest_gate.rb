@@ -78,6 +78,8 @@ module Canon
           return false
         end
 
+        Canon::Limits.check_xml_input!(xml1, format: :xml)
+        Canon::Limits.check_xml_input!(xml2, format: :xml)
         context = Canon::XmlParsing.moxml_context
         begin
           left = fingerprint(context, xml1)
@@ -105,6 +107,8 @@ module Canon
           return nil
         end
 
+        Canon::Limits.check_xml_input!(xml1, format: :xml)
+        Canon::Limits.check_xml_input!(xml2, format: :xml)
         context = Canon::XmlParsing.moxml_context
         begin
           left = fingerprint(context, xml1, clean: true)

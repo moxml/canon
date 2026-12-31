@@ -216,8 +216,10 @@ module Canon
       #
       # @return [Integer, nil] Max node count
       def get_max_node_count
-        # Get from options if provided, otherwise use default
-        @options[:max_node_count] || 100_000
+        # Explicit option wins; otherwise the configured format limit
+        # (the same knob the DOM algorithm enforces).
+        @options[:max_node_count] ||
+          Canon::Limits.max_node_count(@format) || 100_000
       end
     end
   end

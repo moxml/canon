@@ -10,6 +10,7 @@ module Canon
       # @param with_comments [Boolean] Include comments in canonical form
       # @return [String] Canonical form in UTF-8
       def self.canonicalize(xml, with_comments: false)
+        Canon::Limits.check_xml_input!(xml, format: :xml)
         if (native = native_canonicalize(xml, with_comments))
           return native
         end
@@ -181,6 +182,7 @@ module Canon
       # @param with_comments [Boolean] Include comments in canonical form
       # @return [String] Canonical form in UTF-8
       def self.canonicalize_subset(xml, xpath, with_comments: false)
+        Canon::Limits.check_xml_input!(xml, format: :xml)
         root_node = c14n_data_model(xml)
 
         # Evaluate XPath and mark the node-set (the C14N marking law:

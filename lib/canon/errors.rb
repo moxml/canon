@@ -64,7 +64,8 @@ module Canon
     # Initialize a new SizeLimitExceededError
     #
     # @param limit_type [Symbol] The type of limit exceeded (:file_size,
-    #   :node_count, :diff_lines, :cbor_depth, :cbor_nodes)
+    #   :node_count, :diff_lines, :document_depth, :entity_expansion,
+    #   :cbor_depth, :cbor_nodes, :rdfc_quads, :rdfc_depth)
     # @param actual [Integer] The actual size that exceeded the limit
     # @param limit [Integer] The configured limit
     def initialize(limit_type, actual, limit)
@@ -90,6 +91,18 @@ module Canon
       when :diff_lines
         "Diff output (#{actual} lines) exceeds limit (#{limit} lines). " \
         "Output truncated. Increase limit via CANON_MAX_DIFF_LINES or config.diff.max_diff_lines"
+      when :document_depth
+        detail = actual ? "Document nesting depth (#{actual})" : "Document nesting depth"
+        "#{detail} exceeds limit (#{limit}). " \
+          "Increase limit via CANON_MAX_DEPTH or config.diff.max_depth"
+      when :entity_expansion
+        if actual && limit
+          "XML entity expansion (#{actual} bytes) exceeds limit (#{limit} bytes). " \
+            "Increase limit via CANON_MAX_FILE_SIZE or config.diff.max_file_size"
+        else
+          "XML entity expansion exceeds the engine entity-amplification limit; " \
+            "reduce the internal-entity nesting"
+        end
       when :cbor_depth, :cbor_nodes
         "#{limit_type} (#{actual}) exceeds limit (#{limit})"
       when :rdfc_quads

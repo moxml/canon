@@ -47,6 +47,9 @@ module Canon
         # @return [Boolean, Array] true if equivalent, or array of diffs if
         #   verbose
         def equivalent?(n1, n2, opts = {}, child_opts = {})
+          Canon::Limits.check_xml_input!(n1, format: :xml) if n1.is_a?(String)
+          Canon::Limits.check_xml_input!(n2, format: :xml) if n2.is_a?(String)
+
           # FAST PATH: Object identity - same object is always equivalent
           if n1.equal?(n2)
             return build_trivial_equivalent_result(n1, n2, opts)

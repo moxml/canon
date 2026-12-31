@@ -2,6 +2,7 @@
 
 require "canon/version"
 require "canon/errors"
+require "canon/limits"
 require "canon/ractor_support"
 
 # The autoloads are declared before the requires below because

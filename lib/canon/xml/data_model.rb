@@ -7,6 +7,7 @@ module Canon
     class DataModel < Canon::DataModel
       def self.from_xml(xml_string, preserve_whitespace: false,
                         dtdattr: false)
+        Canon::Limits.check_xml_input!(xml_string, format: :xml)
         normalized_xml = normalize_encoding(xml_string)
 
         if Canon::XmlBackend.nokogiri?
@@ -123,6 +124,7 @@ module Canon
       def self.from_nokogiri_xml(xml_string, preserve_whitespace:,
                                  dtdattr: false)
         Canon::NokogiriLoader.require!("Nokogiri-engine XML parsing")
+        Canon::Limits.check_xml_input!(xml_string, format: :xml)
         doc = if dtdattr
                 Nokogiri::XML(xml_string) do |config|
                   config.nonet.dtdattr
@@ -130,9 +132,13 @@ module Canon
               else
                 Nokogiri::XML(xml_string, &:nonet)
               end
+        doc.errors.each do |err|
+          Canon::Limits.raise_for_xml_engine_error!(err, :xml)
+        end
         check_for_relative_namespace_uris(doc)
         result = build_from_nokogiri(doc,
                                      preserve_whitespace: preserve_whitespace)
+        Canon::Limits.check_tree_node_count!(result, :xml)
         errors = Array(doc.errors).map(&:to_s)
         result.parse_errors = errors if errors.any?
         result
@@ -246,6 +252,7 @@ inherited_namespaces: nil)
 
       def self.from_moxml_xml(xml_string, preserve_whitespace:,
                               dtdattr: false)
+        Canon::Limits.check_xml_input!(xml_string, format: :xml)
         # strict: false keeps the Nokogiri-engine contract — malformed
         # input yields a recovered document plus diagnostics instead of
         # an exception (moxml 0.5.15 defaults strict to true; issue
@@ -257,8 +264,12 @@ inherited_namespaces: nil)
                                                     strict: false,
                                                     dtdattr: dtdattr)
         result = build_from_moxml(doc, preserve_whitespace: preserve_whitespace)
+        Canon::Limits.check_tree_node_count!(result, :xml)
         records = Canon::XmlParsing.recover_records(doc)
-        result.parse_errors = records if records.any?
+        if records.any?
+          Canon::Limits.check_xml_depth_on_failure!(xml_string, format: :xml)
+          result.parse_errors = records
+        end
         # Canon owns this document's full lifecycle: the canon tree holds
         # no engine references once built, so release the native tree now
         # instead of waiting for the GC finalizer (moxml#134; no-op on
