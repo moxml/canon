@@ -25,6 +25,39 @@ module Canon
   #   Canon::Native.jcs_canonicalize(content)
   #   Canon::Native.equivalent(format, first, second, profile: "default")
   #   Canon::Native.diff(format, first, second, profile: "default")
+  #   Canon::Native.semantic_diff(format, first, second, profile: "default")
+  #   Canon::Native.semantic_diff_options(format, first, second, options)
+  #   Canon::Native.semantic_equivalent(format, first, second, profile: "default")
+  #   Canon::Native.patch_generate(format, first, second)
+  #   Canon::Native.patch_apply(format, target, patch)
+  #   Canon::Native.merge_patch(format, target, patch)
+  #   Canon::Native.merge_patch_generate(format, first, second)
+  #   Canon::Native.merge(format, base, ours, theirs)
+  #
+  # Semantic entry points return the semantic result decoded from
+  # canon-rs's JSON contract (String keys, the `JSON.parse` shape:
+  # `"format"`, `"algorithm"`, `"profile"`, `"equivalent"`, `"summary"`,
+  # `"differences"`, `"operations"`, `"statistics"`, `"matches"`,
+  # `"matcher"`). `semantic_diff_options` takes the options as a Hash
+  # (Symbol or String keys) or a JSON object string: `profile`,
+  # `similarity_threshold`, `hash_matching`, `similarity_matching`,
+  # `propagation`, `match_by` (a spec string, or `{ attribute: "id" }` /
+  # `{ key: "id" }`), `rename_detection`, `rename_threshold`,
+  # `move_matching`, `max_node_count`.
+  #
+  # Patch entry points follow canon-rs 0.1.9: `patch_generate` returns
+  # the RFC 6902 operations as an Array of String-keyed Hashes for JSON
+  # and YAML, and the RFC 5261 `<diff>` document text for XML;
+  # `patch_apply` and `merge_patch` take the patch document text and
+  # return the patched canonical form; `merge_patch_generate` returns
+  # the RFC 7396 merge patch value.
+  #
+  # `merge` is the structural three-way merge for JSON and YAML
+  # (XML/HTML raise Canon::Error): it returns a Symbol-keyed Hash
+  # `{ merged:, conflicts:, clean: }` where each conflict is a
+  # Symbol-keyed Hash `{ path:, base:, ours:, theirs:, reason: }` with
+  # `reason` one of `:value`, `:add_add`, `:modify_delete`,
+  # `:sequence_overlap`.
   module Native
     # Raised when the native extension was not built or cannot be loaded.
     class NotBuiltError < StandardError; end
@@ -102,6 +135,38 @@ module Canon
         end
 
         def diff(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def semantic_diff(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def semantic_diff_options(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def semantic_equivalent(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def patch_generate(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def patch_apply(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def merge_patch(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def merge_patch_generate(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def merge(*_args, **_kwargs)
           raise NotBuiltError, BUILD_HINT
         end
       end
