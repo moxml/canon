@@ -12,6 +12,9 @@ Key features:
 
 * **Format support**: XML, HTML, JSON, YAML
 * **Canonicalization**: W3C XML C14N 1.1, sorted JSON/YAML keys
+* **RDF dataset canonicalization (RDFC-1.0)**: strict N-Quads parsing,
+  deterministic blank node relabeling in canonical N-Quads, SHA-256 canonical
+  digest, dataset equivalence and statement-level diff
 * **Semantic comparison**: Compare meaning, not formatting — attributes by
   expanded name (namespace URI + local name), prefixes never affect results
 * **Multiple interfaces**: Ruby API, CLI, RSpec matchers
@@ -205,6 +208,8 @@ $ canon help
 * **link:docs/DIFF_ARCHITECTURE[Diff architecture]** - Technical pipeline
   details
 * **link:docs/COMPARE_PROFILE[CompareProfile architecture]** - Format-specific policies
+* **link:docs/_references/rdfc-10[RDF Dataset Canonicalization 1.0 (RDFC-1.0)]** -
+  N-Quads canonical form, SHA-256 digest, equivalence and diff
 
 == Features
 
@@ -249,6 +254,11 @@ valid UTF-8 text strings, tags preserved, and hazard limits of
 (1,000,000). See
 link:docs/_references/cbor-canonical-form.adoc[**the canonical CBOR
 form**] for the full specification.
+
+**RDF (N-Quads)**: W3C RDF Dataset Canonicalization 1.0 (RDFC-1.0) —
+deterministic blank node relabeling to canonical N-Quads, SHA-256 canonical
+digest, dataset equivalence and structured statement-level diff. See
+link:docs/_references/rdfc-10.adoc[RDFC-1.0].
 
 === Benchmarks
 

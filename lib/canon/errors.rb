@@ -92,6 +92,10 @@ module Canon
         "Output truncated. Increase limit via CANON_MAX_DIFF_LINES or config.diff.max_diff_lines"
       when :cbor_depth, :cbor_nodes
         "#{limit_type} (#{actual}) exceeds limit (#{limit})"
+      when :rdfc_quads
+        "N-Quads quad count (#{actual}) exceeds the RDFC-1.0 limit (#{limit})"
+      when :rdfc_depth
+        "Hash N-Degree Quads recursion depth (#{actual}) exceeds limit (#{limit})"
       else
         "Size limit exceeded: #{limit_type} (#{actual} > #{limit})"
       end
@@ -183,4 +187,27 @@ module Canon
       super("CBOR encode error: #{message}")
     end
   end
+
+  # Error raised when an N-Quads document is malformed on the RDFC-1.0
+  # lane: a violation of the strict RDF 1.1 N-Quads grammar. The message
+  # carries the 1-based `line` and `column` of the offending token
+  # ("line N, column M: ...").
+  class NQuadsParseError < Error
+    attr_reader :line, :column
+
+    # @param message [String] the full diagnostic message
+    # @param line [Integer, nil] 1-based line number
+    # @param column [Integer, nil] 1-based column number
+    def initialize(message, line: nil, column: nil)
+      @line = line
+      @column = column
+      super(message)
+    end
+  end
+
+  # Error raised when RDFC-1.0 canonicalization cannot complete for a
+  # well-formed N-Quads dataset: the Hash N-Degree Quads work budget
+  # (the dataset poisoning defense) is exhausted, or an unsupported
+  # hash algorithm is requested.
+  class RdfcError < Error; end
 end
