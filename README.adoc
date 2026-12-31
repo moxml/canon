@@ -189,6 +189,8 @@ $ canon help
 * **link:docs/CHARACTER_VISUALIZATION[Character visualization]** -
   Whitespace and special characters
 * **link:docs/INPUT_VALIDATION[Input validation]** - Error handling
+* **link:docs/_references/cbor-canonical-form.adoc[Canonical CBOR form]** -
+  RFC 8949 Section 4.2.1 deterministic encoding, digest and diff
 * **link:docs/features/regenerate-expected[Regenerating expected heredocs]** -
   `CANON_REGENERATE_EXPECTED=true` to rewrite failing `be_*_equivalent_to`
   heredocs in-place from the prettyprinted received value
@@ -217,6 +219,36 @@ and appropriate formatting rules.
 
 **JSON/YAML**: Alphabetically sorted keys at all levels with consistent
 formatting.
+
+=== Deterministic CBOR (RFC 8949 Section 4.2.1)
+
+CBOR is a binary format, so it is exposed through byte-slice functions
+rather than the formatter-backed `Format` surface:
+
+[source,ruby]
+----
+input = ["bf6346756ef563416d7421ff"].pack("H*")  # {_ "Fun": true, "Amt": -2}
+Canon.cbor_canonical_form(input).unpack1("H*")
+# => "a263416d74216346756ef5"
+Canon.cbor_canonical_digest(input)               # => SHA-256 hex of the canonical bytes
+Canon.cbor_equivalent?(input, Canon.cbor_canonical_form(input))  # => true
+Canon.cbor_diff(["01"].pack("H*"), ["f93c00"].pack("H*")).differences.first.kind
+# => :type_mismatch
+----
+
+Surface: `Canon::Cbor` (`canonical_form`, `canonical_digest`,
+`equivalent?`, `diff`, `parse`, `parse_strict`, `encode_deterministic`,
+the `Value` data model) and the top-level `Canon.cbor_canonical_form`,
+`Canon.cbor_canonical_digest`, `Canon.cbor_equivalent?` and
+`Canon.cbor_diff` wrappers. Rules: preferred argument serialization,
+definite lengths only, map keys sorted bytewise-lexicographically on
+their deterministic encodings (duplicate keys refused), the shortest
+float form (every NaN is the half-precision quiet NaN `f9 7e00`),
+valid UTF-8 text strings, tags preserved, and hazard limits of
+`Canon::Cbor::MAX_DEPTH` (128) and `Canon::Cbor::MAX_NODES`
+(1,000,000). See
+link:docs/_references/cbor-canonical-form.adoc[**the canonical CBOR
+form**] for the full specification.
 
 === Benchmarks
 

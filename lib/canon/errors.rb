@@ -64,7 +64,7 @@ module Canon
     # Initialize a new SizeLimitExceededError
     #
     # @param limit_type [Symbol] The type of limit exceeded (:file_size,
-    #   :node_count, :diff_lines)
+    #   :node_count, :diff_lines, :cbor_depth, :cbor_nodes)
     # @param actual [Integer] The actual size that exceeded the limit
     # @param limit [Integer] The configured limit
     def initialize(limit_type, actual, limit)
@@ -90,6 +90,8 @@ module Canon
       when :diff_lines
         "Diff output (#{actual} lines) exceeds limit (#{limit} lines). " \
         "Output truncated. Increase limit via CANON_MAX_DIFF_LINES or config.diff.max_diff_lines"
+      when :cbor_depth, :cbor_nodes
+        "#{limit_type} (#{actual}) exceeds limit (#{limit})"
       else
         "Size limit exceeded: #{limit_type} (#{actual} > #{limit})"
       end
@@ -139,4 +141,46 @@ module Canon
   # value (null is its delete operator), and a YAML mapping whose keys
   # share a pointer spelling has no unambiguous RFC 6901 form.
   class PatchUnrepresentableError < Error; end
+
+  # Base error class for the deterministic CBOR lane (RFC 8949
+  # Section 4.2.1, moxml/canon#445): malformed input, duplicate map
+  # keys, non-deterministic input and unencodable models. The CBOR
+  # hazard limits raise {SizeLimitExceededError} with limit_type
+  # :cbor_depth or :cbor_nodes.
+  class CborError < Error; end
+
+  # Error raised when CBOR input is malformed: a truncated item, invalid
+  # UTF-8 in a text string, reserved additional information, a reserved
+  # simple value, a break stop code outside an indefinite-length item,
+  # or trailing bytes.
+  class CborParseError < CborError
+    def initialize(message)
+      super("CBOR parse error: #{message}")
+    end
+  end
+
+  # Error raised when a CBOR map repeats a key: two keys encode to
+  # identical deterministic bytes.
+  class CborDuplicateKeyError < CborError
+    def initialize(key)
+      super("CBOR duplicate map key: #{key}")
+    end
+  end
+
+  # Error raised when CBOR input is valid CBOR but not deterministically
+  # encoded (indefinite-length item, non-preferred argument or
+  # floating-point encoding, or unsorted map keys).
+  class CborNotDeterministicError < CborError
+    def initialize(message)
+      super("CBOR not deterministically encoded: #{message}")
+    end
+  end
+
+  # Error raised when a CBOR value model cannot be deterministically
+  # encoded (a reserved simple value 24..=31).
+  class CborEncodeError < CborError
+    def initialize(message)
+      super("CBOR encode error: #{message}")
+    end
+  end
 end

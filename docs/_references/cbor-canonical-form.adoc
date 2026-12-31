@@ -1,0 +1,159 @@
+= The canonical CBOR form (RFC 8949 Section 4.2.1)
+
+This document specifies canon's deterministic CBOR API as shipped by
+`Canon::Cbor` (moxml/canon#445). It is the Ruby half of the
+cross-runtime CBOR lane (the canon-rs implementation defines the same
+bytes, errors and limits). Reviewed against the implementation by
+`spec/canon/docs/cbor_canonical_form_spec.rb` (the W6.3 review-gate
+pattern), with the RFC 8949 Appendix A vectors carried by
+`spec/canon/cbor_spec.rb`.
+
+== 1. Scope
+
+CBOR is a binary format, so it has no formatter-backed format name in
+`Canon::SUPPORTED_FORMATS`: the surface is the `Canon::Cbor` module and
+the byte-slice top-level wrappers `Canon.cbor_canonical_form`,
+`Canon.cbor_canonical_digest`, `Canon.cbor_equivalent?` and
+`Canon.cbor_diff`. Inputs and outputs are Strings of bytes (ASCII-8BIT):
+an input String in any encoding is read as bytes, and canonical output
+is a binary String.
+
+The canonical form is the RFC 8949 Section 4.2.1 "Core Deterministic
+Encoding Requirements" encoding: the byte serialization used by COSE
+signatures, CWT, WebAuthn attestation objects and IoT payloads. Two
+well-formed CBOR documents share one canonical form exactly when they
+have the same decoded data model.
+
+== 2. Deterministic encoding rules
+
+* *Preferred serialization* (`Canon::Cbor.encode_deterministic`):
+  arguments for integers, lengths in major types 2 through 5, and tags
+  use the shortest form — `0..=23` in the initial byte, then uint8 /
+  uint16 / uint32 / uint64 only when the value does not fit the shorter
+  form.
+* *Definite lengths only*: `Canon::Cbor.parse` accepts any well-formed
+  CBOR, including indefinite lengths, and `Canon::Cbor.canonical_form`
+  re-encodes it with definite lengths (a chunked string becomes one
+  definite-length string; an indefinite-length array or map is emitted
+  with its item count). `Canon::Cbor.parse_strict` refuses
+  indefinite-length input with `Canon::CborNotDeterministicError`.
+* *Map key order*: keys are sorted in the bytewise lexicographic order
+  of their deterministic encodings (not length-first): for example
+  `100` (`0x1864`) sorts before `-1` (`0x20`). Duplicate keys
+  (identical deterministic key bytes, including `0x01` vs `0x1801` and
+  any two NaN encodings) are refused with
+  `Canon::CborDuplicateKeyError`.
+* *Floating-point*: the shortest of binary16, binary32 and binary64
+  that preserves the value bit-for-bit — `0.0` is `f9 0000`, `-0.0` is
+  `f9 8000` (distinct values), infinities are half-precision, and
+  every NaN is the canonical half-precision quiet NaN `f9 7e00`.
+  `parse_strict` refuses a wider or non-canonical float encoding with
+  `Canon::CborNotDeterministicError`.
+* *Simple values*: `0..=19` in the initial byte (`0xe0..`),
+  `false`/`true`/`null`/`undefined` as `0xf4..0xf7`, `32..=255` as
+  `0xf8 <byte>`; the reserved range `24..=31` is refused with
+  `Canon::CborParseError` (and by the encoder with
+  `Canon::CborEncodeError`).
+* *Text strings* must be valid UTF-8; each chunk of an indefinite-length
+  text string is validated on its own.
+* *Tags* are preserved, with the shortest tag-number argument encoding
+  and deterministic encoding of the tagged content.
+* *Hazard limits*: nesting deeper than `Canon::Cbor::MAX_DEPTH` (128)
+  or documents with more than `Canon::Cbor::MAX_NODES` (1,000,000)
+  data items are refused with `Canon::SizeLimitExceededError` whose
+  `limit_type` is `:cbor_depth` or `:cbor_nodes` — both the decoder
+  and the encoder enforce them.
+
+== 3. Entry points
+
+`Canon::Cbor.canonical_form(input)` returns the RFC 8949 Section 4.2.1
+deterministic encoding of any well-formed CBOR input as binary bytes.
+`Canon::Cbor.canonical_digest(input, algorithm: "sha256")` returns the
+lowercase hex digest of the canonical bytes; the default is
+`Canon::Cbor::DEFAULT_ALGORITHM` (`"sha256"`), and any OpenSSL digest
+name is accepted.
+
+`Canon::Cbor.equivalent?(first, second)` is true when the two documents
+have the same canonical form. `Canon::Cbor.diff(first, second)` returns
+a structured `Canon::Cbor::DiffResult`. `Canon::Cbor.parse`,
+`Canon::Cbor.parse_strict` and `Canon::Cbor.encode_deterministic` are
+the decoder, the deterministic validator and the encoder.
+
+The top-level wrappers mirror the canon-rs crate root exports:
+`Canon.cbor_canonical_form(bytes)`,
+`Canon.cbor_canonical_digest(bytes, algorithm: "sha256")`,
+`Canon.cbor_equivalent?(first, second)` and
+`Canon.cbor_diff(first, second)`.
+
+[source,ruby]
+----
+input = ["bf6346756ef563416d7421ff"].pack("H*")  # {_ "Fun": true, "Amt": -2}
+Canon.cbor_canonical_form(input).unpack1("H*")
+# => "a263416d74216346756ef5"
+Canon.cbor_canonical_digest(input)               # => 64 hex digits
+Canon.cbor_equivalent?(input, Canon.cbor_canonical_form(input))  # => true
+----
+
+== 4. Data model
+
+`Canon::Cbor::Value` is the base class of the decoded data item model
+(RFC 8949 Section 3); every variant is an immutable value object and
+compares by its canonical data-model semantics (map key order is
+insignificant, all NaNs are equal, `-0.0` and `+0.0` are distinct, and
+integers and floating-point numbers are different types). The variants
+are `Canon::Cbor::UnsignedValue`, `Canon::Cbor::NegativeValue`,
+`Canon::Cbor::BytesValue`, `Canon::Cbor::TextValue`,
+`Canon::Cbor::ArrayValue`, `Canon::Cbor::MapValue`,
+`Canon::Cbor::TagValue`, `Canon::Cbor::BoolValue`,
+`Canon::Cbor::NullValue`, `Canon::Cbor::UndefinedValue`,
+`Canon::Cbor::SimpleValue` and `Canon::Cbor::FloatValue`; construct
+them through the `Canon::Cbor::Value` factories — `Value.unsigned`,
+`Value.negative`, `Value.bytes`, `Value.text`, `Value.array`,
+`Value.map`, `Value.tag`, `Value.boolean`, `Value.null`,
+`Value.undefined`, `Value.simple` and `Value.float`. `Value#to_s`
+renders the RFC 8949 Section 8 diagnostic notation, and `#type_name`
+returns the data-model type name used in diff messages.
+
+== 5. Equivalence and diff
+
+Equivalence and diff are defined over the decoded data model: maps
+compare key-order-insensitively by canonical key encoding, all NaNs are
+equal, `-0.0` and `+0.0` are distinct, integers and floating-point
+numbers are different types (so `1` and `1.0` are not equivalent), tags
+must match, and arrays are ordered.
+
+`Canon::Cbor::DiffResult#equivalent?` is true exactly when there are no
+differences (`#differences` is empty). Each `Canon::Cbor::Difference`
+carries `path`, `kind`, `message`, `value_a` and `value_b` (the RFC 8949
+Section 8 diagnostic notation of the differing item, when present). The
+kinds are `:missing_node` (present only in the first document),
+`:extra_node` (present only in the second), `:type_mismatch` (different
+CBOR data-model types) and `:value_mismatch` (same type, different
+value). Paths are `""` at the root, `/0` for an array index, `/key` for
+a text map key with RFC 6901 escaping (`~` as `~0`, `/` as `~1`), and
+`/<diagnostic>` for a map key of any other type.
+
+== 6. Errors
+
+`Canon::CborError` is the base class: `Canon::CborParseError` for
+malformed input, `Canon::CborDuplicateKeyError` for duplicate map keys,
+`Canon::CborNotDeterministicError` for valid CBOR that
+`Canon::Cbor.parse_strict` refuses as not deterministically encoded,
+and `Canon::CborEncodeError` for an unencodable model (a reserved
+simple value). The hazard limits raise `Canon::SizeLimitExceededError`
+not `Canon::CborError`. Error messages follow the canon-rs diagnostics
+(byte offsets in parse and strict-mode messages).
+
+== 7. Idempotence and vectors
+
+`Canon::Cbor.canonical_form(Canon::Cbor.canonical_form(x))` equals
+`Canon::Cbor.canonical_form(x)` for every valid CBOR `x`; the canonical
+output is itself deterministic, so `Canon::Cbor.parse_strict` accepts
+it and `Canon::Cbor.encode_deterministic` reproduces it byte-for-byte.
+The vector provenance matches canon-rs `tests/cbor.rs`: every Appendix A
+vector is taken verbatim from RFC 8949 Appendix A, "Examples of Encoded
+CBOR Data Items" (Table 6), the non-preferred float and
+indefinite-length normalization expectations follow RFC 8949
+Section 4.2.1, and the map-key ordering vector follows the example list
+in RFC 8949 Section 4.2.1. The exhaustive half-precision check covers
+all 65,536 binary16 bit patterns.
