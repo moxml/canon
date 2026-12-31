@@ -1,29 +1,60 @@
-= The JCS canonical profile (W6.1, RFC 8785)
+= The JCS canonical profile (W6.1, RFC 8785 / OSTERA TS 1000)
 
-This document specifies canon's JSON JCS canonical form as shipped
-by `Canon::Json::JCS`. Reviewed against the implementation by
-`spec/canon/docs/jcs_spec_review.rb` (the W6.3 review-gate
-pattern).
+This document specifies canon's JSON JCS canonical form as shipped by
+`Canon::Json::JCS` and `canon_rs::jcs_canonicalize`. Reviewed against
+the implementation by `spec/canon/docs/jcs_spec_review.rb` (the W6.3
+review-gate pattern) and gated by the dual conformance vector suite
+(`spec/fixtures/jcs_vectors/vectors.json`).
 
 == 1. Scope
 
-RFC 8785 — the I-JSON Canonicalization Scheme. Input must be I-JSON
-(RFC 7493): valid UTF-8 without lone surrogates, no duplicate
-object keys, numbers expressible as IEEE 754 doubles. Violations
-raise `Canon::Json::JCS::Error`.
+RFC 8785 — the I-JSON Canonicalization Scheme — and its successor
+OSTERA TS 1000 v1.0 (JSON Canonicalization Scheme (JCS)), which
+obsoletes RFC 8785. The canonicalization algorithm is unchanged between
+the two publications; OSTER TS 1000 adds the I-JSON input MUST
+(§6.1), an explicit duplicate-property-name error requirement (§6.2),
+errata ID 6292, and normative negative-zero text (§8.1).
+
+Input must be I-JSON (RFC 7493): valid UTF-8 without lone surrogates, no
+duplicate object keys, numbers expressible as IEEE 754 doubles.
+Violations raise `Canon::Json::JCS::Error` (Rust: `Error::JsonParse`,
+`Error::JsonDuplicateKey`, `Error::JcsNonFiniteNumber`,
+`Error::JcsIntegerOutOfRange`).
+
+=== 1.1 OSTER TS 1000 status
+
+* *Document:* OSTERA TS 1000, version 1.0, Technical Specification,
+  "JSON Canonicalization Scheme (JCS)".
+* *Published:* 2026-12-30 per the OSTERA registry metadata
+  (`https://pub.ostera.org/jcs/metadata.yaml`) and the PDF cover. (The
+  moxml/canon#481 issue text cites 24 November 2026; the OSTERA registry
+  metadata, version page and PDF cover record the publication date as
+  2026-12-30.)
+* *Working group:* JSON Signature Scheme (JSS); authors Anders Rundgren,
+  Bret Jordan, Samuel Erdtman.
+* *Status:* obsoletes RFC 8785. The canonicalization rules (ECMAScript
+  primitive serialization, UTF-16 code-unit key sort, UTF-8 output) are
+  unchanged, so every RFC 8785 vector applies to both documents.
+* *Sources:* `https://pub.ostera.org/jcs/v1.0/` and the authoritative
+  PDF `OSTERA-TS-1000-2026-JCS-v1.0-en.pdf`, whose SHA-512 matches the
+  published `SHA512SUMS`:
+  `ff1fca38a8ee7e61dbc625e9982ceb13b157671844a71d743125391c558041998ce77933df01037c1421bc39448a098e9cc141bbae689635378b866a16adcfb1`.
 
 == 2. The canonical laws
 
-* *Strings* (`escape_string`): RFC 8785 §3.2.2.2 — the
-  JSON.stringify escaping set: short forms for `\b \t \n \f \r`
-  (the SHORT_ESCAPES table), two-hex lowercase `\u00xx` for the
-  remaining C0 controls, `\"` and `\\`; every other code point
-  emits verbatim as UTF-8 (DEL U+007F is NOT escaped).
+* *Strings* (`escape_string`): RFC 8785 §3.2.2.2 / OSTERA TS 1000
+  §6.2.2.2 — the JSON.stringify escaping set: short forms for
+  `\b \t \n \f \r` (the SHORT_ESCAPES table), two-hex lowercase
+  `\u00xx` for the remaining C0 controls, `\"` and `\\`; every other
+  code point emits verbatim as UTF-8 (DEL U+007F is NOT escaped).
 
 * *Numbers* (`es6_number`): ECMAScript `Number::toString`
   serialization — the shortest round-tripping decimal, fixed
-  notation inside [1e-6, 1e21), exponential outside; integers
-  via `ijson_integer` (the I-JSON 2^53 range).
+  notation inside [1e-6, 1e21), exponential outside; exact ties at 16
+  and 17 significant digits resolve to the even final digit (OSTERA
+  Annex A / RFC 8785 Appendix B `43143ff3c1cb0959` =
+  `1424953923781206.2`); integers via `ijson_integer` (the I-JSON 2^53
+  range). `-0` serializes as `0`.
 
 * *Object keys* (`write_object`): sorted by their
   UTF-16 code units (`utf16_code_units` — the RFC's sort is over
@@ -39,15 +70,106 @@ raise `Canon::Json::JCS::Error`.
 == 3. Entry points
 
 `canonicalize(json)` accepts a JSON string (parsed through
-`Canon::JsonParsing.parse` — yeptris' strict JSON surface) or an
-already-parsed Ruby graph; `serialize(value)`
-skips the parse. The canonical form is byte-stable across
-platforms and suitable for hashing and signing.
+`Canon::JsonParsing.parse` — yeptris' strict JSON surface, with
+duplicate-key refusal) or an already-parsed Ruby graph; `serialize(value)`
+skips the parse. Rust exposes the same split as `jcs_canonicalize(&str)`
+and `jcs_serialize(&JsonValue)`. The canonical form is byte-stable
+across platforms and suitable for hashing and signing.
 
-== 4. Fixed point and parity
+== 4. Non-I-JSON refusal rules
 
-JCS output re-parses to the same graph, and the form is a fixed
-point. The phase 02 property suite (JSON/YAML equivalence legs)
-and the diff-display corpus pin the behavior; the JCS spec
-vectors (RFC 8785 §3.2.3 examples) pin the number and sorting
-laws.
+Strict refusal per RFC 8785 §3.1 / OSTERA TS 1000 §6.1 applies to every
+non-I-JSON input, with the single normalization exception `-0` → `0`.
+
+[cols="2,2,2,4",options="header"]
+|===
+| Input | Ruby (`Canon::Json::JCS`) | Rust (`canon_rs`) | Rule
+| Duplicate object property names (compared after unescaping) | `Error` | `Error::JsonDuplicateKey` | OSTERA TS 1000 §6.2; RFC 7493 §2.2
+| Unpaired surrogate escapes in strings or keys | `Error` | `Error::JsonParse` | RFC 8785 §3.2.2.2 Note; OSTERA TS 1000 §6.2.2.2
+| NaN or ±Infinity (overflowing literal) | `Error` | `Error::JcsNonFiniteNumber` | RFC 8785 §3.2.2.3 Note; OSTERA TS 1000 §6.2.2.3
+| Exact integers outside ±2^53 as JSON integer text | `Error` | `Error::JcsIntegerOutOfRange` | RFC 7493 §2.2; RFC 8785 §3.1; OSTERA TS 1000 §6.1
+| Invalid UTF-8 bytes | `Error` | `&str` boundary (valid UTF-8 by construction) | RFC 7493; OSTERA TS 1000 §6.1, §6.2.4
+| `-0` (integer, float or exponent form) | normalizes to `0` | normalizes to `0` | OSTERA TS 1000 §8.1: the Canonicalizer serializes `-0` as `0`; rejecting negative-zero input is a JCS Application `SHOULD` for signature verification, not a Canonicalizer rule
+|===
+
+`serialize(value)` refuses non-finite Ruby floats and integers outside
+±2^53 with `Canon::Json::JCS::Error`; `jcs_serialize` refuses
+`JsonNumber::Float(NaN | ±Infinity)` with `Error::JcsNonFiniteNumber`
+and `JsonNumber::Int` beyond ±2^53 with `Error::JcsIntegerOutOfRange`.
+Ruby's engine parse-level refusals (lone surrogates, malformed text) are
+wrapped into `Canon::Json::JCS::Error`, so every refusal uses one
+documented class. The Rust core takes `&str`, so invalid UTF-8 cannot
+cross its API boundary; byte-oriented bindings (canon-py `bytes`, Ruby
+`String`) refuse the bytes in JCS. Because `jcs_canonicalize` is the
+shared core of the canon-py and canon-ts bindings, the same bytes and
+refusals apply across runtimes once the bindings pin the release that
+carries this vector set.
+
+The Rust shortest-digit formatter originally broke the 17-digit
+ECMA-262 tie upward (`1424953923781206.3`); it now follows the
+nearest/ties-to-even rule (`1424953923781206.2`), matching V8, Ruby and
+the published Annex A table.
+
+=== 4.1 Strict integer-text re-parse nuance
+
+OSTERA Annex A serializes some doubles to integer-shaped decimal text
+beyond ±2^53 (`4430000000000000` → `295147905179352830000`, and the two
+`999999999999999?00000` rows). As IEEE 754 double values those rows
+canonicalize; re-parsed as JSON *integer text* they hit the strict
+integer rule above and are refused. Consequently `JCS(JCS(x)) = JCS(x)`
+holds for every vector except the five whose canonical output contains
+such an integer literal (`annex-two-pow-68`,
+`annex-999999999999999700000`, `annex-999999999999999900000`,
+`exponent-threshold-1e20-fixed`, `number-ecmascript-array`). ECMAScript
+`JSON.parse` reads those texts as doubles and round-trips them; canon
+Ruby and Rust both refuse the integer text by policy, keeping the
+runtimes byte-identical. The IEEE 754 bit-pattern vectors are the
+canonical input shape for these values.
+
+== 5. Dual conformance vectors
+
+The shared fixture `spec/fixtures/jcs_vectors/vectors.json` (byte-identical
+to canon-rs `tests/fixtures/jcs_vectors/vectors.json`, with
+`PROVENANCE.txt` alongside each copy) holds 80 cases:
+
+[cols="3,4,1,4",options="header"]
+|===
+| Group | Source | Cases | Notes
+| Worked example | RFC 8785 §3.2.2–3.2.4; OSTERA TS 1000 v1.0 §6.2.2–6.2.4 (Codes 6.1, 6.3, 6.7) | 1 | `expected_hex` is the published UTF-8 byte sequence (Code 6.7)
+| Property sorting | RFC 8785 §3.2.3; OSTERA §6.2.3 (Codes 6.5, 6.6) | 1 | Seven keys in UTF-16 code-unit order: U+000D < U+0031 < U+0080 < U+00F6 < U+20AC < U+D83D DE00 < U+FB33
+| Number serialization | RFC 8785 Appendix B Table 1; OSTERA TS 1000 Annex A Table I (identical 26 rows) | 24 | Finite IEEE 754 bit patterns (the two NaN/Infinity rows are refusal cases counted under Refusals); includes round-to-even `43143ff3c1cb0959` → `1424953923781206.2`
+| Annex C string subtypes | OSTERA TS 1000 Annex C (Codes C.1, C.2.3); RFC 8785 Appendix E | 1 | Subtype strings preserved verbatim (`"055"`, timestamp)
+| Appendix 4 address | OSTERA Appendix 4 (Code App4.1); RFC 8785 Appendix C | 1 | Prose-stated order address, city, name, state, zip
+| ECMA-262 thresholds and powers of two | Rule-derived from ECMA-262 `Number::toString` | 20 | `1e-6`/`1e-7` and `1e20`/`1e21` boundaries, `-0` → `0`, integral doubles, ±2^53 boundary, 16/17-digit ties, binade-boundary rounding interval
+| UTF-16 key ordering | Rule-derived from RFC 8785 §3.2.3 / OSTERA §6.2.3 | 5 | Empty-key prefix order, astral-vs-BMP pairs, shorter-prefix-first, mixed D7FF/D800/D83D/DBFF/E000/FFFD boundaries
+| String escaping | Rule-derived from RFC 8785 §3.2.2.2 / OSTERA §6.2.2.2 | 2 | Full `JSON.stringify` escape set (`SHORT_ESCAPES`, lowercase C0 hex, verbatim DEL/U+0080/€) and an accepted surrogate pair
+| Refusals | Rule-derived from RFC 7493, RFC 8785 §3.1, OSTERA §6.1 | 25 | `duplicate_key` (5), `lone_surrogate` (5), `non_finite` (6), `integer_out_of_range` (3), `invalid_utf8` (6 bytes)
+|===
+
+Total: 80 cases = 25 JSON-text canonicalize, 30 IEEE 754 double
+serialization, 15 JSON-text refusals, 4 non-finite bit-pattern
+refusals and 6 invalid UTF-8 byte inputs. Expected values are the
+published spec values where a table exists; rule-derived cases were
+cross-verified against V8 (Node.js `JSON.stringify` + `Array#sort`) and
+both canon implementations — see `PROVENANCE.txt`.
+
+Ruby runs the suite in `spec/canon/json/jcs_vectors_spec.rb`; Rust runs
+the same file in `tests/jcs_vectors.rs`; canon-rs's cross-runtime
+identity script (`scripts/cross_runtime_identity.rb`) replays the fixture
+against the Ruby implementation (the released gem and this repository's
+`ruby -Ilib`). The shared identity corpus
+(`tests/fixtures/conformance.json`) does not yet carry a `jcs_vectors`
+section: that step waits for the next canon and canon-rs releases (the
+released canon 0.3.154 predates the Ruby refusal-class alignment, and
+canon-rs 0.1.11 predates the number tie fix) and for the
+canon-py/canon-ts pins to advance; the dedicated fixture is the
+authoritative vector set until then.
+
+== 6. Fixed point and parity
+
+JCS output re-parses to the same graph, and the form is a fixed point
+for every vector except the strict integer-text re-parse rows described
+in §4.1. The existing phase 02 property suite (JSON/YAML equivalence
+legs), the cyberphone `testdata` corpus
+(`spec/fixtures/corpora/json-csc/`, moxml/canon#434) and the diff-display
+corpus pin the behavior alongside the dual conformance vectors.

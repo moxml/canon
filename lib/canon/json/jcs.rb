@@ -48,9 +48,7 @@ module Canon
       def parse_document(json)
         Canon::JsonParsing.parse(json, strict_duplicate_keys: true)
       rescue ::Yeptris::JSON::ParseError => e
-        raise Error, e.message if e.message.include?("duplicate key")
-
-        raise
+        raise Error, e.message
       end
 
       def serialize(value)
@@ -216,9 +214,9 @@ module Canon
       # sort after U+E000..U+FFFF in UTF-16 order).
       def utf16_code_units(string)
         string.encode("UTF-16LE").unpack("v*")
-      rescue Encoding::UndefinedConversionError
+      rescue Encoding::UndefinedConversionError, Encoding::InvalidByteSequenceError
         raise Error,
-              "JCS keys must be valid UTF-16 (no lone surrogates): " \
+              "JCS keys must be valid Unicode (UTF-8, no lone surrogates): " \
               "#{string.inspect}"
       end
     end
