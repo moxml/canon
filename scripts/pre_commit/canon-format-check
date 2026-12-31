@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# canon-format-check: fail when XML, JSON or YAML files are not in canon's
+# canonical form (moxml/canon#483). Set CANON_BIN to point at a canon
+# executable other than the one on PATH.
+set -euo pipefail
+
+CANON_BIN="${CANON_BIN:-canon}"
+status=0
+tmp=""
+cleanup() {
+  if [ -n "$tmp" ]; then rm -f "$tmp"; fi
+}
+trap cleanup EXIT
+
+if [ "$#" -eq 0 ]; then
+  exit 0
+fi
+
+for file in "$@"; do
+  if [ ! -f "$file" ]; then
+    continue
+  fi
+  tmp="$(mktemp)"
+  if ! "$CANON_BIN" format --mode c14n --output "$tmp" "$file" >/dev/null; then
+    echo "canon-format-check: failed to canonicalize $file" >&2
+    status=1
+    rm -f "$tmp"
+    tmp=""
+    continue
+  fi
+  if ! cmp -s "$tmp" "$file"; then
+    echo "canon-format-check: $file is not in canonical form" >&2
+    echo "  run: canon format --mode c14n --output $file $file" >&2
+    status=1
+  fi
+  rm -f "$tmp"
+  tmp=""
+done
+
+exit "$status"

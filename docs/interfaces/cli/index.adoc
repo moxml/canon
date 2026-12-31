@@ -39,6 +39,8 @@ shell. It provides these commands:
 * `canon version` - Print the Canon and engine versions (`canon --version`,
   `canon -V`)
 
+* `canon serve` - Start the HTTP API service (see link:../http-api/[HTTP API])
+
 All commands share one exit-status contract (see <<exit-codes>>): `0`
 success, `1` the command's negative result (differences, conflicts,
 non-canonical input, digest mismatch), `2` error.

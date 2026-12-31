@@ -29,6 +29,7 @@ module Canon
   autoload :Profiles, "canon/profiles"
   autoload :Rdfc, "canon/rdfc"
   autoload :Redline, "canon/redline"
+  autoload :Server, "canon/server"
   autoload :Toml, "canon/toml"
   autoload :Xmldsig, "canon/xmldsig"
 

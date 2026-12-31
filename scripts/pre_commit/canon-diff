@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# canon-diff: fail when two documents are not semantically equivalent
+# (moxml/canon#483).
+#
+# Usage: canon-diff [OPTIONS] EXPECTED ACTUAL
+#
+# Options are passed through to `canon diff` (for example
+# --match-profile spec_friendly or --format xml). Set CANON_BIN to
+# point at a canon executable other than the one on PATH.
+set -euo pipefail
+
+CANON_BIN="${CANON_BIN:-canon}"
+if [ "$#" -lt 2 ]; then
+  echo "usage: canon-diff [canon diff options] EXPECTED ACTUAL" >&2
+  exit 2
+fi
+exec "$CANON_BIN" diff --no-color "$@"

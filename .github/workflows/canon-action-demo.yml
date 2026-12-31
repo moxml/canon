@@ -1,0 +1,64 @@
+# Demonstrates the in-repo composite GitHub Action
+# (.github/actions/canon, moxml/canon#483) against the example fixtures
+# under examples/ci. The local gem is built and installed, and the
+# action runs with install: false so the workflow exercises the code at
+# the checked-out revision rather than the latest rubygems release.
+
+name: canon-action-demo
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  demo:
+    name: Composite action demo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      - name: Build and install the local canon gem
+        run: |
+          gem build canon.gemspec
+          gem install --local canon-*.gem --no-document
+
+      - name: canon diff (equivalent fixtures, JSON report)
+        uses: ./.github/actions/canon
+        with:
+          command: diff
+          base: examples/ci/expected.xml
+          ours: examples/ci/actual.xml
+          profile: spec_friendly
+          output-format: json
+          install: 'false'
+
+      - name: canon merge (clean merge, SARIF report)
+        uses: ./.github/actions/canon
+        with:
+          command: merge
+          base: examples/ci/base.json
+          ours: examples/ci/ours.json
+          theirs: examples/ci/theirs.json
+          output-format: sarif
+          install: 'false'
+
+      - name: canon digest (JSON report)
+        uses: ./.github/actions/canon
+        with:
+          command: digest
+          paths: examples/ci/expected.xml
+          output-format: json
+          install: 'false'

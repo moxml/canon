@@ -10,7 +10,7 @@ Learn how to use Canon through different interfaces.
 
 == Overview
 
-Canon provides three main interfaces for different use cases:
+Canon provides four main interfaces for different use cases:
 
 link:ruby-api/[**Ruby API**]::
 Integrate Canon into Ruby applications for programmatic formatting and comparison.
@@ -20,6 +20,10 @@ Use Canon from the terminal for one-off tasks and shell scripting.
 
 link:rspec/[**RSpec Matchers**]::
 Test XML, JSON, and YAML generation with semantic matchers.
+
+link:http-api/[**HTTP API**]::
+Run `canon serve` for a JSON-over-HTTP service covering canonicalize,
+digest, diff, merge and patch.
 
 == Choosing an Interface
 
@@ -40,6 +44,11 @@ Test XML, JSON, and YAML generation with semantic matchers.
 * Validating generated output
 * TDD/BDD workflows
 * Continuous integration
+
+**Use HTTP API when**::
+* Services or container deployments need canon operations over HTTP
+* A CI job or non-Ruby tool needs JSON responses
+* Requests must be size- and time-limited at the process boundary
 
 == Common Patterns Across Interfaces
 

@@ -1,0 +1,35 @@
+# pre-commit hooks for canon (moxml/canon#483).
+# Usage:
+#   - repo: https://github.com/moxml/canon
+#     rev: <release tag>
+#     hooks:
+#       - id: canon-format-check
+#       - id: canon-digest-check
+#       - id: canon-diff
+#         args: [--match-profile, spec_friendly, expected.xml, actual.xml]
+- id: canon-format-check
+  name: canon format check
+  description: >-
+    Fail when XML, JSON or YAML files are not in canon's canonical form.
+  entry: scripts/pre_commit/canon-format-check
+  language: script
+  files: \.(xml|json|ya?ml)$
+
+- id: canon-digest-check
+  name: canon digest check
+  description: >-
+    Verify the canonical digests of documents recorded in the
+    .canon-digests manifest.
+  entry: scripts/pre_commit/canon-digest-check
+  language: script
+  files: ^(\.canon-digests|.*\.(xml|json|ya?ml|html?))$
+
+- id: canon-diff
+  name: canon semantic diff
+  description: >-
+    Fail when two documents (configured with args: [EXPECTED, ACTUAL])
+    are not semantically equivalent.
+  entry: scripts/pre_commit/canon-diff
+  language: script
+  pass_filenames: false
+  require_serial: true
