@@ -12,6 +12,9 @@ Key features:
 
 * **Format support**: XML, HTML, JSON, YAML
 * **Canonicalization**: W3C XML C14N 1.1, sorted JSON/YAML keys
+* **JCS (JSON Canonicalization Scheme)**: RFC 8785 / OSTERA TS 1000 v1.0
+  canonical JSON (`Canon::Json::JCS`), gated by dual conformance vectors
+  (see `docs/_references/jcs-rfc8785.adoc`)
 * **RDF dataset canonicalization (RDFC-1.0)**: strict N-Quads parsing,
   deterministic blank node relabeling in canonical N-Quads, SHA-256 canonical
   digest, dataset equivalence and statement-level diff
@@ -257,7 +260,11 @@ proper handling of xml:base, xml:lang, xml:space, and xml:id attributes.
 and appropriate formatting rules.
 
 **JSON/YAML**: Alphabetically sorted keys at all levels with consistent
-formatting.
+formatting. JSON also has the JCS canonical form (RFC 8785 / OSTERA TS 1000
+v1.0) via `Canon::Json::JCS` — UTF-16 code-unit key sorting, ECMAScript
+`Number::toString` serialization, strict non-I-JSON refusal; the dual
+conformance vectors live in `spec/fixtures/jcs_vectors/` (provenance in
+`PROVENANCE.txt`).
 
 === Deterministic CBOR (RFC 8949 Section 4.2.1)
 
