@@ -18,6 +18,10 @@ Key features:
 * **Document packages (OOXML, ODF, EPUB)**: deterministic canonical package
   digest independent of ZIP order/timestamps/compression, and semantic
   part-level diff with added/removed/changed parts
+* **E-invoicing profiles (EN 16931)**: UBL 2.1 Invoice/CreditNote and
+  UN/CEFACT CII (and Factur-X XML) canonical form and digest, line-ID keyed
+  faceted comparison with monetary tolerance, and Schematron/XSD validation
+  hooks
 * **Semantic comparison**: Compare meaning, not formatting — attributes by
   expanded name (namespace URI + local name), prefixes never affect results
 * **Multiple interfaces**: Ruby API, CLI, RSpec matchers
@@ -202,6 +206,8 @@ $ canon help
   RFC 8949 Section 4.2.1 deterministic encoding, digest and diff
 * **link:docs/_references/package-formats.adoc[Document package formats]** -
   OOXML/ODF/EPUB canonical digest and semantic part comparison
+* **link:docs/_references/e-invoicing.adoc[E-invoicing profiles (EN 16931 / UBL / CII / Factur-X)]** -
+  canonical digests, faceted semantic compare and validation hooks
 * **link:docs/features/regenerate-expected[Regenerating expected heredocs]** -
   `CANON_REGENERATE_EXPECTED=true` to rewrite failing `be_*_equivalent_to`
   heredocs in-place from the prettyprinted received value
@@ -324,6 +330,31 @@ unsupported compression and zip-slip paths, and enforces part-count,
 uncompressed-size and compression-ratio bomb limits. See
 link:docs/_references/package-formats.adoc[**document package
 formats**] for the full specification.
+
+=== E-invoicing profiles (EN 16931 / UBL / CII / Factur-X)
+
+`Canon::Profiles::Einvoice` supplies deterministic canonical form and digest
+for UBL 2.1 Invoice/CreditNote and UN/CEFACT CII XML (including the XML part
+of Factur-X), line-ID keyed faceted invoice comparison with exact decimal
+tolerance, and Schematron (SVRL)/XSD validation-result ingestion plus
+external validator commands. See
+link:docs/_references/e-invoicing.adoc[**E-invoicing with canon**] for the
+profile contract, CLI recipes and the EN 16931 2017 → 2026 migration
+checklist.
+
+[source,ruby]
+----
+E = Canon::Profiles::Einvoice
+E.digest(xml, profile: :ubl_invoice)            # canonical digest
+E.compare(old_xml, new_xml, tolerance: "0.01")  # faceted diff
+E.validate(xml, schematron_result: svrl)        # validation report
+----
+
+[source,bash]
+----
+$ canon diff --format xml --profile ubl-invoice old.xml new.xml
+$ canon digest --format xml --profile cii invoice.xml
+----
 
 === Benchmarks
 

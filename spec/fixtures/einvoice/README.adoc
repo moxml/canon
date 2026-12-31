@@ -1,0 +1,33 @@
+# E-invoicing synthetic fixtures
+
+All documents in this directory are **synthetic**: the parties
+("Acme Example Supplies GmbH", "Buyer Example AG"), identifiers,
+addresses, bank/registration identifiers and monetary amounts are
+fictional and were written for the e-invoicing profile tests
+(`spec/canon/profiles/einvoice_spec.rb`,
+`spec/canon/profiles/einvoice/`, `spec/canon/profiles/einvoice_cli_spec.rb`
+and `spec/canon/docs/einvoicing_spec.rb`). No real invoice, personal
+data or production identifier is included.
+
+The documents are *valid-shaped* EN 16931 syntax examples (UBL 2.1
+Invoice/CreditNote and UN/CEFACT CII D16B); they are **not** claimed to
+pass the official EN 16931 XSD or Schematron rule sets (canon bundles no
+rule files — validation results are ingested from an external
+validator).
+
+| File | Purpose |
+| --- | --- |
+| `ubl-invoice.xml` | Canonical fixture baseline — UBL 2.1 Invoice with two lines |
+| `ubl-invoice-reformatted.xml` | Same content: reformatted, alternate prefixes, reordered declarations/attributes |
+| `ubl-invoice-changed.xml` | Line 1 quantity/amount changed, totals updated |
+| `ubl-invoice-line-swap.xml` | Line 2 removed, line 3 ("Freight") added, totals updated |
+| `ubl-invoice-tolerance.xml` | Totals differ by 0.01 EUR for tolerance tests |
+| `ubl-credit-note.xml` | UBL 2.1 CreditNote (profile `:ubl_credit_note`) |
+| `cii-invoice.xml` | Canonical fixture baseline — UN/CEFACT CII D16B invoice, two lines |
+| `cii-invoice-reformatted.xml` | Same content: reformatted, alternate prefixes, reordered declarations |
+| `cii-invoice-changed.xml` | Line 1 quantity/amount changed, totals updated |
+| `cii-facturx.xml` | CII with a Factur-X 1.0 `en16931` guideline URN |
+| `schematron-failed.svrl.xml` | SVRL result: one fatal, one warning assertion, one informational report |
+| `schematron-pass.svrl.xml` | SVRL result with no assertions |
+| `xsd-errors.json` | Structured XSD error result |
+| `xsd-errors.txt` | xmllint-style XSD error text |

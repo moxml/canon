@@ -128,6 +128,7 @@ Choose your interface:
 * link:features/patch/[Patch formats] - Standard edit scripts from a comparison
 * link:features/merge/[Structural merge] - Three-way merge over RFC 6901 pointers
 * link:features/explain/[Change explanations] - Deterministic change summaries and opt-in LLM provider
+* link:_references/e-invoicing[E-invoicing (EN 16931 / UBL / CII / Factur-X)] - Canonical digests, faceted semantic compare and validation hooks
 * link:features/configuration-profiles/[Configuration Profiles] - YAML presets with element-level whitespace control
 * link:understanding/architecture/#match-profiles[Match Profiles] - Pre-configured comparison strategies
 * link:features/diff-formatting/colors-and-symbols[Color-Coded Diffs] - Understanding diff output

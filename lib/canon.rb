@@ -22,6 +22,7 @@ module Canon
   autoload :Package, "canon/package"
   autoload :PackageError, "canon/package/errors"
   autoload :Patch, "canon/patch"
+  autoload :Profiles, "canon/profiles"
   autoload :Rdfc, "canon/rdfc"
   autoload :Redline, "canon/redline"
   autoload :Xmldsig, "canon/xmldsig"

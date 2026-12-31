@@ -1,0 +1,13 @@
+{
+  "valid": false,
+  "errors": [
+    {
+      "line": 12,
+      "message": "Element 'Invoice': Missing child element(s). Expected is ( cbc:ID )."
+    },
+    {
+      "line": 14,
+      "message": "Element 'ID': This element is not expected."
+    }
+  ]
+}

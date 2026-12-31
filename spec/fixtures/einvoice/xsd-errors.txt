@@ -1,0 +1,2 @@
+synthetic.xml:12: element Invoice: Schemas validity error : Element 'Invoice': Missing child element(s).
+synthetic.xml:14: element ID: Schemas validity error : Element 'ID': This element is not expected.

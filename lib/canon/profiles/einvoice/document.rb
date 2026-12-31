@@ -1,0 +1,131 @@
+# frozen_string_literal: true
+
+require "openssl"
+
+module Canon
+  module Profiles
+    module Einvoice
+      # A parsed EN 16931 invoice document: the raw XML, the Canon Xml
+      # document tree (whitespace preserved), the resolved concrete
+      # profile, and lazily extracted semantic facets.
+      #
+      # The Document is the object handed to validator callables passed
+      # to {Einvoice.validate}.
+      class Document
+        # @return [String] the source XML
+        attr_reader :xml
+
+        # @return [Canon::Xml::Nodes::RootNode] the document tree root
+        attr_reader :tree
+
+        # @return [Canon::Xml::Nodes::ElementNode] the document root element
+        attr_reader :root
+
+        # @return [Symbol] :ubl_invoice, :ubl_credit_note or :cii
+        attr_reader :profile
+
+        # Parses a well-formed XML invoice string and resolves its
+        # profile.
+        #
+        # @param xml [String] the invoice XML
+        # @param profile [Symbol, String] profile selector
+        # @return [Document]
+        # @raise [Canon::ValidationError] malformed XML
+        # @raise [UnsupportedProfileError, UnsupportedDocumentError,
+        #   ProfileMismatchError]
+        def self.parse(xml, profile: :auto)
+          tree = Einvoice.parse_tree(xml)
+          root = Einvoice.first_element(tree)
+          detected = Einvoice.profile_for_root(root)
+          resolved = Einvoice.resolve_profile(profile, detected, root)
+          new(xml: xml, tree: tree, root: root, profile: resolved)
+        end
+
+        def initialize(xml:, tree:, root:, profile:)
+          @xml = xml
+          @tree = tree
+          @root = root
+          @profile = profile
+          @facets = nil
+        end
+
+        # @return [Symbol] :ubl or :cii
+        def syntax
+          Einvoice.syntax_for(@profile)
+        end
+
+        # The extracted semantic facets:
+        #
+        #   {
+        #     header: { number:, type_code:, ... },
+        #     parties: { supplier: {...}, customer: {...} },
+        #     lines: [{ id:, quantity:, ... }, ...],
+        #     totals: { line_extension_amount:, ... }
+        #   }
+        #
+        # @return [Hash]
+        def facets
+          @facets ||= if syntax == :ubl
+                        Ubl.facets(@root, profile: @profile)
+                      else
+                        Cii.facets(@root)
+                      end
+        end
+
+        # The profile canonical form (see {Canonical}).
+        #
+        # @param with_comments [Boolean] keep comments (default false)
+        # @param prefixes [Hash, nil] canonical prefix overrides
+        # @return [String] deterministic UTF-8 canonical XML bytes
+        def canonical_form(with_comments: false, prefixes: nil)
+          Canonical.canonicalize(@tree, with_comments: with_comments,
+                                        prefixes: prefixes)
+        end
+
+        # The lowercase hex digest of the canonical form.
+        #
+        # @param algorithm [String, Symbol] any OpenSSL digest name
+        # @param with_comments [Boolean] keep comments (default false)
+        # @param prefixes [Hash, nil] canonical prefix overrides
+        # @return [String] hex digest
+        def digest(algorithm: DEFAULT_ALGORITHM, with_comments: false,
+                   prefixes: nil)
+          form = canonical_form(with_comments: with_comments,
+                                prefixes: prefixes)
+          Einvoice.hexdigest(algorithm, form)
+        end
+
+        # The Factur-X conformance level encoded in the guideline URN
+        # (minimum, basicwl, basic, en16931, extended), or nil.
+        def facturx_level
+          Einvoice.facturx_level(facets[:header][:customization_id])
+        end
+
+        # True when the guideline URN is a Factur-X (ZUGFeRD 2.x) URN.
+        def facturx?
+          !facturx_level.nil?
+        end
+
+        # Invoice metadata summary: profile, syntax, header identifiers
+        # and Factur-X detection.
+        #
+        # @return [Hash] symbol-keyed metadata
+        def metadata
+          header = facets[:header]
+          {
+            profile: @profile,
+            syntax: syntax,
+            number: header[:number],
+            type_code: header[:type_code],
+            issue_date: header[:issue_date],
+            currency: header[:currency],
+            customization_id: header[:customization_id],
+            profile_id: header[:profile_id],
+            facturx: facturx?,
+            facturx_level: facturx_level,
+          }
+        end
+      end
+    end
+  end
+end

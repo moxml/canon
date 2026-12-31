@@ -1,0 +1,131 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!-- Synthetic fixture variant: reformatted, alternate prefixes, declaration reordering, unused namespace. -->
+<r:CrossIndustryInvoice xmlns:d="urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100" xmlns:unused="urn:example:unused" xmlns:r="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100" xmlns:a="urn:un:cefact:names:standard:ReusableAggregateBusinessInformationEntity:100">
+  <r:ExchangedDocumentContext>
+    <a:BusinessProcessSpecifiedDocumentContextParameter>
+      <a:ID>urn:fdc:peppol.eu:2017:poacc:billing:01:1.0</a:ID>
+    </a:BusinessProcessSpecifiedDocumentContextParameter>
+    <a:GuidelineSpecifiedDocumentContextParameter>
+      <a:ID>urn:cen.eu:en16931:2017</a:ID>
+    </a:GuidelineSpecifiedDocumentContextParameter>
+  </r:ExchangedDocumentContext>
+  <r:ExchangedDocument>
+    <a:ID>CII-2027-0001</a:ID>
+    <a:TypeCode>380</a:TypeCode>
+    <a:IssueDateTime>
+      <d:DateTimeString format="102">20270115</d:DateTimeString>
+    </a:IssueDateTime>
+    <a:IncludedNote>
+      <a:Content>Synthetic test invoice.</a:Content>
+    </a:IncludedNote>
+  </r:ExchangedDocument>
+  <r:SupplyChainTradeTransaction>
+    <a:IncludedSupplyChainTradeLineItem>
+      <a:AssociatedDocumentLineDocument>
+        <a:LineID>1</a:LineID>
+      </a:AssociatedDocumentLineDocument>
+      <a:SpecifiedTradeProduct>
+        <a:SellerAssignedID>W-1</a:SellerAssignedID>
+        <a:Name>Widget</a:Name>
+        <a:Description>Example widget</a:Description>
+      </a:SpecifiedTradeProduct>
+      <a:SpecifiedLineTradeAgreement>
+        <a:NetPriceProductTradePrice>
+          <a:ChargeAmount>50.00</a:ChargeAmount>
+          <a:BasisQuantity unitCode="EA">1</a:BasisQuantity>
+        </a:NetPriceProductTradePrice>
+      </a:SpecifiedLineTradeAgreement>
+      <a:SpecifiedLineTradeDelivery>
+        <a:BilledQuantity unitCode="EA">2</a:BilledQuantity>
+      </a:SpecifiedLineTradeDelivery>
+      <a:SpecifiedLineTradeSettlement>
+        <a:ApplicableTradeTax>
+          <a:CategoryCode>S</a:CategoryCode>
+          <a:RateApplicablePercent>19</a:RateApplicablePercent>
+        </a:ApplicableTradeTax>
+        <a:SpecifiedTradeSettlementLineMonetarySummation>
+          <a:LineTotalAmount>100.00</a:LineTotalAmount>
+        </a:SpecifiedTradeSettlementLineMonetarySummation>
+      </a:SpecifiedLineTradeSettlement>
+    </a:IncludedSupplyChainTradeLineItem>
+    <a:IncludedSupplyChainTradeLineItem>
+      <a:AssociatedDocumentLineDocument>
+        <a:LineID>2</a:LineID>
+      </a:AssociatedDocumentLineDocument>
+      <a:SpecifiedTradeProduct>
+        <a:SellerAssignedID>S-2</a:SellerAssignedID>
+        <a:Name>Installation</a:Name>
+        <a:Description>Example installation service</a:Description>
+      </a:SpecifiedTradeProduct>
+      <a:SpecifiedLineTradeAgreement>
+        <a:NetPriceProductTradePrice>
+          <a:ChargeAmount>40.00</a:ChargeAmount>
+          <a:BasisQuantity unitCode="EA">1</a:BasisQuantity>
+        </a:NetPriceProductTradePrice>
+      </a:SpecifiedLineTradeAgreement>
+      <a:SpecifiedLineTradeDelivery>
+        <a:BilledQuantity unitCode="EA">1</a:BilledQuantity>
+      </a:SpecifiedLineTradeDelivery>
+      <a:SpecifiedLineTradeSettlement>
+        <a:ApplicableTradeTax>
+          <a:CategoryCode>S</a:CategoryCode>
+          <a:RateApplicablePercent>19</a:RateApplicablePercent>
+        </a:ApplicableTradeTax>
+        <a:SpecifiedTradeSettlementLineMonetarySummation>
+          <a:LineTotalAmount>40.00</a:LineTotalAmount>
+        </a:SpecifiedTradeSettlementLineMonetarySummation>
+      </a:SpecifiedLineTradeSettlement>
+    </a:IncludedSupplyChainTradeLineItem>
+    <a:ApplicableHeaderTradeAgreement>
+      <a:BuyerReference>PO-4711</a:BuyerReference>
+      <a:SellerTradeParty>
+        <a:ID>SUP-001</a:ID>
+        <a:Name>Acme Example Supplies GmbH</a:Name>
+        <a:SpecifiedLegalOrganization>
+          <a:ID>HRB 12345</a:ID>
+        </a:SpecifiedLegalOrganization>
+        <a:PostalTradeAddress>
+          <a:PostcodeCode>10115</a:PostcodeCode>
+          <a:LineOne>Example Street 1</a:LineOne>
+          <a:CityName>Exampletown</a:CityName>
+          <a:CountryID>DE</a:CountryID>
+        </a:PostalTradeAddress>
+        <a:URIUniversalCommunication>
+          <a:URIID schemeID="0088">4000001123452</a:URIID>
+        </a:URIUniversalCommunication>
+      </a:SellerTradeParty>
+      <a:BuyerTradeParty>
+        <a:ID>CUST-001</a:ID>
+        <a:Name>Buyer Example AG</a:Name>
+        <a:SpecifiedLegalOrganization>
+          <a:ID>HRB 67890</a:ID>
+        </a:SpecifiedLegalOrganization>
+        <a:PostalTradeAddress>
+          <a:PostcodeCode>20095</a:PostcodeCode>
+          <a:LineOne>Buyer Road 9</a:LineOne>
+          <a:CityName>Othertown</a:CityName>
+          <a:CountryID>DE</a:CountryID>
+        </a:PostalTradeAddress>
+        <a:URIUniversalCommunication>
+          <a:URIID schemeID="0088">4000001999999</a:URIID>
+        </a:URIUniversalCommunication>
+      </a:BuyerTradeParty>
+    </a:ApplicableHeaderTradeAgreement>
+    <a:ApplicableHeaderTradeDelivery/>
+    <a:ApplicableHeaderTradeSettlement>
+      <a:InvoiceCurrencyCode>EUR</a:InvoiceCurrencyCode>
+      <a:SpecifiedTradeSettlementHeaderMonetarySummation>
+        <a:LineTotalAmount>140.00</a:LineTotalAmount>
+        <a:TaxBasisTotalAmount>140.00</a:TaxBasisTotalAmount>
+        <a:TaxTotalAmount currencyID="EUR">26.60</a:TaxTotalAmount>
+        <a:GrandTotalAmount>166.60</a:GrandTotalAmount>
+        <a:DuePayableAmount>166.60</a:DuePayableAmount>
+      </a:SpecifiedTradeSettlementHeaderMonetarySummation>
+      <a:SpecifiedTradePaymentTerms>
+        <a:DueDateDateTime>
+          <d:DateTimeString format="102">20270214</d:DateTimeString>
+        </a:DueDateDateTime>
+      </a:SpecifiedTradePaymentTerms>
+    </a:ApplicableHeaderTradeSettlement>
+  </r:SupplyChainTradeTransaction>
+</r:CrossIndustryInvoice>
