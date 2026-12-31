@@ -85,6 +85,35 @@ RSpec.describe Canon::Commands::MergeCommand do
       expect(stdout).to eq("---\na: 9\nb: 8\n")
     end
 
+    it "merges XML files and exits 0" do
+      files = base_files("<doc><a>1</a><b>2</b></doc>",
+                         "<doc><a>10</a><b>2</b></doc>",
+                         "<doc><a>1</a><b>20</b></doc>", ".xml")
+      stdout, stderr, status = invoke(files)
+      expect(status).to eq(0)
+      expect(stderr).to eq("")
+      expect(stdout).to eq("<doc><a>10</a><b>20</b></doc>\n")
+    end
+
+    it "merges HTML files with conflicts, markers and exit 1" do
+      files = base_files('<p id="a">one</p>',
+                         '<p id="a">ours</p>',
+                         '<p id="a">theirs</p>', ".html")
+      stdout, stderr, status = invoke(files.merge(conflict_style: "markers"))
+      expect(status).to eq(1)
+      expect(stderr).to eq("Conflict at html/body/p/text()[1] (value)\n")
+      expect(stdout).to include("<<<<<<< ours \"html/body/p/text()[1]\" (value)\n")
+      expect(stdout).to include("<html><head></head><body><p id=\"a\">ours</p></body></html>")
+    end
+
+    it "honors --format xml for extensionless XML inputs" do
+      files = base_files("<doc><a>1</a></doc>", "<doc><a>2</a></doc>",
+                         "<doc><a>1</a></doc>", ".txt")
+      stdout, _stderr, status = invoke(files.merge(format: "xml"))
+      expect(status).to eq(0)
+      expect(stdout).to eq("<doc><a>2</a></doc>\n")
+    end
+
     it "emits the JSON report with --conflict-style json" do
       files = base_files('{"a":1,"b":2}', '{"a":9,"b":2}', '{"a":1,"b":8}')
       stdout, stderr, status = invoke(files.merge(conflict_style: "json"))
@@ -164,10 +193,10 @@ RSpec.describe Canon::Commands::MergeCommand do
     end
 
     it "aborts on an unsupported merge format" do
-      files = base_files("<r/>", "<r/>", "<r/>", ".xml")
-      _stdout, stderr, status = invoke(files)
+      files = base_files('{"a":1}', '{"a":2}', '{"a":3}')
+      _stdout, stderr, status = invoke(files.merge(format: "toml"))
       expect(status).to eq(1)
-      expect(stderr).to include("Unsupported merge format: xml")
+      expect(stderr).to include("Unsupported merge format: toml")
     end
 
     it "aborts when the format cannot be detected" do

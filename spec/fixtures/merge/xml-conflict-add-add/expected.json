@@ -1,0 +1,14 @@
+{
+  "format": "xml",
+  "clean": false,
+  "merged": "<doc><item xml:id=\"a\">1</item><item xml:id=\"b\">ours</item></doc>",
+  "conflicts": [
+    {
+      "path": "doc/item[2]",
+      "base": null,
+      "ours": "<item xml:id=\"b\">ours</item>",
+      "theirs": "<item xml:id=\"b\">theirs</item>",
+      "reason": "add_add"
+    }
+  ]
+}

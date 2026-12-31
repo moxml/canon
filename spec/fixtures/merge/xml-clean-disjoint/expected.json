@@ -1,0 +1,6 @@
+{
+  "format": "xml",
+  "clean": true,
+  "merged": "<doc><a>10</a><b>20</b></doc>",
+  "conflicts": []
+}

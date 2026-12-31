@@ -3,17 +3,21 @@
 require "date"
 
 module Canon
-  # Structural three-way merge (moxml/canon#442).
+  # Structural three-way merge (moxml/canon#442, moxml/canon#478).
   #
   # {Canon::Merge.merge} combines two divergent edits of a common base
-  # document at the data-model level, over RFC 6901 JSON Pointers — not
-  # textually, so reformatting, key reordering and other canonical-
-  # equivalent differences are never conflicts.
+  # document at the data-model level, over RFC 6901 JSON Pointers for
+  # JSON and YAML and over XPath/selector paths for XML and HTML — not
+  # textually, so reformatting, key reordering, attribute reordering and
+  # other canonical-equivalent differences are never conflicts.
   #
   # JSON and YAML are implemented over the same data model as the patch
-  # layer ({Canon::Patch}): a value's canonical form is the equality
-  # relation. XML and HTML have no merge in this slice: they are refused
-  # with a {Canon::Error} ("Unsupported merge format").
+  # layer ({Canon::Patch}). XML and HTML are implemented over the
+  # element/attribute/text tree model ({Canon::Merge::Markup}): elements
+  # align by an identity attribute (`xml:id` for XML, `id` for HTML, or
+  # a caller-supplied attribute), attributes merge as an expanded-name-
+  # keyed map, and output is the format's canonical form (C14N 1.1 with
+  # comments for XML, the HTML canonical form for HTML).
   #
   # == Semantics
   #
@@ -43,6 +47,12 @@ module Canon
   #   * every other differing edit on the same pointer is a `:value`
   #     conflict.
   #
+  # XML and HTML follow the same policy on the element tree: attributes
+  # merge as a map keyed by expanded name, element children align by an
+  # identity attribute with a positional fallback, and conflict paths
+  # are selector paths (`doc/item[2]/@status`, `doc/a/text()[1]`). See
+  # {Canon::Merge::Markup} for the full grammar.
+  #
   # == Conflict resolution policy
   #
   # A conflicted merge still emits a deterministic best-effort document:
@@ -50,9 +60,11 @@ module Canon
   # kept, and every non-conflicting `theirs` change is applied. The
   # document is always valid and always rendered in the format's
   # canonical form (RFC 8785 JCS for JSON, canonical key-sorted YAML for
-  # YAML).
+  # YAML, C14N 1.1 with comments for XML, the HTML canonical form for
+  # HTML).
   #
-  # Conflicts are reported in ascending RFC 6901 pointer order as
+  # Conflicts are reported in ascending path order (RFC 6901 pointer
+  # order for JSON/YAML, selector-path order for XML/HTML) as
   # Symbol-keyed Hashes `{ path:, base:, ours:, theirs:, reason: }` where
   # `reason` is one of `:value`, `:add_add`, `:modify_delete`,
   # `:sequence_overlap`. The detection itself is symmetric: swapping
@@ -67,12 +79,19 @@ module Canon
   # == Engines
   #
   # The pure-Ruby implementation mirrors the canon-rs Rust core
-  # (`src/merge.rs`) exactly. When the magnus native extension is loaded
-  # ({Canon::Native.available?}) and all three documents are Strings, the
-  # native {Canon::Native.merge} serves as the fast path; `native: false`
-  # forces the pure-Ruby lane and `native: true` forces the native lane.
-  # Both lanes produce identical results (`spec/canon/merge_spec.rb`
-  # pins the parity).
+  # (`src/merge.rs`, `src/merge/xml.rs`) exactly. When the magnus native
+  # extension is loaded ({Canon::Native.available?}) and all three
+  # documents are Strings, the native {Canon::Native.merge} serves as
+  # the fast path; `native: false` forces the pure-Ruby lane and
+  # `native: true` forces the native lane. Both lanes produce identical
+  # results (`spec/canon/merge_spec.rb` pins the parity).
+  #
+  # The pinned canon-rs release refuses XML and HTML in `merge`; a
+  # markup merge whose native call is refused with
+  # `Unsupported merge format` falls back to the pure-Ruby lane (a
+  # future canon-rs release that adds XML/HTML accelerates the same
+  # path automatically). An explicit `identity_attribute:` also selects
+  # the pure-Ruby lane until the native binding exposes the option.
   #
   # @example
   #   result = Canon.merge('{"a":1,"b":{"c":2,"d":3}}',
@@ -86,9 +105,18 @@ module Canon
   #   conflict.conflicts         # => [{path: "/a", base: 1, ours: 2, theirs: 3, reason: :value}]
   #   conflict.merged            # => '{"a":2}'
   module Merge
-    # Formats with a structural merge (the tree formats of the patch
-    # layer).
+    autoload :Markup, "canon/merge/markup"
+
+    # Formats with a tree-data-model structural merge (the JSON/YAML
+    # tree formats of the patch layer).
     TREE_FORMATS = %i[json yaml].freeze
+
+    # Markup formats merged over the element tree
+    # ({Canon::Merge::Markup}).
+    MARKUP_FORMATS = %i[xml html html4 html5].freeze
+
+    # Every format {Canon::Merge.merge} accepts.
+    MERGE_FORMATS = (TREE_FORMATS + MARKUP_FORMATS).freeze
 
     # Arrays whose base × side cell count exceeds this budget skip the
     # LCS alignment and are merged as one whole-array region (the same
@@ -122,11 +150,12 @@ module Canon
       # @return [String] the merged document in the format's canonical form
       attr_reader :merged
 
-      # @return [Array<Hash>] conflicts in ascending RFC 6901 pointer
-      #   order, each `{ path:, base:, ours:, theirs:, reason: }`
+      # @return [Array<Hash>] conflicts in ascending path order (RFC 6901
+      #   pointer for JSON/YAML, selector path for XML/HTML), each
+      #   `{ path:, base:, ours:, theirs:, reason: }`
       attr_reader :conflicts
 
-      # @return [Symbol] :json or :yaml
+      # @return [Symbol] :json, :yaml, :xml, :html, :html4 or :html5
       attr_reader :format
 
       # @return [Symbol] the requested conflict style
@@ -239,25 +268,28 @@ module Canon
     # Structurally merge `base`, `ours` and `theirs` in `format`.
     #
     # @param base [String, Hash, Array] the common ancestor document
+    #   (JSON/YAML may also be parsed Hash/Array values; XML/HTML must
+    #   be Strings)
     # @param ours [String, Hash, Array] our document
     # @param theirs [String, Hash, Array] their document
-    # @param format [Symbol, String, nil] :json or :yaml; detected from
-    #   the document content when nil
+    # @param format [Symbol, String, nil] :json, :yaml, :xml, :html,
+    #   :html4 or :html5; detected from the document content when nil
     # @param conflict_style [Symbol, String] :report (default),
     #   :markers or :json — selects {Result#render}
     # @param native [Symbol, Boolean] engine selection: `:auto`
     #   (default: native when available and all inputs are Strings),
     #   `true` (native required) or `false` (pure Ruby)
+    # @param identity_attribute [String, nil] the XML/HTML element
+    #   identity attribute used to align children; nil selects the
+    #   format default (`xml:id` for XML, `id` for HTML), `""` disables
+    #   identity alignment
     # @return [Canon::Merge::Result]
     def merge(base, ours, theirs, format: nil, conflict_style: :report,
-              native: :auto)
+              native: :auto, identity_attribute: nil)
       style = normalize_conflict_style(conflict_style)
       fmt = resolve_format(format, base, ours, theirs)
-      outcome = if use_native?(native, base, ours, theirs)
-                  native_merge(fmt, base, ours, theirs)
-                else
-                  pure_merge(base, ours, theirs, fmt)
-                end
+      outcome = merge_outcome(fmt, base, ours, theirs, native,
+                              identity_attribute)
       Result.new(
         merged: outcome[:merged],
         conflicts: outcome[:conflicts],
@@ -283,7 +315,7 @@ module Canon
             else
               format.to_sym
             end
-      return fmt if TREE_FORMATS.include?(fmt)
+      return fmt if MERGE_FORMATS.include?(fmt)
 
       raise Canon::Error, "Unsupported merge format: #{fmt}"
     end
@@ -296,7 +328,12 @@ module Canon
         return detected unless detected == :string
       end
       raise Canon::Error,
-            "Cannot detect merge format; specify format: :json or :yaml"
+            "Cannot detect merge format; specify format: :json, :yaml, " \
+            ":xml or :html"
+    end
+
+    def markup_format?(fmt)
+      MARKUP_FORMATS.include?(fmt)
     end
 
     def use_native?(native, base, ours, theirs)
@@ -313,13 +350,47 @@ module Canon
       end
     end
 
+    def merge_outcome(fmt, base, ours, theirs, native, identity_attribute)
+      if use_native?(native, base, ours, theirs)
+        return native_outcome(fmt, base, ours, theirs, identity_attribute)
+      end
+
+      pure_merge(base, ours, theirs, fmt,
+                 identity_attribute: identity_attribute)
+    end
+
+    def native_outcome(fmt, base, ours, theirs, identity_attribute)
+      # The native binding has no options surface yet: an explicit
+      # identity attribute takes the pure-Ruby lane.
+      if identity_attribute && markup_format?(fmt)
+        return pure_merge(base, ours, theirs, fmt,
+                          identity_attribute: identity_attribute)
+      end
+
+      native_merge(fmt, base, ours, theirs)
+    rescue Canon::Error => e
+      raise unless markup_format?(fmt) && native_refuses_format?(e)
+
+      pure_merge(base, ours, theirs, fmt,
+                 identity_attribute: identity_attribute)
+    end
+
+    def native_refuses_format?(error)
+      error.message.include?("Unsupported merge format")
+    end
+
     def native_merge(fmt, base, ours, theirs)
       Canon::Native.merge(fmt, base, ours, theirs)
     end
 
     # -- pure-Ruby merge (mirrors canon-rs src/merge.rs) --------------------
 
-    def pure_merge(base, ours, theirs, fmt)
+    def pure_merge(base, ours, theirs, fmt, identity_attribute: nil)
+      if markup_format?(fmt)
+        return Markup.merge(base, ours, theirs, fmt,
+                            identity_attribute: identity_attribute)
+      end
+
       base_value = load_document(base, fmt)
       ours_value = load_document(ours, fmt)
       theirs_value = load_document(theirs, fmt)
@@ -833,14 +904,30 @@ module Canon
       reason == :modify_delete && side != :base && conflict[side].nil?
     end
 
+    # Conflict values render as the format's canonical value: JSON via
+    # RFC 8785 JCS, YAML via canonical key-sorted YAML with the leading
+    # `---` document marker stripped, XML/HTML as the serialized node or
+    # value text (a sequence-region slice lists one serialized node per
+    # line).
     def marker_render_value(value, fmt)
       return "null\n" if value.nil?
+      return markup_marker_value(value) if markup_format?(fmt)
 
       if fmt == :json
         "#{Canon::Json::JCS.serialize(value)}\n"
       else
         strip_yaml_document_marker(Canon::Patch.render(value, :yaml))
       end
+    end
+
+    # An XML/HTML conflict value is a String (attribute value, text or
+    # serialized node); a sequence-region slice is an Array of them. An
+    # empty slice renders as an empty section.
+    def markup_marker_value(value)
+      items = value.is_a?(Array) ? value : [value]
+      return "" if items.empty?
+
+      "#{items.join("\n")}\n"
     end
 
     def strip_yaml_document_marker(text)
