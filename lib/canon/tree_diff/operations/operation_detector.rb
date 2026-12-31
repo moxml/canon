@@ -33,6 +33,9 @@ module Canon
           @matching = matching
           @match_options = match_options || {}
           @operations = []
+          @depth_cache = {}.compare_by_identity
+          @text_cache = {}.compare_by_identity
+          @token_cache = {}.compare_by_identity
         end
 
         # Detect all operations
@@ -74,7 +77,7 @@ module Canon
             next if parent2 && !@matching.matched2?(parent2)
 
             # Find position
-            position = parent2 ? parent2.children.index(node2) : 0
+            position = parent2 ? node2.child_index : 0
 
             @operations << Operation.new(
               type: :insert,
@@ -100,7 +103,7 @@ module Canon
             next if parent1 && !@matching.matched1?(parent1)
 
             # Find position
-            position = parent1 ? parent1.children.index(node1) : 0
+            position = parent1 ? node1.child_index : 0
 
             @operations << Operation.new(
               type: :delete,
@@ -114,12 +117,33 @@ module Canon
         end
 
         # Detect UPDATE operations (matched nodes with different content)
+        #
+        # A matched pair whose label changed is a RENAME: the label
+        # change is emitted as a `:rename` operation (old_label /
+        # new_label), and any remaining changes (value, attributes,
+        # attribute order) as a separate `:update` operation. Renames
+        # are reachable through rename matching (`rename_detection:
+        # true`) or a caller-supplied matching with cross-label pairs.
         def detect_updates
           @matching.pairs.each do |node1, node2|
             # Detect what changed (including attribute order)
             changes = detect_changes(node1, node2)
 
             # Skip if truly identical (no changes detected)
+            next if changes.empty?
+
+            label_change = changes.delete(:label)
+            if label_change
+              @operations << Operation.new(
+                type: :rename,
+                node1: node1,
+                node2: node2,
+                old_label: label_change[:old],
+                new_label: label_change[:new],
+                path: node2.xpath,
+              )
+            end
+
             next if changes.empty?
 
             @operations << Operation.new(
@@ -145,8 +169,8 @@ module Canon
               node2: node2,
               old_parent: node1.parent,
               new_parent: node2.parent,
-              old_position: node1.parent&.children&.index(node1),
-              new_position: node2.parent&.children&.index(node2),
+              old_position: node1.parent ? node1.child_index : nil,
+              new_position: node2.parent ? node2.child_index : nil,
               old_path: node1.xpath,
               new_path: node2.xpath,
             )
@@ -320,6 +344,12 @@ module Canon
             return false
           end
 
+          # Identical raw text is equivalent under every mode (strict
+          # and normalize both compare the normalized form, which is a
+          # pure function of the text) — skips the entity decode and
+          # whitespace gsub for the overwhelmingly common matched pair.
+          return true if text1 == text2
+
           # Check if node is in a whitespace-sensitive context
           is_ws_sensitive = whitespace_sensitive?(node1) || whitespace_sensitive?(node2)
           if is_ws_sensitive
@@ -395,8 +425,11 @@ module Canon
           deletes = @operations.select { |op| op.type == :delete }
           updates = @operations.select { |op| op.type == :update }
 
-          # Group deletes by parent
+          # Group deletes by parent; group updates by the parent of the
+          # node they updated so each delete group only visits its
+          # candidates (the scan order matches filtering `updates`).
           deletes_by_parent = deletes.group_by { |op| op[:parent] }
+          updates_by_parent = updates.group_by { |op| op[:node2]&.parent }
 
           deletes_by_parent.each do |parent1, del_ops|
             next if del_ops.size < 2 # Need at least 2 deletes for merge
@@ -405,14 +438,20 @@ module Canon
             parent2 = @matching.match_for1(parent1)
             next unless parent2
 
-            updates.each do |update_op|
+            candidates = updates_by_parent[parent2] || []
+            next if candidates.empty?
+
+            merged_source_text = del_ops.map do |op|
+              extract_text_content(op[:node])
+            end.join(" ")
+
+            candidates.each do |update_op|
               node2 = update_op[:node2]
-              next unless node2.parent == parent2
 
               # Check if deleted content was merged into this node
-              if content_merged?(del_ops.map do |op|
-                op[:node]
-              end, update_op[:node1], node2)
+              if content_merged_fast?(
+                merged_source_text, update_op[:node1], node2
+              )
                 # Remove the component operations
                 @operations.delete_if do |op|
                   del_ops.include?(op) || op == update_op
@@ -440,6 +479,11 @@ module Canon
           # Group inserts by parent
           inserts_by_parent = inserts.group_by { |op| op[:parent] }
 
+          # The joined target text of a parent's inserts depends only on
+          # that parent's insert group, so it is built once per parent
+          # instead of once per delete (the quadratic scan).
+          target_cache = {}.compare_by_identity
+
           deletes.each do |delete_op|
             node1 = delete_op[:node]
             parent1 = delete_op[:parent]
@@ -451,8 +495,11 @@ module Canon
             candidate_inserts = inserts_by_parent[parent2] || []
             next if candidate_inserts.size < 2 # Need at least 2 inserts for split
 
+            target = target_cache[parent2] ||=
+              joined_token_data(candidate_inserts)
+
             # Check if this node's content was split into multiple inserts
-            if content_split?(node1, candidate_inserts.map { |op| op[:node] })
+            if content_split_fast?(node1, target)
               # Remove the component operations
               @operations.delete(delete_op)
               @operations.delete_if { |op| candidate_inserts.include?(op) }
@@ -472,76 +519,139 @@ module Canon
         # Pattern: Node moved to shallower depth (promoted in hierarchy)
         # DELETE + INSERT at shallower depth with similar content
         def detect_upgrades
-          deletes = @operations.select { |op| op.type == :delete }
-          inserts = @operations.select { |op| op.type == :insert }
-
-          deletes.each do |delete_op|
-            node1 = delete_op[:node]
-            depth1 = calculate_depth(node1)
-
-            inserts.each do |insert_op|
-              node2 = insert_op[:node]
-              depth2 = calculate_depth(node2)
-
-              # Upgrade means shallower depth (smaller number)
-              next unless depth2 < depth1
-
-              # Check if nodes are similar (same label, similar content)
-              if nodes_similar_for_hierarchy_change?(node1, node2)
-                # Remove the component operations
-                @operations.delete(delete_op)
-                @operations.delete(insert_op)
-
-                # Add upgrade operation
-                @operations << Operation.new(
-                  type: :upgrade,
-                  node1: node1,
-                  node2: node2,
-                  from_depth: depth1,
-                  to_depth: depth2,
-                  promoted_by: depth1 - depth2,
-                )
-              end
-            end
-          end
+          detect_hierarchy_changes(:upgrade)
         end
 
         # Detect DOWNGRADE operations
         # Pattern: Node moved to deeper depth (demoted in hierarchy)
         # DELETE + INSERT at deeper depth with similar content
         def detect_downgrades
+          detect_hierarchy_changes(:downgrade)
+        end
+
+        # Shared UPGRADE/DOWNGRADE detection.
+        #
+        # Only deletes and inserts with the same label whose text content
+        # shares at least one token can ever pass the similarity test, so
+        # candidates are looked up through a per-label token index instead
+        # of scanning every delete x insert pair (the quadratic scan that
+        # dominated MB-scale runs). Candidates are visited in the same
+        # order as the original `inserts.each` scan, and the mutation
+        # order is unchanged.
+        #
+        # @param kind [Symbol] :upgrade (shallower) or :downgrade (deeper)
+        def detect_hierarchy_changes(kind)
           deletes = @operations.select { |op| op.type == :delete }
           inserts = @operations.select { |op| op.type == :insert }
+          return if deletes.empty? || inserts.empty?
+
+          index = build_hierarchy_candidate_index(inserts)
 
           deletes.each do |delete_op|
             node1 = delete_op[:node]
             depth1 = calculate_depth(node1)
 
-            inserts.each do |insert_op|
+            candidates = hierarchy_candidates(index, node1)
+            next if candidates.empty?
+
+            candidates.each do |insert_op, depth2|
+              next unless kind == :upgrade ? depth2 < depth1 : depth2 > depth1
+              next unless nodes_similar_for_hierarchy_change?(node1,
+                                                              insert_op[:node])
+
               node2 = insert_op[:node]
-              depth2 = calculate_depth(node2)
+              @operations.delete(delete_op)
+              @operations.delete(insert_op)
 
-              # Downgrade means deeper depth (larger number)
-              next unless depth2 > depth1
+              @operations << if kind == :upgrade
+                               Operation.new(
+                                 type: :upgrade,
+                                 node1: node1,
+                                 node2: node2,
+                                 from_depth: depth1,
+                                 to_depth: depth2,
+                                 promoted_by: depth1 - depth2,
+                               )
+                             else
+                               Operation.new(
+                                 type: :downgrade,
+                                 node1: node1,
+                                 node2: node2,
+                                 from_depth: depth1,
+                                 to_depth: depth2,
+                                 demoted_by: depth2 - depth1,
+                               )
+                             end
+            end
+          end
+        end
 
-              # Check if nodes are similar (same label, similar content)
-              if nodes_similar_for_hierarchy_change?(node1, node2)
-                # Remove the component operations
-                @operations.delete(delete_op)
-                @operations.delete(insert_op)
-
-                # Add downgrade operation
-                @operations << Operation.new(
-                  type: :downgrade,
-                  node1: node1,
-                  node2: node2,
-                  from_depth: depth1,
-                  to_depth: depth2,
-                  demoted_by: depth2 - depth1,
-                )
+        # Index insert operations by label and content token for
+        # {#detect_hierarchy_changes}. Empty-text inserts are indexed
+        # separately (both sides empty is a matching similarity case).
+        # Every entry carries its inserts-array position so candidate
+        # lists can be restored to the original scan order.
+        #
+        # @param inserts [Array<Operation>] insert operations snapshot
+        # @return [Hash] candidate index
+        def build_hierarchy_candidate_index(inserts)
+          index = {
+            empty: Hash.new { |hash, key| hash[key] = [] },
+            postings: Hash.new do |hash, key|
+              hash[key] = Hash.new { |inner, label| inner[label] = [] }
+            end,
+          }
+          inserts.each_with_index do |insert_op, order|
+            node2 = insert_op[:node]
+            label = node2.label
+            data = token_data(node2)
+            entry = [insert_op, calculate_depth(node2), order]
+            if data[:text].empty?
+              index[:empty][label] << entry
+            else
+              data[:list].each do |token|
+                index[:postings][label][token] << entry
               end
             end
           end
+          index
+        end
+
+        # Candidate insert entries for a delete node, in inserts-array
+        # order (the order the original `inserts.each` scan visited).
+        #
+        # Any insert that the similarity predicate accepts shares at
+        # least one token with the delete node (or both texts are empty,
+        # handled by the empty index), so the union of the delete's token
+        # posting lists is a superset of the matching inserts.
+        #
+        # @param index [Hash] the index built by
+        #   {#build_hierarchy_candidate_index}
+        # @param node1 [TreeNode] the deleted node
+        # @return [Array<Array>] `[insert_op, depth, order]` entries
+        def hierarchy_candidates(index, node1)
+          label = node1.label
+          data = token_data(node1)
+          return index[:empty][label] if data[:text].empty?
+
+          postings = index[:postings][label]
+          return [] if postings.empty?
+
+          collected = []
+          seen = {}
+          data[:list].each do |token|
+            list = postings[token]
+            next if list.nil?
+
+            list.each do |entry|
+              next if seen[entry[0]]
+
+              seen[entry[0]] = true
+              collected << entry
+            end
+          end
+          collected.sort_by! { |entry| entry[2] }
+          collected
         end
 
         # Check if content from multiple nodes was merged into target
@@ -551,19 +661,30 @@ module Canon
         # @param merged_target [TreeNode] Merged target node in tree2
         # @return [Boolean]
         def content_merged?(source_nodes, original_target, merged_target)
-          # Collect all text content
           source_text = source_nodes.map do |n|
-            extract_text_content(n)
+            cached_text_content(n)
           end.join(" ")
-          original_text = extract_text_content(original_target)
-          merged_text = extract_text_content(merged_target)
+          content_merged_fast?(source_text, original_target, merged_target)
+        end
+
+        # Fast form of {#content_merged?} with the joined source text
+        # already computed (the source nodes are the same for every
+        # update candidate of a parent group).
+        #
+        # @param source_text [String] joined text of the deleted nodes
+        # @param original_target [TreeNode] Original target node in tree1
+        # @param merged_target [TreeNode] Merged target node in tree2
+        # @return [Boolean]
+        def content_merged_fast?(source_text, original_target, merged_target)
+          merged = token_data(merged_target)
 
           # Check if merged text contains both original and source content
-          return false if merged_text.empty?
+          return false if merged[:text].empty?
 
-          similarity = text_similarity("#{source_text} #{original_text}",
-                                       merged_text)
-          similarity >= 0.8 # 80% similarity threshold for merge detection
+          combined = token_data_for_text(
+            "#{source_text} #{cached_text_content(original_target)}",
+          )
+          token_similarity_data(combined, merged) >= 0.8
         end
 
         # Check if content from one node was split into multiple nodes
@@ -572,15 +693,26 @@ module Canon
         # @param target_nodes [Array<TreeNode>] Target nodes
         # @return [Boolean]
         def content_split?(source_node, target_nodes)
-          source_text = extract_text_content(source_node)
           target_text = target_nodes.map do |n|
-            extract_text_content(n)
+            cached_text_content(n)
           end.join(" ")
 
-          return false if source_text.empty? || target_text.empty?
+          content_split_fast?(source_node, token_data_for_text(target_text))
+        end
 
-          similarity = text_similarity(source_text, target_text)
-          similarity >= 0.8 # 80% similarity threshold for split detection
+        # Fast form of {#content_split?} with the joined target token
+        # bundle already computed (the candidate insert group is the same
+        # for every delete whose parent maps to the same tree2 parent).
+        #
+        # @param source_node [TreeNode] Source node
+        # @param target [Hash] token bundle of the joined target text
+        # @return [Boolean]
+        def content_split_fast?(source_node, target)
+          source = token_data(source_node)
+
+          return false if source[:text].empty? || target[:text].empty?
+
+          token_similarity_data(source, target) >= 0.8
         end
 
         # Check if two nodes are similar enough for hierarchy change
@@ -593,18 +725,87 @@ module Canon
           return false unless node1.label == node2.label
 
           # Compare content similarity
-          text1 = extract_text_content(node1)
-          text2 = extract_text_content(node2)
+          data1 = token_data(node1)
+          data2 = token_data(node2)
 
-          return true if text1.empty? && text2.empty?
-          return false if text1.empty? || text2.empty?
+          return true if data1[:text].empty? && data2[:text].empty?
+          return false if data1[:text].empty? || data2[:text].empty?
 
-          similarity = text_similarity(text1, text2)
-          return false unless similarity >= 0.9
+          return false unless token_similarity_data(data1, data2) >= 0.9
 
           # Verify attribute values match to prevent false upgrade/downgrade
           # detection on nodes with same text but different attribute values
           node1.attributes == node2.attributes
+        end
+
+        # Cached {#extract_text_content} for a node (trees are immutable
+        # during detection).
+        #
+        # @param node [TreeNode]
+        # @return [String] text content
+        def cached_text_content(node)
+          cache = @text_cache ||= {}.compare_by_identity
+          return cache[node] if cache.key?(node)
+
+          cache[node] = extract_text_content(node)
+        end
+
+        # Tokenization bundle for a text string: the raw text, the unique
+        # lowercased tokens in first-occurrence order and a membership
+        # hash.
+        #
+        # @param text [String]
+        # @return [Hash] `{ text:, list:, set: }`
+        def token_data_for_text(text)
+          list = text.downcase.split(/\s+/).uniq
+          set = {}
+          list.each { |token| set[token] = true }
+          { text: text, list: list, set: set }
+        end
+
+        # Cached tokenization bundle for a node.
+        #
+        # @param node [TreeNode]
+        # @return [Hash] `{ text:, list:, set: }`
+        def token_data(node)
+          cache = @token_cache ||= {}.compare_by_identity
+          cache[node] ||= token_data_for_text(cached_text_content(node))
+        end
+
+        # Tokenization bundle for the text of a node group joined the
+        # same way {#content_split?} joins target nodes.
+        #
+        # @param insert_ops [Array<Operation>] insert operations
+        # @return [Hash] `{ text:, list:, set: }`
+        def joined_token_data(insert_ops)
+          joined = insert_ops.map do |op|
+            cached_text_content(op[:node])
+          end.join(" ")
+          token_data_for_text(joined)
+        end
+
+        # Jaccard similarity over two tokenization bundles — identical to
+        # {#text_similarity} on the underlying texts.
+        #
+        # @param data1 [Hash] token bundle
+        # @param data2 [Hash] token bundle
+        # @return [Float] similarity score
+        def token_similarity_data(data1, data2)
+          return 0.0 if data1[:list].empty? || data2[:list].empty?
+
+          smaller, larger = if data1[:list].size <= data2[:list].size
+                              [data1, data2]
+                            else
+                              [data2, data1]
+                            end
+          intersection = 0
+          smaller[:list].each do |token|
+            intersection += 1 if larger[:set].key?(token)
+          end
+          return 0.0 if intersection.zero?
+
+          intersection.to_f /
+            (data1[:list].size + data2[:list].size - intersection)
         end
 
         # Extract all text content from a node and its descendants
@@ -673,13 +874,16 @@ module Canon
         # @param node [TreeNode] Node to calculate depth for
         # @return [Integer] Depth (0 for root)
         def calculate_depth(node)
+          cache = @depth_cache ||= {}.compare_by_identity
+          return cache[node] if cache.key?(node)
+
           depth = 0
           current = node
           while current.parent
             depth += 1
             current = current.parent
           end
-          depth
+          cache[node] = depth
         end
 
         public :normalize_text, :calculate_depth, :text_similarity,

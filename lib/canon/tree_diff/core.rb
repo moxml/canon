@@ -10,6 +10,7 @@ module Canon
       autoload :Matching, "canon/tree_diff/core/matching"
       autoload :NodeSignature, "canon/tree_diff/core/node_signature"
       autoload :NodeWeight, "canon/tree_diff/core/node_weight"
+      autoload :SubtreeHash, "canon/tree_diff/core/subtree_hash"
       autoload :TreeNode, "canon/tree_diff/core/tree_node"
       autoload :XmlEntityDecoder, "canon/tree_diff/core/xml_entity_decoder"
     end

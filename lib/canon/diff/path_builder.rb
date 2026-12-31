@@ -107,6 +107,13 @@ module Canon
       # @param tree_node [Object] Node (TreeNode, Canon::Xml::Node, or Nokogiri)
       # @return [Integer] Zero-based ordinal index
       def self.ordinal_index(tree_node)
+        # Semantic tree nodes carry a cached same-label ordinal (one
+        # O(children) map build per parent); the generic walk below stays
+        # for Canon/Nokogiri nodes.
+        if tree_node.is_a?(Canon::TreeDiff::Core::TreeNode)
+          return tree_node.sibling_ordinal
+        end
+
         parent = node_parent(tree_node)
         return 0 unless parent
 

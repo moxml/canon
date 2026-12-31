@@ -12,23 +12,22 @@ WARNING: The semantic tree diff algorithm is currently **experimental** and unde
 
 == Purpose
 
-The Semantic algorithm is Canon's **intelligent, experimental algorithm** for document comparison. It provides signature-based matching with operation detection (INSERT, DELETE, UPDATE, MOVE).
+The Semantic algorithm is Canon's **intelligent, experimental algorithm** for document comparison. It provides signature-based matching with operation detection (INSERT, DELETE, UPDATE, MOVE, RENAME) and token-level word diff spans for changed text.
 
-This page explains when to use the Semantic algorithm, how it differs from DOM, and how to configure it effectively.
+This page explains when to use the Semantic algorithm, how it differs from DOM, how the matching pipeline works, and how to configure it effectively.
 
 == When to Use
 
-The Semantic algorithm is for **advanced use cases** where intelligence is worth the performance cost.
+The Semantic algorithm is for **advanced use cases** where content-aware matching and operation-level analysis matter.
 
 === Use Semantic Algorithm When
 
-* ✓ You need to **detect element moves and reordering**
+* ✓ You need **operation-level analysis** (INSERT, DELETE, UPDATE, MOVE, RENAME)
 * ✓ Documents have **significant restructuring**
-* ✓ You need **operation-level analysis** (INSERT, DELETE, UPDATE, MOVE)
 * ✓ You want **statistical analysis** of changes
 * ✓ You're **analyzing document evolution**
+* ✓ You need **word-level change spans** for changed text and attribute values
 * ✓ You're willing to **accept experimental status**
-* ✓ Working with **smaller documents** (< 10KB)
 
 === Characteristics
 
@@ -40,88 +39,133 @@ The Semantic algorithm is for **advanced use cases** where intelligence is worth
 |Experimental, under development
 
 |**Performance**
-|Slower - O(n²) worst case
+|Near-linear for the default lane; MB-scale documents complete in seconds (see <<performance>>)
 
 |**Memory Usage**
 |Higher - builds tree structures
 
 |**Matching Strategy**
-|Signature-based similarity matching
+|Signature-based exact anchors, similarity matching, structural propagation
 
 |**Move Detection**
-|Yes - detects MOVE operations
+|Opt-in (`match: { move_matching: true }`) via bottom-up subtree hashes
+
+|**Rename Detection**
+|Opt-in (`match: { rename_detection: true }`) via content similarity
+
+|**Word-Level Spans**
+|Yes - `DiffNode#word_diff` for changed text and attribute values
 
 |**Output Format**
-|Operation-based (INSERT, DELETE, UPDATE, MOVE)
+|Operation-based (INSERT, DELETE, UPDATE, MOVE, RENAME, ...)
 
 |**Best For**
-|Restructured documents, operation analysis
-
-|**Document Size**
-|Best for smaller documents (< 10KB)
+|Restructured documents, operation analysis, editorial change review
 |===
 
 == How It Works
 
-The Semantic algorithm uses a sophisticated three-phase matching process:
+The Semantic algorithm builds a format-agnostic tree (`Canon::TreeDiff::Core::TreeNode`)
+from each document and runs a matching pipeline followed by operation detection.
+Both algorithms (`:dom` and `:semantic`) remain separate pipelines; this page
+describes only the semantic lane.
 
-=== Phase 1: Hash-Based Exact Matching
+=== Phase 1: Exact subtree anchors (hash matching)
 
-Matches nodes with identical structure and content:
+Matches nodes with identical signature and subtree content:
 
-* **Fast** - O(n) performance
-* **Eliminates** unchanged subtrees
-* **Reduces** problem size for later phases
+* **Signature** - the root-to-node path of labels and attributes
+  (`NodeSignature`); identical-path nodes are candidates.
+* **Subtree equality** - label, text equivalence (XML entities decoded,
+  whitespace normalized), sorted attribute key set and ordered children.
+* **Order** - candidates are processed heaviest first (`NodeWeight`), so larger
+  unchanged subtrees anchor the match and ancestors propagate bottom-up.
+* **Cost** - O(n log n) for the weight sort plus linear candidate checks; the
+  unchanged bulk of a document is eliminated here.
 
-=== Phase 2: Similarity-Based Matching
+=== Phase 2: Similarity matching
 
-Matches similar but not identical nodes:
+Matches remaining unmatched nodes inside loose-signature groups (the path
+without attribute values):
 
-* **Compares** node names, attributes, text, structure
-* **Scores** similarity using weighted metrics
-* **Threshold** - Default 0.95 (95% similar)
+* **Score** - Jaccard similarity over content sets (label, value, attribute
+  keys, child labels); default threshold `0.95`.
+* **Ambiguity penalty** - when a group holds several candidates, attribute
+  value differences reduce the score so nodes with different IDs do not
+  cross-match.
+* **Near-linear large groups** - a group whose pair product exceeds
+  `SimilarityMatcher::LARGE_GROUP_PRODUCT` (65,536) switches from the
+  exhaustive scan to a prefix-probe algorithm: a candidate that clears the
+  Jaccard threshold must share at least `|set2| - floor(threshold * |set2|)`
+  probe tokens with the query node, so only the postings lists of those rarest
+  probe tokens are scored. The probe produces the same matches as the
+  exhaustive scan (pinned by specs).
 
-=== Phase 3: Structural Propagation
+=== Phase 3: Move matching (opt-in)
+
+Enabled with `match: { move_matching: true }`. Runs after similarity matching
+and before structural propagation.
+
+* **Identity** - bottom-up canonical subtree hashes (`Core::SubtreeHash`,
+  Merkle-style interning of label, normalized text, attribute key set and
+  ordered child identities) computed for both trees with one shared interner.
+* **Algorithm** - unmatched tree2 nodes are queued per subtree identity in
+  pre-order; tree1 nodes are visited in pre-order and paired with the first
+  unmatched candidate whose parents do not correspond (or whose parent pair is
+  itself a moved subtree). The first candidate for an identity is consumed.
+* **Relaxed pairs** - moved pairs are added with `Matching#add_relaxed`
+  because a moved node's matched ancestors do not correspond; one-to-one
+  matching still holds.
+* **Effect** - a relocated subtree root is matched to its counterpart, so
+  `OperationDetector` reports a single MOVE instead of a DELETE plus INSERT;
+  children of the moved root follow their parent in the same phase.
+
+=== Phase 4: Structural propagation
 
 Improves match quality using context:
 
-* **Top-down** - Propagate from matched parents
-* **Bottom-up** - Propagate from matched children
-* **Resolves** ambiguous matches
+* **Bottom-up** - match compatible parents of matched children.
+* **Top-down** - match children with unique labels among unmatched siblings of
+  matched parents.
+* Weight-based propagation depth (`1 + floor(weight / 10)`).
 
-=== Signature-Based Matching
+=== Phase 5: Rename detection (opt-in)
 
-Unlike DOM's position-based comparison, Semantic uses **signatures**:
+Enabled with `match: { rename_detection: true }` (threshold:
+`match: { rename_threshold: 0.9 }`). Runs after the first propagation pass and
+is followed by a second propagation pass so renamed nodes' parents and
+children are matched.
 
-.Signature-based comparison example
-[example]
-====
-[source,xml]
-----
-<!-- Document 1 -->
-<book>
-  <title>Canon Guide</title>
-  <author>Alice</author>
-</book>
+* **Similarity** - Jaccard over label-independent content tokens: the node's
+  value, attribute keys, child labels and the word tokens of descendant text.
+  A pair is matched when the similarity is strictly above the threshold.
+* **Candidates** - unmatched nodes with different labels in corresponding
+  contexts: both roots, parents matched to each other, or both parents
+  unmatched at the same depth (children of a renamed parent).
+* **Effect** - a renamed node is matched to its counterpart, so the label
+  change is reported as a RENAME operation instead of a DELETE plus INSERT.
+* **Determinism** - tree2 nodes are visited in pre-order; the best tree1
+  candidate (highest similarity, earliest pre-order on ties) is collected and
+  matches are added in descending similarity order.
 
-<!-- Document 2 -->
-<book>
-  <author>Alice</author>
-  <title>Canon Guide</title>
-</book>
-----
+=== Native engine fast path (canon-rs)
 
-Semantic algorithm:
-1. Calculates signature for each element
-2. `<author>Alice</author>` has same signature in both documents
-3. Detects as **MOVE** operation (moved from position 2 to position 1)
-
-Result: 1 MOVE operation detected (author element moved)
-====
+When the native extension is available, XML/JSON/YAML String inputs with the
+format's default resolved match options are served by canon-rs's semantic
+engine, which implements the same pipeline in Rust plus two phases Ruby does
+not have:
+identity-keyed alignment (`match_by`) and LCS anchor child alignment. The
+Ruby lane replays the native match pairs through Ruby's own phase rules to
+verify the pair set and phase counts; if any canon-rs-only phase fired (LCS
+or keyed matches), if the resolved match options are not the format's default,
+or if the replay cannot reproduce the native pairs and counts, the pure-Ruby
+lane runs. Ruby's `OperationDetector` and `OperationConverter` always produce
+the operations and DiffNodes either way, so the algorithm boundary and output
+rules are unchanged.
 
 == Operation Detection
 
-The Semantic algorithm detects eight operation types:
+The Semantic algorithm detects these operation types:
 
 === Basic Operations (Level 1)
 
@@ -137,19 +181,43 @@ The Semantic algorithm detects eight operation types:
 - <chapter id="old">Removed Chapter</chapter>
 ----
 
-**UPDATE**:: Node content/attributes changed
+**UPDATE**:: Matched node whose content or attributes changed
 [source]
 ----
 ~ <title>Old → New</title>
 ----
 
+An update carries a `changes` hash keyed by what changed: `:value`
+(text content), `:attributes` (attribute values), `:attribute_order`
+(when `attribute_order: :strict`). A matched pair whose label changed is
+reported as a RENAME instead, and any other changes on the same pair as a
+separate UPDATE.
+
 === Structural Operations (Level 2)
 
-**MOVE**:: Node relocated to different position
+**MOVE**:: Matched node whose parent does not correspond
 [source]
 ----
-→ <author>Alice</author> (moved from position 2 to 1)
+→ <summary> (moved from /document/front to /document/body)
 ----
+
+MOVE operations are emitted for any matched pair whose parents are not
+matched to each other. The default matcher rarely produces such pairs; with
+`match: { move_matching: true }` relocated subtrees are matched by subtree
+hash identity and reported as MOVE.
+
+**RENAME**:: Matched node whose label changed
+[source]
+----
+↷ <para> → <section>
+----
+
+RENAME operations are emitted when a matched pair's labels differ. The
+default matcher never pairs different labels; with
+`match: { rename_detection: true }` similar-content nodes with different
+labels are matched and reported as RENAME. The DiffNode uses the
+`element_structure` dimension with the reason
+`Element name changed: <para> → <section>`.
 
 === Semantic Operations (Level 3)
 
@@ -176,6 +244,25 @@ The Semantic algorithm detects eight operation types:
 ----
 ↓ <section> (demoted from depth 2 to depth 3)
 ----
+
+=== Operation taxonomy and ordering
+
+Operations are produced in a deterministic order:
+
+1. `insert` operations over tree2 in pre-order (topmost unmatched nodes);
+2. `delete` operations over tree1 in pre-order (topmost unmatched nodes);
+3. `rename` and `update` operations over the matching pairs in pair order
+   (for a pair with both a label change and other changes, the rename is
+   emitted first, then the update);
+4. `move` operations over the matching pairs in pair order;
+5. `merge`, `split`, `upgrade` and `downgrade` heuristic passes over the
+   current operation list.
+
+The matching pair order is deterministic: hash pairs in tree2 weight-descending
+order (ancestors propagated as each pair is added), then similarity pairs in
+group order scored by descending similarity, then move pairs in tree1 pre-order
+(when enabled), then propagation pairs, then rename pairs in descending
+similarity order (when enabled).
 
 == Configuration
 
@@ -213,6 +300,38 @@ Canon::Comparison.equivalent?(doc1, doc2,
 * **Higher** (0.99) - Very conservative, only nearly identical nodes match
 * **Lower** (0.80) - More aggressive, allows less similar nodes to match
 * **Default** (0.95) - Balanced for most use cases
+
+=== Move and rename detection
+
+Both phases are opt-in; the defaults preserve the pure-Ruby/canon-rs
+default matching contract:
+
+[source,ruby]
+----
+# Report relocated subtrees as MOVE instead of DELETE + INSERT
+Canon::Comparison.equivalent?(doc1, doc2,
+  diff_algorithm: :semantic,
+  match: { move_matching: true }
+)
+
+# Pair renamed tags/keys with similar content and report RENAME
+Canon::Comparison.equivalent?(doc1, doc2,
+  diff_algorithm: :semantic,
+  match: { rename_detection: true, rename_threshold: 0.9 }
+)
+
+# Both phases
+Canon::Comparison.equivalent?(doc1, doc2,
+  diff_algorithm: :semantic,
+  match: { move_matching: true, rename_detection: true }
+)
+----
+
+The native fast path serves the format's default resolved match options; a
+custom matcher option (`similarity_threshold`, `move_matching`,
+`rename_detection`, `rename_threshold`, `hash_matching`, ...) runs the
+pure-Ruby lane. The pure-Ruby lane implements the same pipeline including the
+near-linear large-group probe.
 
 === With Match Options
 
@@ -253,6 +372,53 @@ Canon::Comparison.equivalent?(doc1, doc2,
 )
 ----
 
+== Word-level change spans
+
+Changed text nodes and attribute values carry token-level change spans on
+their DiffNodes:
+
+* `DiffNode#word_diff` is a `Canon::Redline::MarkSet` — the before/after text
+  and the coalesced `Canon::Redline::Segment` runs (`:equal`, `:delete`,
+  `:insert`). It is `nil` for nodes that carry no text/attribute-value spans
+  (structural insert/delete, move, rename, merge, ...).
+* The tokenizer splits text losslessly into word runs, whitespace runs and
+  punctuation (one character per token for scripts without word separators);
+  the edit script is a deterministic LCS (`Canon::Redline::SequenceDiff`,
+  budgeted, coarse delete-then-insert fallback past the cell budget).
+* **UPDATE with `:value`** - spans between the old and new text values
+  (`:text_content`).
+* **UPDATE with `:attributes`** - spans between the changed attributes
+  rendered as sorted `name="value"` assignments before and after
+  (`:attribute_values`).
+* **DELETE + INSERT at the same path and label** - the semantic lane reports
+  an unmatched changed text node as a DELETE plus an INSERT; the converter
+  pairs the two DiffNodes deterministically (first unpaired insert with the
+  same path and label) and both carry the same `MarkSet` between the deleted
+  and inserted text. This covers changed text nodes and also element
+  replacements at the same location (e.g. an attribute change on an
+  unmatched duplicate element, where the span covers the serialized nodes).
+* **Budget** - spans are computed only when both sides are at most
+  `Canon::TreeDiff::WORD_DIFF_MAX_BYTES` (65,536 bytes); larger changes keep
+  the DiffNode and its serialized text without inline spans.
+
+[source,ruby]
+----
+result = Canon::Comparison.equivalent?(before, after,
+  diff_algorithm: :semantic, verbose: true, format: :xml)
+entry = result.differences.find { |diff| diff.word_diff }
+entry.dimension                      # => :text_content
+entry.word_diff.segments.map(&:to_s) # => segments (equal/delete/insert)
+entry.word_diff.to_html              # => "Hello <del>brave </del>world"
+----
+
+`MarkSet#to_html` escapes every segment and wraps deletions in `+<del>+`
+and insertions in `+<ins>+`. The redline HTML report exposes the spans on
+each `Canon::Redline::ChangeEntry` (`entry.word_diff`, plus
+`entry.to_h[:word_diff]`) and renders them as a `+<pre class="word-diff">+`
+block for entries that carry them. `Canon::Redline.mark(diff_node)` remains
+the opt-in whole-node mark set attached to `diff_node.redline`; `word_diff`
+is the comparison-computed span set for changed text and attribute values.
+
 == Output Format
 
 === Operation-Based Output (Default)
@@ -264,19 +430,21 @@ The Semantic algorithm naturally produces operation-based output:
 ====
 ```
 UPDATE: book/title: "Old Title" → "New Title"
-MOVE:   book/author → book/author (position 2 → 1)
+MOVE:   book/summary (moved to different position)
+RENAME: book/para → book/section
 
 Statistics:
   INSERT: 0
   DELETE: 0
   UPDATE: 1
   MOVE:   1
+  RENAME: 1
 ```
+====
 
 * Shows **what changed** (operation type)
 * Shows **where it changed** (element path)
 * Provides **statistics** (operation counts)
-====
 
 === Accessing Operations
 
@@ -289,76 +457,71 @@ result = Canon::Comparison.equivalent?(doc1, doc2,
 
 # Access operations
 result.operations.each do |op|
-  puts "Type: #{op.type}"        # :insert, :delete, :update, :move
-  puts "Path: #{op.path}"        # Element path
-  puts "Details: #{op.details}"  # Operation-specific info
+  puts "Type: #{op.type}"        # :insert, :delete, :update, :move, :rename, ...
+  puts "Path: #{op[:path]}"      # Element path
+  puts "Details: #{op[:changes]}" # Operation-specific info
 end
 
 # Access statistics
-puts "Moves: #{result.statistics.moves}"
-puts "Updates: #{result.statistics.updates}"
+stats = result.match_options[:tree_diff_statistics]
+puts "Moves: #{stats[:move_matches]}"
+puts "Matches: #{stats[:total_matches]}"
 ----
 
-== Advantages
+[[performance]]
+== Performance
 
-=== Intelligent Matching
+The semantic lane is near-linear for the default lane and for the pure-Ruby
+lane's large similarity groups:
 
-* **Detects moves** - Tracks content relocation
-* **Handles restructuring** - Works with heavily modified documents
-* **Signature-based** - Matches similar content anywhere
+* **Operation detection** - the upgrade/downgrade/merge/split passes index
+  candidates by label and content tokens instead of scanning every
+  delete x insert pair; text equivalence short-circuits on equal raw text;
+  depth, text, token and child-position lookups are cached per node.
+* **Tree paths** - `TreeNode#xpath`, `TreeNode#position` and
+  `PathBuilder#ordinal_index` use cached per-parent ordinal maps (one
+  O(children) pass per parent, then O(1)), so operations and DiffNodes do not
+  rescan a large sibling list per node.
+* **Similarity matching** - memoized content sets plus the large-group probe
+  described above.
+* **Native fast path** - default-option verbose diffs use the canon-rs
+  matcher; the replay verifies parity without re-running the quadratic work
+  (signature comparison via cached components, optimized group matcher).
 
-.Move detection example
-[cols="2,2,2"]
+=== Measured scaling
+
+Measured with `bundle exec ruby scripts/semantic_bench.rb --repeats 2 "100 KB"`
+and `--repeats 1 "1 MB"` on the generated XML pairs (the same template and
+1-in-500 / 1-in-20 mutations as the field board): 100 KB (1,219 items, 8,534
+tree nodes) and 1 MB (12,195 items, 85,366 nodes). Each cell is wall / process
+CPU seconds for one verbose comparison; the boolean lanes are reported in the
+script output as well.
+
+[cols="2,2,2,2,2"]
 |===
-|DOM Algorithm |Semantic Algorithm |Advantage
+|Pair | 100 KB pure Ruby | 100 KB native lane | 1 MB pure Ruby | 1 MB native lane
 
-|Shows as DELETE + INSERT
-|Shows as MOVE
-|Clearer understanding
-
-|Many false positives
-|Accurate detection
-|Better analysis
-
-|Position-dependent
-|Position-independent
-|Handles reordering
-|===
-
-=== Rich Analysis
-
-* **Operation counts** - Statistical view of changes
-* **Operation paths** - Precise location information
-* **Confidence scores** - Match quality indicators
-
-== Limitations
-
-=== Performance
-
-The Semantic algorithm is significantly slower:
-
-.Performance comparison
-[cols="1,1,1,1"]
-|===
-|Document Size |DOM Time |Semantic Time |Ratio
-
-|1 KB
-|~1 ms
-|~10 ms
-|10x slower
-
-|10 KB
-|~10 ms
-|~150 ms
-|15x slower
-
-|100 KB
-|~100 ms
-|~3000 ms
-|30x slower
+|similar (1 in 500 changed) | 1.45 / 0.26 s | 1.32 / 0.22 s | 18.84 / 2.73 s | 21.41 / 2.85 s
+|different (1 in 20 changed) | 1.36 / 0.24 s | 1.39 / 0.23 s | 14.74 / 2.79 s | 15.21 / 2.99 s
+|identical (verbose) | 1.50 / 0.24 s | 1.39 / 0.25 s | 26.77 / 4.04 s | 25.19 / 3.21 s
 |===
 
-**Workaround**: Use DOM algorithm for large documents, Semantic for smaller ones
+Boolean comparisons (non-verbose) at 1 MB took 3.54-4.34 s wall / 0.61-0.71 s
+CPU on the native lane and 19.78-24.71 s wall / 3.28-3.31 s CPU on the
+pure-Ruby lane; identical boolean pairs short-circuit before the algorithm.
+
+NOTE: The benchmark host was a shared 10-core machine under heavy load (load
+average 49-58 during the run; wall/CPU ratio about 6-7x). The process CPU
+column is the work performed and was near-linear between 100 KB and 1 MB
+(roughly 10x for 10x the document); wall-clock time on an idle machine is
+expected to be close to the CPU column. Re-run the command on an idle machine
+for representative wall-clock numbers.
+
+The default node-count hazard limit is 10,000 tree nodes (`Canon::Limits`,
+moxml/canon#449). A 1 MB document of the benchmark shape has ~85,000 nodes,
+so MB-scale comparisons require raising the limit (`CANON_MAX_NODE_COUNT` or
+`config.<format>.diff.max_node_count`); the benchmark script raises it
+explicitly.
 
 === Experimental Status
 
@@ -376,6 +539,18 @@ The Semantic algorithm is significantly slower:
 
 **Workaround**: Adjust `similarity_threshold` or use DOM algorithm
 
+=== Remaining gaps
+
+* **Native-only phases** - identity-keyed alignment (`match_by`) and LCS
+  anchor child alignment exist in canon-rs only; when they fire, the
+  verbose fast path falls back to the pure-Ruby lane.
+* **Sibling reordering** - reordering siblings under the same parent keeps
+  the same signatures and parents, so it is not reported as a MOVE (the
+  children stay matched in place). Cross-parent relocation is reported as
+  MOVE with `move_matching: true`.
+* **Move/rename defaults** - both phases are opt-in to keep the default
+  matching contract aligned between the Ruby and native engines.
+
 == Common Use Cases
 
 === Use Case 1: Detecting Document Reorganization
@@ -386,13 +561,12 @@ The Semantic algorithm is significantly slower:
 result = Canon::Comparison.equivalent?(old_doc, new_doc,
   diff_algorithm: :semantic,
   verbose: true,
-  diff_mode: :by_object
+  diff_mode: :by_object,
+  match: { move_matching: true }
 )
 
 # Analyze operations
-puts "Content moved: #{result.statistics.moves} times"
-puts "Sections merged: #{result.statistics.merges}"
-puts "Sections split: #{result.statistics.splits}"
+moves = result.operations.select { |op| op.type == :move }
 ----
 
 === Use Case 2: Content Evolution Tracking
@@ -434,7 +608,8 @@ end
 
 === Start with DOM, Upgrade to Semantic When Needed
 
-Use DOM algorithm as default, switch to Semantic only when move detection is required.
+Use DOM algorithm as default, switch to Semantic only when operation analysis,
+move/rename detection or word-level spans are required.
 
 === Adjust Similarity Threshold
 
@@ -484,25 +659,20 @@ match: { similarity_threshold: 0.98 }  # Was 0.95
 
 **Problem**: Similar content shows as DELETE + INSERT
 
-**Solution**: Decrease similarity threshold
+**Solution**: Decrease similarity threshold, or enable `rename_detection` for
+renamed tags/keys:
 [source,ruby]
 ----
-match: { similarity_threshold: 0.85 }  # Was 0.95
+match: { similarity_threshold: 0.85, rename_detection: true }
 ----
 
 === Performance Issues
 
 **Problem**: Comparison is very slow
 
-**Solution**: Use DOM algorithm or limit document size
-[source,ruby]
-----
-# Conditionally use Semantic only for small docs
-algorithm = doc_size < 10_000 ? :semantic : :dom
-Canon::Comparison.equivalent?(doc1, doc2,
-  diff_algorithm: algorithm
-)
-----
+**Solution**: Use the default resolved match options (the native fast path),
+keep documents under the node-count hazard limit, or use the DOM algorithm for
+very large inputs.
 
 == Migration from DOM
 
@@ -510,10 +680,12 @@ Canon::Comparison.equivalent?(doc1, doc2,
 
 When switching from DOM to Semantic:
 
-1. **MOVEs detected** - Reordered content shows as MOVE instead of DELETE+INSERT
-2. **Different output** - Operations instead of line-based diff
-3. **Slower performance** - Accept longer comparison time
-4. **New capabilities** - Access to rich operation analysis
+1. **Operations instead of positions** - changes are reported as
+   INSERT/DELETE/UPDATE and structural operations
+2. **Different output** - operation-based output instead of line-based diff
+3. **Slower than DOM** - like-for-like comparison is heavier than the
+   positional DOM comparator
+4. **New capabilities** - move/rename detection and word-level change spans
 
 === Migration Steps
 
@@ -527,7 +699,7 @@ When switching from DOM to Semantic:
 
 * link:../[Algorithms Overview] - Comparison of DOM vs Semantic
 * link:../dom-diff/[DOM Algorithm] - Standard algorithm
+* link:../../../features/diff-formatting/redline-report/[Redline HTML Report] - Word-level marks and the HTML report
 * link:../../../features/match-options/algorithm-specific-behavior/[Algorithm-Specific Behavior] - How Semantic interprets options
 * link:../../../features/diff-formatting/algorithm-specific-output/[Algorithm-Specific Output] - Output format details
 * link:../../../guides/choosing-configuration/[Choosing Configuration] - Complete decision guide
-* link:../semantic-tree-diff/[Semantic Tree Diff] - Advanced details

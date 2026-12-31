@@ -124,11 +124,11 @@ module Canon
 
           # Check each matched child in parent1
           matched1.all? do |child1|
-            # Get its match in tree2
+            # Get its match in tree2 and check it is a child of parent2
+            # (child2.parent == parent2 is O(1); Array#include? scanned
+            # every child of parent2 per matched child).
             child2 = @matching.match_for1(child1)
-
-            # Check if child2 is actually a child of parent2
-            parent2.children.include?(child2)
+            !child2.nil? && child2.parent == parent2
           end
         end
 

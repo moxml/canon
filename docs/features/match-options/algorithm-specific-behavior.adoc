@@ -65,6 +65,24 @@ The Semantic algorithm applies match options during **signature calculation and 
 * Operation-level analysis
 * Content evolution tracking
 
+**Semantic matcher options** (passed through `match:`):
+
+* `similarity_threshold` - Jaccard threshold for similarity matching
+  (default `0.95`).
+* `hash_matching`, `similarity_matching`, `propagation` - phase toggles
+  (defaults on).
+* `move_matching` - opt-in subtree-hash move matching: paired relocated
+  subtrees become MOVE operations instead of DELETE + INSERT (default
+  `false`).
+* `rename_detection` / `rename_threshold` - opt-in content-similarity
+  rename matching: paired different-label nodes become RENAME operations
+  (default `false` / `0.9`).
+
+Custom matcher options run the pure-Ruby lane (the native canon-rs fast
+path serves the format's default resolved match options). See
+link:../../../understanding/algorithms/semantic-tree-diff/[Semantic Tree Diff]
+for the phase details.
+
 == Match Dimension Handling by Algorithm
 
 This table shows how each algorithm interprets each match dimension:
@@ -184,9 +202,10 @@ Canon::Comparison.equivalent?(doc1, doc2,
   },
   verbose: true
 )
-# Result: EQUIVALENT (with MOVE operation)
-# Reason: Elements have same signatures, just reordered
-# Semantic algorithm detects this as a MOVE operation
+# Result: EQUIVALENT
+# Reason: Elements keep the same signature path and parent, so they
+# stay matched in place. Cross-parent relocation is reported as a MOVE
+# with match: { move_matching: true }.
 ----
 
 == Match Profile Behavior Differences
@@ -379,9 +398,11 @@ end
 
 === Semantic Algorithm Performance
 
-* **Speed**: Slower (quadratic worst case)
+* **Speed**: Near-linear for typical documents; MB-scale pairs complete in
+  seconds in the default lane
 * **Memory**: Higher (builds tree structures)
-* **Best for**: Documents < 10KB or where intelligence is worth the cost
+* **Best for**: operation analysis, move/rename detection and word-level
+  spans; large documents under the node-count hazard limit
 
 == See Also
 

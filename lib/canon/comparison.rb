@@ -617,6 +617,9 @@ module Canon
           next if dimension == :preprocessing
           next if dimension == :semantic_diff
           next if dimension == :similarity_threshold
+          next if dimension == :move_matching
+          next if dimension == :rename_detection
+          next if dimension == :rename_threshold
           next if dimension == :unicode_normalization
           next if dimension == :numeric_tolerance
           next if dimension == :semantic_types

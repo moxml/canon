@@ -231,11 +231,97 @@ module Canon
 
         # Get the position of this node among its siblings
         #
-        # @return [Integer, nil] 0-based index, or nil if no parent
+        # @return [Integer, nil] 0-based index, or nil for the root
         def position
+          child_index
+        end
+
+        # 0-based index among all siblings, memoized through the parent's
+        # child-index map (one O(children) pass per parent, then O(1)).
+        # The cache is keyed on the parent's children version, so a
+        # sibling list mutation invalidates it without touching every
+        # child.
+        #
+        # @return [Integer, nil] 0-based index, or nil for the root
+        def child_index
           return nil unless parent
 
-          parent.children.index(self)
+          version = parent.children_version
+          if defined?(@child_index_version) &&
+              @child_index_version == version && !@child_index.nil?
+            return @child_index
+          end
+
+          @child_index_version = version
+          @child_index = parent.child_index_map[self]
+        end
+
+        # 0-based ordinal among siblings sharing this node's label —
+        # the index used by XPath (`label[ordinal+1]`) and
+        # {Canon::Diff::PathBuilder} (`label[ordinal]`). Cached on the
+        # parent's children version like {#child_index}.
+        #
+        # @return [Integer] 0-based same-label ordinal (0 for the root)
+        def sibling_ordinal
+          return 0 unless parent
+
+          version = parent.children_version
+          if defined?(@sibling_ordinal_version) &&
+              @sibling_ordinal_version == version &&
+              !@sibling_ordinal.nil?
+            return @sibling_ordinal
+          end
+
+          @sibling_ordinal_version = version
+          @sibling_ordinal = parent.sibling_ordinal_map[self] || 0
+        end
+
+        # Incremented whenever this node's cached computations are
+        # invalidated, so children can detect a stale positional cache.
+        #
+        # @return [Integer] children version
+        def children_version
+          @children_version ||= 0
+        end
+
+        # Child => 0-based index among all children, built once per parent.
+        #
+        # @return [Hash<TreeNode, Integer>]
+        def child_index_map
+          @child_index_map ||= begin
+            map = {}.compare_by_identity
+            children.each_with_index { |child, index| map[child] = index }
+            map
+          end
+        end
+
+        # Child => 0-based ordinal among same-label siblings, built once
+        # per parent.
+        #
+        # @return [Hash<TreeNode, Integer>]
+        def sibling_ordinal_map
+          @sibling_ordinal_map ||= begin
+            counts = Hash.new(0)
+            map = {}.compare_by_identity
+            children.each do |child|
+              label = child.label
+              map[child] = counts[label]
+              counts[label] += 1
+            end
+            map
+          end
+        end
+
+        # Drop the positional caches held on this node (its index and its
+        # same-label ordinal). Does not touch the parent maps or the
+        # signature/weight caches.
+        #
+        # @return [void]
+        def reset_position_cache
+          @child_index = nil
+          @child_index_version = nil
+          @sibling_ordinal = nil
+          @sibling_ordinal_version = nil
         end
 
         # Get depth of this node (distance from root)
@@ -268,6 +354,7 @@ module Canon
         # @return [TreeNode] The added child
         def add_child(child, position: nil)
           child.parent = self
+          child.reset_position_cache
 
           if position
             children.insert(position, child)
@@ -287,7 +374,10 @@ module Canon
         # @return [TreeNode, nil] The removed child, or nil if not found
         def remove_child(child)
           removed = children.delete(child)
-          removed&.parent = nil
+          if removed
+            removed.parent = nil
+            removed.reset_position_cache
+          end
 
           # Invalidate cached computations
           invalidate_cache if removed
@@ -305,7 +395,9 @@ module Canon
           return nil unless index
 
           old_child.parent = nil
+          old_child.reset_position_cache
           new_child.parent = self
+          new_child.reset_position_cache
           children[index] = new_child
 
           # Invalidate cached computations
@@ -457,6 +549,10 @@ module Canon
 
         # Get XPath for this node
         #
+        # Built from the cached same-label sibling ordinals (O(1) after
+        # the parent maps are built once), so no string cache is kept
+        # here — the path is a pure function of the ancestor chain.
+        #
         # @return [String] XPath expression
         def xpath
           return @source_node.path if nokogiri_source?(@source_node)
@@ -484,14 +580,8 @@ module Canon
 
           while node
             if node.parent
-              # Get position among siblings with same label
-              siblings = node.parent.children.select do |c|
-                c.label == node.label
-              end
-              position = siblings.index(node) + 1 # 1-based indexing for XPath
-
-              # Always include index for clarity and precision
-              segments.unshift("#{node.label}[#{position}]")
+              # 1-based ordinal among siblings with the same label
+              segments.unshift("#{node.label}[#{node.sibling_ordinal + 1}]")
             else
               segments.unshift(node.label)
             end
@@ -558,6 +648,10 @@ module Canon
           @signature = nil
           @weight = nil
           @similarity_set = nil
+          @child_index_map = nil
+          @sibling_ordinal_map = nil
+          @children_version = children_version + 1
+          reset_position_cache
 
           # Propagate upward
           parent&.invalidate_cache

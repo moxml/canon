@@ -340,6 +340,25 @@ module Canon
 
       # -- hash phase (mirrors Matchers::HashMatcher) -----------------------
 
+      # NodeSignature equality: a node's signature is its root-to-node
+      # path of signature components joined with "/". Comparing the
+      # memoized components in lockstep up the ancestor chains avoids
+      # building signature objects, path arrays and joined strings for
+      # every node in the replay. (The component comparison is stricter
+      # than joined-string equality for pathological labels/attribute
+      # values containing "/" — such a pair falls back to the pure-Ruby
+      # lane, never to a mismatched match.)
+      def same_signature?(node1, node2)
+        while node1 && node2
+          return false unless node1.signature_component ==
+            node2.signature_component
+
+          node1 = node1.parent
+          node2 = node2.parent
+        end
+        node1.nil? && node2.nil?
+      end
+
       def hash_phase(matching, tree2, match1, match2)
         nodes2 = collect_nodes(tree2).sort_by do |node|
           -Core::NodeWeight.for(node).value
@@ -349,8 +368,7 @@ module Canon
 
           node1 = match2[node2]
           next unless node1 && !matching.matched1?(node1)
-          next unless Core::NodeSignature.for(node1) ==
-            Core::NodeSignature.for(node2)
+          next unless same_signature?(node1, node2)
           next unless subtrees_match?(node1, node2)
 
           if matching.add(node1, node2) &&
@@ -370,8 +388,7 @@ module Canon
         return true unless parent1 && parent2
         return true if matching.matched1?(parent1)
         return true if matching.matched2?(parent2)
-        return true unless Core::NodeSignature.for(parent1) ==
-          Core::NodeSignature.for(parent2)
+        return true unless same_signature?(parent1, parent2)
         return true unless nodes_match?(parent1, parent2)
 
         if matching.add(parent1, parent2)
@@ -444,67 +461,14 @@ module Canon
 
       # -- similarity phase (mirrors Matchers::SimilarityMatcher) -----------
 
-      SIMILARITY_THRESHOLD = 0.95
-      private_constant :SIMILARITY_THRESHOLD
-
-      def similarity_phase(matching, tree1, tree2)
-        unmatched1 = collect_nodes(tree1).reject { |n| matching.matched1?(n) }
-        unmatched2 = collect_nodes(tree2).reject { |n| matching.matched2?(n) }
-        groups1 = group_by_loose_signature(unmatched1)
-        groups2 = group_by_loose_signature(unmatched2)
-
-        groups2.each do |signature, nodes2|
-          nodes1 = groups1[signature]
-          next if nodes1.nil? || nodes1.empty?
-
-          return nil unless match_similarity_group(matching, nodes1, nodes2)
-        end
-        true
-      end
-
-      # Mirrors SimilarityMatcher#match_group: pick the best candidate per
-      # tree2 node inside the signature group (penalizing attribute
-      # differences when the group is ambiguous), then add matches in
-      # descending similarity order.
-      def match_similarity_group(matching, nodes1, nodes2)
-        matches = []
-        ambiguous = nodes1.size > 1
-        ws1 = nodes1.map { |node| whitespace_sensitive?(node) }
-
-        nodes2.each do |node2|
-          next if matching.matched2?(node2)
-
-          best_match = nil
-          best_similarity = SIMILARITY_THRESHOLD
-          ws2 = whitespace_sensitive?(node2)
-
-          nodes1.each_with_index do |node1, index|
-            next if matching.matched1?(node1)
-            next if (ws1[index] || ws2) && node1.value != node2.value
-
-            similarity = node1.similarity_to(node2)
-            if similarity >= SIMILARITY_THRESHOLD && ambiguous &&
-                !node1.attributes.empty?
-              attr_diff = node1.attribute_difference(node2)
-              similarity *= (1.0 - attr_diff) if attr_diff.positive?
-            end
-            next unless similarity > best_similarity
-
-            best_similarity = similarity
-            best_match = node1
-            break if similarity >= 1.0
-          end
-
-          matches << [best_match, node2, best_similarity] if best_match
-        end
-
-        matches.sort_by! { |_, _, similarity| -similarity }
-        matches.each do |node1, node2, _similarity|
-          next if matching.matched1?(node1)
-          next if matching.matched2?(node2)
-
-          return nil unless matching.add(node1, node2)
-        end
+      # The similarity-phase replay is exactly Matchers::SimilarityMatcher
+      # at its default threshold; the optimized group matcher (including
+      # the large-group probe) is reused rather than duplicated here.
+      def similarity_phase(matching, tree1, tree2) # rubocop:disable Naming/PredicateMethod
+        Matchers::SimilarityMatcher.new(
+          tree1, tree2, matching,
+          threshold: Matchers::SimilarityMatcher::DEFAULT_THRESHOLD
+        ).match
         true
       end
 
@@ -515,12 +479,6 @@ module Canon
           whitespace_sensitive?(node2)
 
         node1.value != node2.value
-      end
-
-      def group_by_loose_signature(nodes)
-        nodes.group_by do |node|
-          Core::NodeSignature.for(node, include_attributes: false)
-        end
       end
 
       # -- structural propagation phase (mirrors StructuralPropagator) -----
@@ -585,7 +543,8 @@ module Canon
         return false if matched1.empty?
 
         matched1.all? do |child1|
-          parent2.children.include?(matching.match_for1(child1))
+          child2 = matching.match_for1(child1)
+          !child2.nil? && child2.parent == parent2
         end
       end
 

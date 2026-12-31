@@ -440,4 +440,48 @@ RSpec.describe Canon::TreeDiff::Core::Matching do
       expect(matching).to be_valid
     end
   end
+
+  describe "#add_relaxed" do
+    it "adds a pair even when matched ancestors do not correspond" do
+      tree1_root = tree_node_class.new(label: "root")
+      tree1_a = tree_node_class.new(label: "a")
+      tree1_item = tree_node_class.new(label: "item", value: "x")
+      tree1_a.add_child(tree1_item)
+      tree1_b = tree_node_class.new(label: "b")
+      tree1_root.add_child(tree1_a)
+      tree1_root.add_child(tree1_b)
+
+      tree2_root = tree_node_class.new(label: "root")
+      tree2_a = tree_node_class.new(label: "a")
+      tree2_b = tree_node_class.new(label: "b")
+      tree2_item = tree_node_class.new(label: "item", value: "x")
+      tree2_b.add_child(tree2_item)
+      tree2_root.add_child(tree2_a)
+      tree2_root.add_child(tree2_b)
+
+      matching = described_class.new
+      expect(matching.add(tree1_a, tree2_a)).to be true
+      expect(matching.add(tree1_b, tree2_b)).to be true
+      # Strict add rejects the moved pair: parent a is matched to a, but
+      # the second node sits under b.
+      expect(matching.add(tree1_item, tree2_item)).to be false
+
+      expect(matching.add_relaxed(tree1_item, tree2_item)).to be true
+      expect(matching.match_for1(tree1_item)).to eq(tree2_item)
+      expect(matching.match_for2(tree2_item)).to eq(tree1_item)
+      expect(matching.prefix_closure?).to be false
+    end
+
+    it "rejects an already matched node" do
+      node1 = tree_node_class.new(label: "a")
+      node2 = tree_node_class.new(label: "a")
+      other2 = tree_node_class.new(label: "a")
+
+      matching = described_class.new
+      matching.add(node1, node2)
+
+      expect(matching.add_relaxed(node1, other2)).to be false
+      expect(matching.add_relaxed(other2, node2)).to be false
+    end
+  end
 end

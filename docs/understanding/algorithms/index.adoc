@@ -40,7 +40,7 @@ Canon supports two algorithms for document comparison:
 
 |**Performance**
 |Fast (linear with document size)
-|Slower (quadratic worst case)
+|Near-linear for typical documents (probe-based similarity, indexed detection)
 
 |**Memory**
 |Low (line-by-line processing)
@@ -195,10 +195,12 @@ graph TD
 
 === Semantic Algorithm Performance
 
-**Time Complexity**: O(n²) worst case, O(n log n) typical
-* Quadratic worst case (highly restructured)
-* Logarithmic typical case (similar structure)
-* Slower on large documents
+**Time Complexity**: near-linear for typical documents
+* Subtree anchors are O(n log n); large similarity groups use a probe over
+  token postings instead of an exhaustive pair scan; operation detection
+  indexes candidates by label and content tokens
+* Move and rename matching are opt-in and near-linear
+* MB-scale pairs complete in seconds in the default lane
 
 **Memory Usage**: Higher
 * Builds tree structures in memory

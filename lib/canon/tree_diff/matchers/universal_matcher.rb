@@ -51,6 +51,16 @@ module Canon
           # Enable structural propagation
           enable_propagation: true,
 
+          # Enable subtree-hash move matching (opt-in; default off keeps
+          # the default lane Ruby/canon-rs-compatible)
+          move_matching: false,
+
+          # Enable content-similarity rename matching (opt-in)
+          rename_detection: false,
+
+          # Minimum Jaccard similarity for a rename pair
+          rename_threshold: 0.9,
+
           # Maximum propagation depth (nil = adaptive)
           max_propagation_depth: nil,
 
@@ -100,9 +110,24 @@ module Canon
             similarity_matching_phase(tree1, tree2, matching)
           end
 
+          # Phase 2b: Move matching (opt-in, subtree-hash identity)
+          if @options[:move_matching]
+            move_matching_phase(tree1, tree2, matching)
+          end
+
           # Phase 3: Structural propagation
           if @options[:enable_propagation]
             propagation_phase(tree1, tree2, matching)
+          end
+
+          # Phase 4: Rename detection (opt-in, content similarity),
+          # followed by another propagation pass so renamed nodes'
+          # parents (bottom-up) and children (top-down) are matched.
+          if @options[:rename_detection]
+            rename_detection_phase(tree1, tree2, matching)
+            if @options[:enable_propagation]
+              propagation_phase(tree1, tree2, matching)
+            end
           end
 
           finalize_statistics(matching)
@@ -127,6 +152,8 @@ module Canon
             match_ratio_tree2: 0.0,
             phases_executed: [],
           }
+          @statistics[:move_matches] = 0 if @options[:move_matching]
+          @statistics[:rename_matches] = 0 if @options[:rename_detection]
         end
 
         # Execute hash-based matching phase
@@ -169,20 +196,49 @@ module Canon
           @statistics[:similarity_matches] = matching.size - before_count
         end
 
+        # Execute move matching phase (opt-in subtree-hash identity)
+        #
+        # @param tree1 [TreeNode] First tree root
+        # @param tree2 [TreeNode] Second tree root
+        # @param matching [Matching] Matching object to update
+        def move_matching_phase(tree1, tree2, matching)
+          @statistics[:phases_executed] << :move_matching
+
+          before_count = matching.size
+          MoveMatcher.new(tree1, tree2, matching).match
+          @statistics[:move_matches] = matching.size - before_count
+        end
+
+        # Execute rename detection phase (opt-in content similarity)
+        #
+        # @param tree1 [TreeNode] First tree root
+        # @param tree2 [TreeNode] Second tree root
+        # @param matching [Matching] Matching object to update
+        def rename_detection_phase(tree1, tree2, matching)
+          @statistics[:phases_executed] << :rename_matching
+
+          before_count = matching.size
+          RenameMatcher.new(tree1, tree2, matching,
+                            threshold: @options[:rename_threshold]).match
+          @statistics[:rename_matches] = matching.size - before_count
+        end
+
         # Execute structural propagation phase
         #
         # @param tree1 [TreeNode] First tree root
         # @param tree2 [TreeNode] Second tree root
         # @param matching [Matching] Matching object to update
         def propagation_phase(tree1, tree2, matching)
-          @statistics[:phases_executed] << :propagation
+          unless @statistics[:phases_executed].include?(:propagation)
+            @statistics[:phases_executed] << :propagation
+          end
 
           before_count = matching.size
 
           propagator = StructuralPropagator.new(tree1, tree2, matching)
           propagator.propagate
 
-          @statistics[:propagation_matches] = matching.size - before_count
+          @statistics[:propagation_matches] += matching.size - before_count
         end
 
         # Finalize statistics after matching is complete

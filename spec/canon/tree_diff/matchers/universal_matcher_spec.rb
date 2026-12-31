@@ -375,4 +375,101 @@ RSpec.describe Canon::TreeDiff::Matchers::UniversalMatcher do
       expect(propagator).to have_received(:propagate)
     end
   end
+
+  describe "move matching (opt-in)" do
+    def build_move_trees
+      item1 = Canon::TreeDiff::Core::TreeNode.new(label: "item", value: "X")
+      a1 = Canon::TreeDiff::Core::TreeNode.new(label: "a")
+      a1.add_child(item1)
+      b1 = Canon::TreeDiff::Core::TreeNode.new(label: "b")
+      root1 = Canon::TreeDiff::Core::TreeNode.new(label: "root")
+      root1.add_child(a1)
+      root1.add_child(b1)
+
+      item2 = Canon::TreeDiff::Core::TreeNode.new(label: "item", value: "X")
+      a2 = Canon::TreeDiff::Core::TreeNode.new(label: "a")
+      b2 = Canon::TreeDiff::Core::TreeNode.new(label: "b")
+      b2.add_child(item2)
+      root2 = Canon::TreeDiff::Core::TreeNode.new(label: "root")
+      root2.add_child(a2)
+      root2.add_child(b2)
+      [root1, root2, item1, item2]
+    end
+
+    it "matches identical subtrees across non-corresponding parents" do
+      root1, root2, item1, item2 = build_move_trees
+      matcher = described_class.new(move_matching: true)
+
+      matching = matcher.match(root1, root2)
+
+      expect(matching.match_for1(item1)).to equal(item2)
+      expect(matcher.statistics[:move_matches]).to eq(1)
+      expect(matcher.statistics[:phases_executed]).to include(:move_matching)
+    end
+
+    it "leaves the default lane without move matching" do
+      root1, root2, item1, = build_move_trees
+      matcher = described_class.new
+
+      matching = matcher.match(root1, root2)
+
+      expect(matching.matched1?(item1)).to be false
+      expect(matcher.statistics).not_to have_key(:move_matches)
+    end
+  end
+
+  describe "rename detection (opt-in)" do
+    def build_rename_trees
+      para = Canon::TreeDiff::Core::TreeNode.new(label: "para",
+                                                 value: "shared text")
+      root1 = Canon::TreeDiff::Core::TreeNode.new(label: "root")
+      root1.add_child(para)
+
+      section = Canon::TreeDiff::Core::TreeNode.new(label: "section",
+                                                    value: "shared text")
+      root2 = Canon::TreeDiff::Core::TreeNode.new(label: "root")
+      root2.add_child(section)
+      [root1, root2, para, section]
+    end
+
+    it "matches a different-label node with similar content" do
+      root1, root2, para, section = build_rename_trees
+      matcher = described_class.new(rename_detection: true)
+
+      matching = matcher.match(root1, root2)
+
+      expect(matching.match_for1(para)).to equal(section)
+      expect(matching.match_for1(root1)).to equal(root2)
+      expect(matcher.statistics[:rename_matches]).to eq(1)
+      expect(matcher.statistics[:phases_executed]).to include(:rename_matching)
+    end
+
+    it "does not match different-label nodes with different content" do
+      para = Canon::TreeDiff::Core::TreeNode.new(label: "para",
+                                                 value: "alpha beta gamma")
+      root1 = Canon::TreeDiff::Core::TreeNode.new(label: "root")
+      root1.add_child(para)
+      section = Canon::TreeDiff::Core::TreeNode.new(
+        label: "section", value: "completely different text",
+      )
+      root2 = Canon::TreeDiff::Core::TreeNode.new(label: "root")
+      root2.add_child(section)
+      matcher = described_class.new(rename_detection: true)
+
+      matching = matcher.match(root1, root2)
+
+      expect(matching.matched1?(para)).to be false
+      expect(matcher.statistics[:rename_matches]).to eq(0)
+    end
+
+    it "leaves the default lane without rename detection" do
+      root1, root2, para, = build_rename_trees
+      matcher = described_class.new
+
+      matching = matcher.match(root1, root2)
+
+      expect(matching.matched1?(para)).to be false
+      expect(matcher.statistics).not_to have_key(:rename_matches)
+    end
+  end
 end

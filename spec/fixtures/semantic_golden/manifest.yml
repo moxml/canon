@@ -1,0 +1,80 @@
+# Golden semantic tree diff corpus (moxml/canon#450).
+#
+# Each case names a before/after document pair and the expected minimal
+# operation sequence from the semantic lane. `match` options are passed
+# through `match:` to `Canon::Comparison.equivalent?`; `operations` is
+# the exact ordered list of operation types. Cases with word-level
+# spans list the expected token-level spans per DiffNode (dimension and
+# [operation, text] segments).
+cases:
+  - name: move
+    before: move-before.xml
+    after: move-after.xml
+    format: xml
+    match:
+      move_matching: true
+    operations: [move]
+    equivalent: false
+
+  - name: rename
+    before: rename-before.xml
+    after: rename-after.xml
+    format: xml
+    match:
+      rename_detection: true
+    operations: [rename]
+    equivalent: false
+
+  - name: insert-delete
+    before: insert-delete-before.xml
+    after: insert-delete-after.xml
+    format: xml
+    operations: [insert]
+    equivalent: false
+
+  - name: word-text
+    before: word-text-before.xml
+    after: word-text-after.xml
+    format: xml
+    operations: [update]
+    equivalent: false
+    word_spans:
+      - dimension: text_content
+        segments:
+          - [equal, "Hello "]
+          - [delete, "brave "]
+          - [equal, "world"]
+
+  - name: word-attr
+    before: word-attr-before.xml
+    after: word-attr-after.xml
+    format: xml
+    operations: [update]
+    equivalent: false
+    word_spans:
+      - dimension: attribute_values
+        segments:
+          - [equal, 'kind="']
+          - [delete, "alpha"]
+          - [insert, "beta"]
+          - [equal, '"']
+
+  - name: word-pair
+    before: word-pair-before.xml
+    after: word-pair-after.xml
+    format: xml
+    operations: [insert, delete, update]
+    equivalent: false
+    word_spans:
+      - dimension: element_structure
+        segments:
+          - [delete, "20"]
+          - [insert, "21"]
+      - dimension: element_structure
+        segments:
+          - [delete, "20"]
+          - [insert, "21"]
+      - dimension: text_content
+        segments:
+          - [delete, "10"]
+          - [insert, "11"]

@@ -451,9 +451,11 @@ end
 
 === Semantic Output Generation
 
-* **Speed**: Slower (quadratic worst case)
+* **Speed**: Near-linear for typical documents (tree structures, subtree
+  anchors, probe-based similarity, indexed operation detection)
 * **Memory**: Higher (tree structures in memory)
-* **Scaling**: Best for smaller documents (< 10KB)
+* **Scaling**: Handles MB-scale documents in the default lane (see the
+  semantic algorithm performance notes)
 
 == Common Patterns
 

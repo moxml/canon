@@ -44,6 +44,9 @@ module Canon
           hash_matching: options.fetch(:hash_matching, true),
           similarity_matching: options.fetch(:similarity_matching, true),
           propagation: options.fetch(:propagation, true),
+          move_matching: options.fetch(:move_matching, false),
+          rename_detection: options.fetch(:rename_detection, false),
+          rename_threshold: options[:rename_threshold] || 0.9,
           attribute_order: options[:attribute_order] || :ignore,
           format: format,
         }
@@ -174,6 +177,8 @@ module Canon
 
         node.children = merged
         merged.each { |c| c.parent = node }
+        merged.last&.invalidate_cache
+        node.invalidate_cache
       end
 
       # Create format-specific adapter
