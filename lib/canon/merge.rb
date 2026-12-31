@@ -288,6 +288,7 @@ module Canon
               native: :auto, identity_attribute: nil)
       style = normalize_conflict_style(conflict_style)
       fmt = resolve_format(format, base, ours, theirs)
+      guard_inputs!(base, ours, theirs, fmt)
       outcome = merge_outcome(fmt, base, ours, theirs, native,
                               identity_attribute)
       Result.new(
@@ -296,6 +297,23 @@ module Canon
         format: fmt,
         conflict_style: style,
       )
+    end
+
+    # Apply the parse-hardening input guards before either engine lane:
+    # the native merge parses in Rust and would otherwise bypass the
+    # pure-Ruby parsers' byte/depth/alias limits.
+    def guard_inputs!(base, ours, theirs, fmt)
+      [base, ours, theirs].each do |doc|
+        next unless doc.is_a?(String)
+
+        Canon::Limits.check_file_size!(doc, fmt)
+        case fmt
+        when :json
+          Canon::Limits.check_json_input!(doc, format: :json)
+        when :yaml
+          Canon::YamlParsing.safe_load(doc, aliases: true) if doc.include?("*")
+        end
+      end
     end
 
     # -- engine selection ---------------------------------------------------

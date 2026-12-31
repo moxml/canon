@@ -18,6 +18,7 @@ module Canon
     #   resolved json gem's default contract is)
     # @return [Object] the parsed Ruby document
     def parse(json, strict_duplicate_keys: false)
+      Canon::Limits.check_json_input!(json, format: :json)
       ::Yeptris::JSON.load(json,
                            strict_duplicate_keys: strict_duplicate_keys)
     end

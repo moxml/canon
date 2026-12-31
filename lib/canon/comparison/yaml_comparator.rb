@@ -99,7 +99,9 @@ module Canon
         def parse_yaml(obj)
           return obj unless obj.is_a?(String)
 
-          Canon::YamlParsing.safe_load(obj, aliases: true)
+          value = Canon::YamlParsing.safe_load(obj, aliases: true)
+          Canon::Limits.check_value_node_count!(value, :yaml)
+          value
         end
       end
     end

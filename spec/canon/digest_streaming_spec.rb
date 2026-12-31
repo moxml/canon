@@ -345,10 +345,13 @@ RSpec.describe Canon::Digest do
       expect { described_class.digest_io(StringIO.new(too_deep), :json) }
         .to raise_error(Canon::ValidationError)
       # The in-memory engine's guard is build-dependent (the mingw
-      # builds cap lower): it refuses the guard-depth document on
-      # every build.
+      # builds cap lower): canon's parse-hardening depth limit refuses
+      # the guard-depth document on every build with a deterministic
+      # SizeLimitExceededError.
       expect { described_class.digest(too_deep, :json) }
-        .to raise_error(Canon::ValidationError)
+        .to raise_error(Canon::SizeLimitExceededError) { |error|
+          expect(error.limit_type).to eq(:document_depth)
+        }
     end
   end
 

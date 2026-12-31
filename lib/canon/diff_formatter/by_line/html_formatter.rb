@@ -86,9 +86,10 @@ module Canon
         end
 
         # Format a context using its DiffLines
-        def format_context_from_lines(context, lines1, _lines2)
+        def format_context_from_lines(context, lines1, _lines2) # rubocop:disable Metrics/MethodLength
           output = []
 
+          # rubocop:disable Metrics/BlockLength
           context.lines.each do |diff_line|
             case diff_line.type
             when :unchanged
@@ -185,7 +186,9 @@ module Canon
                                                           :marker) || :green)
               end
             end
+            break if truncate_output_lines?(output)
           end
+          # rubocop:enable Metrics/BlockLength
 
           output.join("\n")
         end

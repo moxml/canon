@@ -17,14 +17,19 @@ module Canon
         def self.parse(node, preprocessing = :none, preserve_whitespace: false,
                        parser: nil)
           # If already a Canon::Xml::Node, return as-is
-          return node if node.is_a?(Canon::Xml::Node)
+          if node.is_a?(Canon::Xml::Node)
+            return Canon::Limits.check_tree_node_count!(node, :xml)
+          end
 
           # If it's a Nokogiri or Moxml node, convert to DataModel
           unless node.is_a?(String)
-            return convert_from_node(node,
-                                     preserve_whitespace: preserve_whitespace,
-                                     parser: parser)
+            converted = convert_from_node(
+              node, preserve_whitespace: preserve_whitespace, parser: parser
+            )
+            return Canon::Limits.check_tree_node_count!(converted, :xml)
           end
+
+          Canon::Limits.check_xml_input!(node, format: :xml)
 
           # Normalize encoding before preprocessing (UTF-16 strings can't use strip, etc.)
           node = Canon::Xml::DataModel.normalize_encoding(node)
@@ -35,13 +40,16 @@ module Canon
           # Select parser backend
           resolved_parser = parser || resolve_parser_config
 
-          if resolved_parser == :sax
-            Canon::Xml::SaxBuilder.parse(xml_string,
-                                         preserve_whitespace: preserve_whitespace)
-          else
-            Canon::Xml::DataModel.from_xml(xml_string,
-                                           preserve_whitespace: preserve_whitespace)
-          end
+          parsed = if resolved_parser == :sax
+                     Canon::Xml::SaxBuilder.parse(
+                       xml_string, preserve_whitespace: preserve_whitespace
+                     )
+                   else
+                     Canon::Xml::DataModel.from_xml(
+                       xml_string, preserve_whitespace: preserve_whitespace
+                     )
+                   end
+          Canon::Limits.check_tree_node_count!(parsed, :xml)
         end
 
         # Apply preprocessing transformation to XML string

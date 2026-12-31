@@ -267,6 +267,11 @@ show_diffs: :all, theme: nil)
                 (value.keys - [:__diffs__]).any?
 
               diffs.each_with_index do |diff, diff_idx|
+                if @max_lines&.positive? && @line_count >= @max_lines
+                  @truncated = true
+                  break
+                end
+
                 is_last_diff = diff_idx == diffs.length - 1
                 current_connector = if is_last_diff && !has_children
                                       connector
@@ -278,6 +283,8 @@ show_diffs: :all, theme: nil)
                 output << line
                 @line_count += line.count("\n") + 1
               end
+
+              break if @truncated
 
               # Recurse into child diffs at this path
               if has_children

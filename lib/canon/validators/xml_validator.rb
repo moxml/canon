@@ -29,6 +29,8 @@ module Canon
       def self.validate!(input)
         return if input.nil? || input.strip.empty?
 
+        Canon::Limits.check_xml_input!(input, format: :xml)
+
         if Canon::RactorSupport.main_ractor? && Canon::NokogiriLoader.available?
           nokogiri_validate!(input)
         else
@@ -46,6 +48,8 @@ module Canon
           config.strict.nonet
         end
       rescue Nokogiri::XML::SyntaxError => e
+        Canon::Limits.raise_for_xml_entity_error!(e, :xml)
+        Canon::Limits.raise_for_xml_engine_error!(e, :xml)
         location = extract_location(e)
         raise Canon::ValidationError.new(
           e.message.split("\n").first,
@@ -64,6 +68,8 @@ module Canon
       # @return [void]
       def self.engine_validate!(input)
         Canon::XmlParsing.parse(input)
+      rescue Canon::SizeLimitExceededError
+        raise
       rescue StandardError => e
         location = extract_location(e)
         raise Canon::ValidationError.new(

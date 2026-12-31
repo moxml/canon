@@ -39,6 +39,8 @@ module Canon
       # @return [Nodes::RootNode] Root of the data model tree
       def self.parse(xml_string, preserve_whitespace: false,
 strip_doctype: false)
+        Canon::Limits.check_xml_input!(xml_string, format: :xml)
+
         # Strip DOCTYPE to prevent the SAX engine from expanding DTD default attributes
         # This is needed for C14N which should NOT include default attributes from DTD
         # Use string methods instead of complex regex to avoid ReDoS vulnerability
@@ -48,7 +50,25 @@ strip_doctype: false)
 
         builder = new(preserve_whitespace: preserve_whitespace)
         Canon::Xml::Sax.parse(xml_string, builder)
-        builder.result
+        result = builder.result
+        errors = result.parse_errors
+        if errors.any? && errors.any? { |msg| xml_depth_error?(msg) }
+          limit = Canon::Limits.effective_xml_depth_limit(:xml)
+          if limit
+            depth = Canon::Limits.xml_markup_depth(xml_string, limit)
+            raise Canon::SizeLimitExceededError.new(:document_depth, depth,
+                                                    limit)
+          end
+        end
+        Canon::Limits.check_tree_node_count!(result, :xml)
+        result
+      end
+
+      # True when a SAX parser error message reports the engine's element
+      # nesting limit.
+      def self.xml_depth_error?(message)
+        message.include?("nesting too deep") ||
+          message.include?("Excessive depth")
       end
 
       # Strip DOCTYPE declaration without using complex regex

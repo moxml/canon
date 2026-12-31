@@ -168,7 +168,12 @@ Key variables:
 
 * `CANON_MAX_FILE_SIZE` - Maximum file size in bytes (default: 5,242,880 = 5MB)
 * `CANON_MAX_NODE_COUNT` - Maximum tree node count (default: 10,000)
+* `CANON_MAX_DEPTH` - Maximum document nesting depth (default: 1,000)
 * `CANON_MAX_DIFF_LINES` - Maximum diff output lines (default: 10,000)
+
+See link:../../_references/hazard-limits.adoc[Hazard limits] for the
+parse-hardening limits (entity expansion, YAML alias bombs, HTML/JSON
+nesting, comparison node counts) and the error taxonomy.
 
 == Override system
 

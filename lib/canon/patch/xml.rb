@@ -127,6 +127,8 @@ module Canon
       # @param to [String] the target XML document
       # @return [String] the <diff> document
       def generate(from, to)
+        Canon::Limits.check_xml_input!(from, format: :xml)
+        Canon::Limits.check_xml_input!(to, format: :xml)
         context = Canon::XmlParsing.moxml_context
         work = context.parse(from, noblanks: true)
         target = context.parse(to, noblanks: true)
@@ -147,6 +149,8 @@ module Canon
       # @param patch [String] the <diff> document
       # @return [String] the patched document in canon's canonical XML form
       def apply(document, patch)
+        Canon::Limits.check_xml_input!(document, format: :xml)
+        Canon::Limits.check_xml_input!(patch, format: :xml)
         context = Canon::XmlParsing.moxml_context
         doc = context.parse(document, noblanks: true)
         namespaces, specs = parse_patch(patch)

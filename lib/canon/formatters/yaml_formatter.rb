@@ -21,6 +21,26 @@ module Canon
       end
 
       def self.sort_yaml_keys(obj)
+        counter = [0]
+        limit = Canon::Limits.max_node_count(:yaml)
+        depth_limit = Canon::Limits.configured_depth_limit(:yaml)
+        sorted_yaml_value(obj, 0, counter, limit, depth_limit)
+      end
+
+      def self.sorted_yaml_value(obj, depth, counter, limit, depth_limit)
+        if obj.is_a?(Hash) || obj.is_a?(Array)
+          depth += 1
+          if depth_limit&.positive? && depth > depth_limit
+            raise Canon::SizeLimitExceededError.new(:document_depth, depth,
+                                                    depth_limit)
+          end
+        end
+        counter[0] += 1
+        if limit&.positive? && counter[0] > limit
+          raise Canon::SizeLimitExceededError.new(:node_count, counter[0],
+                                                  limit)
+        end
+
         case obj
         when Hash
           # Single pass: sorted keys once, one rebuilt hash (the
@@ -31,15 +51,19 @@ module Canon
           # homogeneous String keys sort exactly as before.
           sorted = {}
           obj.keys.sort_by { |key| [key.class.name, key.to_s] }.each do |key|
-            sorted[key] = sort_yaml_keys(obj[key])
+            sorted[key] = sorted_yaml_value(obj[key], depth, counter, limit,
+                                            depth_limit)
           end
           sorted
         when Array
-          obj.map { |item| sort_yaml_keys(item) }
+          obj.map do |item|
+            sorted_yaml_value(item, depth, counter, limit, depth_limit)
+          end
         else
           obj
         end
       end
+      private_class_method :sorted_yaml_value
     end
   end
 end

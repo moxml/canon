@@ -86,6 +86,8 @@ module Canon
                              match_opts_hash)
           node2 = parse_node(html2, match_opts_hash[:preprocessing],
                              match_opts_hash)
+          Canon::Limits.check_tree_node_count!(node1, :html)
+          Canon::Limits.check_tree_node_count!(node2, :html)
 
           # Detect HTML version from parsed nodes
           html_version = detect_html_version_from_node(node1)

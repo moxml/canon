@@ -22,6 +22,8 @@ module Canon
       def self.validate!(input)
         return if input.nil? || input.strip.empty?
 
+        Canon::Limits.check_html_input!(input, format: :html)
+
         # Strip XML declaration for validation (it's not critical for parsing)
         cleaned_input = input.sub(/\A\s*<\?xml[^?]*\?>\s*/, "")
 
@@ -53,6 +55,7 @@ module Canon
       def self.validate_xhtml!(input)
         Canon::XmlParsing.moxml_context.parse(input, strict: true)
       rescue Moxml::ParseError => e
+        Canon::Limits.check_xml_depth_on_failure!(input, format: :xml)
         location = extract_engine_location(e, input)
         raise Canon::ValidationError.new(
           e.message.split("\n").first,
@@ -95,6 +98,7 @@ module Canon
       def self.validate_html5!(input)
         doc = Moxml.new.parse_html(input, mode: :whatwg,
                                           collect_errors: true)
+        Canon::Limits.check_moxml_tree!(doc, :html)
         errors = doc.parse_diagnostics.reject do |e|
           DOCTYPE_CLASS_CODES.include?(e[:code])
         end
