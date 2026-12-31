@@ -1,7 +1,7 @@
-# The SOTA board (moxml/canon#408, W3.2): canon against the field on
+# The field board (moxml/canon#408, W3.2): canon against the field on
 # the same documents. The committed page is the reference run; this
 # nightly job regenerates it as an artifact so drift is visible.
-name: sota-board
+name: field-board
 
 permissions:
   contents: read
@@ -28,13 +28,13 @@ jobs:
           sudo apt-get install -y -qq libxml2-utils
           python3 -m pip install --quiet lxml xmldiff jcs canonicaljson
 
-      - name: Run the SOTA board
+      - name: Run the field board
         run: bundle exec rake performance:board
 
       - uses: actions/upload-artifact@v4
         with:
-          name: sota-board
+          name: field-board
           path: |
-            docs/_references/sota-board.adoc
-            tmp/sota-board.yml
+            docs/_references/field-board.adoc
+            tmp/field-board.yml
           retention-days: 30

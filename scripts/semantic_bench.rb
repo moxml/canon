@@ -5,7 +5,7 @@
 #
 # Times the semantic comparison lane (`diff_algorithm: :semantic`) on
 # generated XML document pairs at 100 KB and 1 MB — the same documents
-# and mutations the SOTA/field board's compare table uses — for both
+# and mutations the field board's compare table uses — for both
 # the pure-Ruby matcher (`native: false`) and the native canon-rs fast
 # path (`native: :auto`), boolean and verbose:
 #

@@ -106,7 +106,7 @@ canonical output's byte identity against the same ledger;
 behaviour contract and the constant-memory check; the allocation
 budgets lanes (`digest_stream_xml`, `digest_stream_json`,
 `digest_stream_yaml`) carry the per-call allocation ceilings, and
-the SOTA board carries the streaming digest rows.
+the field board carries the streaming digest rows.
 
 == 6. Streaming canonical output
 

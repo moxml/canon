@@ -3,19 +3,19 @@
 require "spec_helper"
 require_relative "../../../scripts/competitor_bench"
 
-# Review gate for the SOTA board (docs/_references/sota-board.adoc,
+# Review gate for the field board (docs/_references/field-board.adoc,
 # moxml/canon#408): the page exists for every operation canon sells,
 # carries the reference-run context and exact commands, and the renderer
 # keeps its contract on a synthetic result.
-RSpec.describe "SOTA board document review" do
+RSpec.describe "Field board document review" do
   let(:path) do
-    File.join(__dir__, "../../../docs/_references/sota-board.adoc")
+    File.join(__dir__, "../../../docs/_references/field-board.adoc")
   end
   let(:doc) { File.read(path) }
 
   it "exists with the reference-run header, commands and the law" do
     expect(File.exist?(path)).to be(true)
-    expect(doc).to include("= SOTA board")
+    expect(doc).to include("= Field board")
     expect(doc).to include("== Reference run")
     expect(doc).to include("| Generated |")
     expect(doc).to include("| Machine |")

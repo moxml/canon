@@ -23,7 +23,7 @@ namespace :performance do
     runner.run_benchmarks
   end
 
-  desc "Benchmark canon against the field on the same documents (SOTA board)"
+  desc "Benchmark canon against the field on the same documents (field board)"
   task :competitors do
     require_relative "../../scripts/competitor_bench"
     bench = CompetitorBench.new
@@ -45,7 +45,7 @@ namespace :performance do
     abort "benchmark gate failed" unless gate.run
   end
 
-  desc "Regenerate the SOTA board page (docs/_references/sota-board.adoc)"
+  desc "Regenerate the field board page (docs/_references/field-board.adoc)"
   task :board do
     require "fileutils"
     require_relative "../../scripts/competitor_bench"
