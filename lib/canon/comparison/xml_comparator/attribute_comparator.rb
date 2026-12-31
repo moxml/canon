@@ -190,6 +190,7 @@ differences)
             diff2: diff2,
             dimension: dimension,
             verbose: opts[:verbose],
+            match_options: opts[:match_opts],
           )
           differences << diff_node if diff_node
         end

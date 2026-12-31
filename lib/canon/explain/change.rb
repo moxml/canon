@@ -274,6 +274,8 @@ module Canon
             %i[changed array_length]
           when Canon::Comparison::UNEQUAL_ARRAY_ELEMENTS
             %i[changed array_element]
+          when Canon::Comparison::MOVED_NODE
+            %i[reordered element_position]
           when Canon::Comparison::UNEQUAL_TYPES
             %i[changed value_type]
           else

@@ -168,6 +168,7 @@ module Canon
             diff2: Comparison::UNEQUAL_ATTRIBUTES,
             dimension: :namespace_declarations,
             **opts,
+            match_options: opts[:match_opts],
           )
           diff_node.reason = reasons.join("; ") if diff_node && reasons.any?
           differences << diff_node if diff_node
@@ -209,6 +210,7 @@ changed, opts, differences)
             diff2: Comparison::UNEQUAL_ATTRIBUTES,
             dimension: :namespace_declarations,
             **opts,
+            match_options: opts[:match_opts],
           )
           differences << diff_node if diff_node
         end

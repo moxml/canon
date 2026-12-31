@@ -136,6 +136,12 @@ matching as `canon digest --tree`)
 
 |`--validator-command CMD`
 |External validator command for `--profile` diff (XML on stdin)
+
+|`--match-by VALUE`
+|Identity key for keyed matching: XML/HTML element attribute (`@id`, `id`,
+`xml:id`, `@name`, `@key`) or JSON/YAML array object field path (`id`,
+`name`, `metadata.name`); a mid-list insertion yields one insert/missing
+diff and reorders yield move diffs
 |===
 
 Output format details:
@@ -465,6 +471,11 @@ Individual dimension control (overrides profile settings):
 
 |`--whitespace-type BEHAVIOR`
 |Whitespace type sensitivity: `strict` (default), `normalize`
+
+|`--match-by VALUE`
+|Identity-keyed matching: XML/HTML attribute (`@id`, `xml:id`) or
+JSON/YAML field path (`id`, `metadata.name`); aligns keyed children/items
+and reports moves instead of a positional cascade
 |===
 
 See link:../features/match-options/[Match Options] for details.

@@ -33,6 +33,7 @@ module Canon
             match_profile: opts[:match_profile],
             match: opts[:match],
             preprocessing: opts[:preprocessing],
+            match_by: opts[:match_by],
             global_profile: opts[:global_profile],
             global_options: opts[:global_options],
           )

@@ -12,10 +12,16 @@ module Canon
         # @param tree_node1 [Canon::TreeDiff::Core::TreeNode, nil] First tree node
         # @param tree_node2 [Canon::TreeDiff::Core::TreeNode, nil] Second tree node
         # @param format [Symbol] Document format
+        # @param match_options [Hash, nil] Resolved match options (match_by
+        #   produces key-identified DiffNode paths)
         # @return [Hash] Enriched metadata hash
-        def self.enrich(tree_node1, tree_node2, format)
+        def self.enrich(tree_node1, tree_node2, format, match_options: nil)
+          match_by = Canon::Comparison::MatchOptions::MatchBy.spec(
+            match_options,
+          )
           {
-            path: build_path(tree_node1 || tree_node2, format),
+            path: build_path(tree_node1 || tree_node2, format,
+                             match_by: match_by),
             serialized_before: serialize(tree_node1),
             serialized_after: serialize(tree_node2),
             attributes_before: extract_attributes(tree_node1),
@@ -27,12 +33,16 @@ module Canon
         #
         # @param tree_node [Canon::TreeDiff::Core::TreeNode] Tree node
         # @param format [Symbol] Document format
+        # @param match_by [Canon::Comparison::MatchOptions::MatchBy::Spec, nil]
         # @return [String, nil] Canonical path with ordinal indices
-        def self.build_path(tree_node, format)
+        def self.build_path(tree_node, format, match_by: nil)
           return nil if tree_node.nil?
 
-          Canon::Diff::PathBuilder.build(tree_node,
-                                         format: format == :xml ? :document : :fragment)
+          Canon::Diff::PathBuilder.build(
+            tree_node,
+            format: format == :xml ? :document : :fragment,
+            match_by: match_by,
+          )
         end
 
         # Serialize a TreeNode's source node to string

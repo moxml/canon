@@ -47,6 +47,8 @@ module Canon
             render_unequal_array_lengths(diff, value_prefix, output)
           when Comparison::UNEQUAL_TYPES
             render_unequal_types(diff, value_prefix, output)
+          when Comparison::MOVED_NODE
+            render_moved_node(diff, value_prefix, output)
           else
             # Fallback for unknown diff types
             render_fallback(diff, value_prefix, output)
@@ -113,6 +115,22 @@ module Canon
           output << "#{prefix}└── + #{colorize(
             "#{diff[:value2].class.name}: #{format_value_for_diff(diff[:value2])}",
             theme_color(:added, :content) || :green,
+          )}"
+        end
+
+        # Render a moved keyed item
+        def render_moved_node(diff, prefix, output)
+          from_pos = diff[:moved_from]
+          to_pos = diff[:moved_to]
+          description = if from_pos && to_pos
+                          "moved from position #{from_pos} to #{to_pos}"
+                        else
+                          "moved"
+                        end
+          value_str = format_value_for_diff(diff[:value2])
+          output << "#{prefix}└── #{colorize(
+            "#{description}: #{value_str}",
+            theme_color(:informative, :content) || :cyan,
           )}"
         end
 

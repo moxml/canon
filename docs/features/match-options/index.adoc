@@ -530,6 +530,103 @@ xml4 = '<root xmlns:a="http://other.com"><a:item>value</a:item></root>'
 ----
 ====
 
+== Keyed matching (`match_by`)
+
+`match_by` aligns keyed collections by a stable identity instead of by
+position. Without it, inserting one element in an XML/HTML child list
+cascades a diff through every following sibling, and inserting or moving one
+object in a JSON/YAML array reads as a whole-array change.
+
+[cols="1,1,2,2"]
+|===
+|Option |Default |Values |Applies to
+
+|`match_by`
+|unset
+|XML/HTML attribute (`@id`, `id`, `xml:id`, `@name`, `@key`) or JSON/YAML
+field path (`id`, `name`, `metadata.name`), or the hash forms below
+|DOM: XML, HTML, JSON, YAML. Semantic: XML, JSON, YAML via the canon-rs
+native engine
+|===
+
+The option is resolved like the depth options (explicit `match:` or
+top-level `match_by:` > profile > global options > format defaults) and is
+comparison-only: it never alters canonical forms, digests, or serialization.
+
+[example]
+====
+[source,ruby]
+----
+# XML/HTML: align element children by @id / xml:id
+Canon::Comparison.equivalent?(old_xml, new_xml, match_by: "@id")
+
+# JSON/YAML: align array object items by field path
+Canon::Comparison.equivalent?(old_json, new_json, match_by: "id")
+Canon::Comparison.equivalent?(old_yaml, new_yaml,
+                              format: :yaml, match_by: "metadata.name")
+
+# Explicit forms and unordered collections
+Canon::Comparison.equivalent?(old_xml, new_xml,
+                              match: { match_by: { attribute: "@id" } })
+Canon::Comparison.equivalent?(old_json, new_json,
+                              match_by: { key: "id", unordered: true })
+
+# Parsed Ruby Hash/Array inputs also take the keyed lane
+Canon::Comparison.equivalent?(old_rows, new_rows, match_by: "id")
+----
+====
+
+From the command line: `canon diff old.xml new.xml --match-by @id` or
+`canon diff old.yaml new.yaml --match-by metadata.name`.
+
+Invalid values (empty names, malformed field paths, unknown hash keys, a
+hash kind that does not match the format, or a non-boolean `unordered`) raise
+`Canon::Error`.
+
+=== Ordering semantics
+
+Keyed collections are **ordered** by default:
+
+* XML/HTML: moved keyed elements are reported on the existing
+  `element_position` dimension (`:strict` — normative; `:ignore` — aligned
+  but not reported, so reordering is equivalent).
+* JSON/YAML: moved items emit a `:moved` (`MOVED_NODE`) difference whose
+  path identifies the item by key (e.g. `items[id=a]`); the minimal move set
+  is the pairs outside the longest increasing subsequence of right-side
+  positions, so an insertion never produces spurious moves.
+
+Pass `match_by: { attribute: "@id", unordered: true }` (XML/HTML) or
+`match_by: { key: "id", unordered: true }` (JSON/YAML) to compare the keyed
+collection as an unordered set: reordering is then equivalent, while
+insertions, deletions, and content changes still diff.
+
+=== Alignment rules
+
+* XML/HTML: element children carrying the identity attribute on both sides
+  align by key value; unmatched keyed elements are single insert/delete
+  diffs; unkeyed children and noise nodes fall back to the existing
+  positional/noise-aware walk unchanged. When only one side carries keyed
+  children, the existing comparator behavior applies unchanged.
+* JSON/YAML: arrays whose items are keyed objects on both sides align by key
+  (`1` and `"1"` never collide; dotted paths such as `metadata.name` are
+  followed through nested objects). Otherwise items align by canonical
+  element equality (FIFO/LCS-compatible), with positional fallback when no
+  pair exists.
+* Diff paths identify keyed elements/items by key: XML/HTML DiffNodes use
+  `/…/item[id=a]` segments, JSON/YAML difference paths use `items[id=a]`
+  (and `items[id=a].field` for nested changes).
+
+=== Algorithm support
+
+* **DOM algorithm (`diff_algorithm: :dom`)**: full support for XML, HTML,
+  JSON and YAML.
+* **Semantic algorithm (`diff_algorithm: :semantic`)**: `match_by` is passed
+  through to the canon-rs native matcher (XML, JSON and YAML string inputs
+  with the default match options, ordered keys). The pure-Ruby semantic
+  matcher does not implement keyed matching and raises `Canon::Error` when
+  `match_by` is requested without the native engine (or for HTML/non-string
+  inputs).
+
 == Depth options: Unicode, numeric tolerance, semantic types
 
 Three opt-in options refine value comparison beyond the dimension behaviors:

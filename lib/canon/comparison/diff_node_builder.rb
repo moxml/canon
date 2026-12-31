@@ -18,7 +18,8 @@ module Canon
       # enrichment (five display operations per difference) are
       # skipped entirely.
       def self.build(node1:, node2:, diff1:, diff2:, dimension:,
-                     verbose: false, **_opts)
+                     verbose: false, reason: nil, path: nil,
+                     match_options: nil, **_opts)
         raise ArgumentError, "dimension required for DiffNode" if dimension.nil?
 
         unless verbose
@@ -26,8 +27,10 @@ module Canon
                                            dimension: dimension)
         end
 
-        reason = build_reason(node1, node2, diff1, diff2, dimension)
-        metadata = enrich_metadata(node1, node2)
+        reason ||= build_reason(node1, node2, diff1, diff2, dimension)
+        metadata = enrich_metadata(node1, node2,
+                                   match_options: match_options)
+        metadata[:path] = path if path
 
         Canon::Diff::DiffNode.new(
           node1: node1,
@@ -83,10 +86,12 @@ module Canon
 
       # --- Metadata enrichment -----------------------------------------------
 
-      def self.enrich_metadata(node1, node2)
+      def self.enrich_metadata(node1, node2, match_options: nil)
+        match_by = MatchOptions::MatchBy.spec(match_options)
         {
           path: Canon::Diff::PathBuilder.build(node1 || node2,
-                                               format: :document),
+                                               format: :document,
+                                               match_by: match_by),
           serialized_before: serialize(node1),
           serialized_after: serialize(node2),
           attributes_before: extract_attributes(node1),

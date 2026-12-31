@@ -62,7 +62,9 @@ module Canon
       # True when the resolved match options are the format's default
       # resolution (the only option surface the native semantic entry
       # point mirrors). `max_node_count` is excluded: the Ruby integrator
-      # enforces it before matching.
+      # enforces it before matching. `match_by` is a pass-through option
+      # canon-rs serves natively (ordered keys only — canon-rs has no
+      # unordered-set semantics).
       #
       # @param format [Symbol] the semantic format
       # @param options [Hash] the resolved match options
@@ -71,7 +73,10 @@ module Canon
       def self.eligible?(format:, options:, default_options:)
         return false unless SUPPORTED_FORMATS.include?(format)
 
-        strip = ->(hash) { hash.except(:max_node_count) }
+        match_by = Canon::Comparison::MatchOptions::MatchBy.spec(options)
+        return false if match_by&.unordered
+
+        strip = ->(hash) { hash.except(:max_node_count, :match_by) }
         strip.call(options) == strip.call(default_options)
       end
 
@@ -105,17 +110,33 @@ module Canon
 
         result = begin
           Canon::Native.semantic_diff_options(
-            format.to_s, left, right,
-            { "profile" => "default", "max_node_count" => 0 }
+            format.to_s, left, right, native_options(options)
           )
         rescue StandardError, SystemStackError
           raise if native == true
 
           nil
         end
-        return nil unless result && ruby_compatible_phases?(result)
+        return nil unless result
+
+        match_by = Canon::Comparison::MatchOptions::MatchBy.spec(options)
+        return result["equivalent"] == true if match_by
+
+        return nil unless ruby_compatible_phases?(result)
 
         result["equivalent"] == true
+      end
+
+      # The native semantic option hash for a resolved match options hash:
+      # the default profile plus `match_by` when configured.
+      def self.native_options(options)
+        native = { "profile" => "default", "max_node_count" => 0 }
+        match_by = Canon::Comparison::MatchOptions::MatchBy.spec(options)
+        if match_by
+          native["match_by"] =
+            Canon::Comparison::MatchOptions::MatchBy.native_value(match_by)
+        end
+        native
       end
 
       # Container nesting depth of a JSON text outside string literals
@@ -199,6 +220,12 @@ module Canon
 
         result = native_result(left, right)
         return nil if result.nil?
+
+        match_by = Canon::Comparison::MatchOptions::MatchBy.spec(@options)
+        if match_by
+          return direct_native_diff(tree1, tree2, result, index1, index2)
+        end
+
         return nil unless self.class.ruby_compatible_phases?(result)
 
         native_pairs = build_native_pairs(result["matches"], index1, index2)
@@ -219,13 +246,33 @@ module Canon
       # lane (`native: true` propagates native errors).
       def native_result(left, right)
         Canon::Native.semantic_diff_options(
-          @format.to_s, left, right,
-          { "profile" => "default", "max_node_count" => 0 }
+          @format.to_s, left, right, self.class.native_options(@options)
         )
       rescue StandardError
         raise if @native == true
 
         nil
+      end
+
+      # Keyed matching: the native matcher is authoritative for `match_by`
+      # (keyed alignment adds pairs the Ruby matcher has no phase for), so
+      # its pair set becomes the matching directly. Ruby's OperationDetector
+      # and OperationConverter still build the operations and DiffNodes.
+      def direct_native_diff(tree1, tree2, result, index1, index2)
+        matches = result["matches"]
+        return nil unless matches.is_a?(Array)
+
+        matching = Core::Matching.new
+        matches.each do |entry|
+          node1 = index1[entry["a"]]
+          node2 = index2[entry["b"]]
+          return nil if node1.nil? || node2.nil?
+          return nil unless matching.add(node1, node2)
+        end
+
+        @integrator.diff_with_matching(
+          tree1, tree2, matching, statistics_from(result["statistics"])
+        )
       end
 
       # Maps the native `matches` pair list onto the Ruby tree nodes by

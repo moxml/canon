@@ -29,6 +29,7 @@ module Canon
         Canon::Comparison::UNEQUAL_ARRAY_ELEMENTS => "array_element",
         Canon::Comparison::UNEQUAL_TYPES => "value_type",
         Canon::Comparison::UNEQUAL_PRIMITIVES => "value",
+        Canon::Comparison::MOVED_NODE => "element_position",
       }.freeze
 
       module_function
