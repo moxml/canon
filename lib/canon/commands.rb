@@ -5,6 +5,7 @@ module Canon
   module Commands
     autoload :DiffCommand, "canon/commands/diff_command"
     autoload :DigestCommand, "canon/commands/digest_command"
+    autoload :ExplainCommand, "canon/commands/explain_command"
     autoload :FormatCommand, "canon/commands/format_command"
     autoload :MergeCommand, "canon/commands/merge_command"
     autoload :PatchCommand, "canon/commands/patch_command"
