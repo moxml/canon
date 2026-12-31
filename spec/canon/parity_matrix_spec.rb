@@ -44,7 +44,9 @@ RSpec.describe "cross-runtime API parity (Ruby surface)" do
     expect(ids).to include(
       "canonical_form", "canonical_digest", "streaming_digest", "equivalent",
       "diff", "semantic_diff", "patch_generate", "patch_apply", "merge_patch",
-      "merge_3way", "cbor", "rdfc", "native_engine", "cli"
+      "merge_3way", "merge_3way_markup", "cbor", "rdfc", "multidoc", "toml",
+      "jsonld", "agent_payload", "xmldsig", "redline", "package", "explain",
+      "einvoice_profiles", "hazard_limits", "native_engine", "cli"
     )
   end
 

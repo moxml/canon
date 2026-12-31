@@ -12,15 +12,22 @@ require "yaml"
 # every ledgered divergence family.
 class ConformanceReport
   # The gate specs `rake conformance:report` runs with the report variable
-  # set: the corpus gates that record case counts plus the vendored vector
-  # suites whose gates are example-counted.
+  # set: the corpus/vector gates that record case counts plus the vendored
+  # vector suites whose gates are example-counted.
   GATE_SPECS = %w[
     spec/canon/corpora/xml_conformance_spec.rb
     spec/canon/corpora/json_test_suite_spec.rb
     spec/canon/corpora/json_csc_spec.rb
     spec/canon/corpora/yaml_test_suite_spec.rb
     spec/canon/json/jcs_spec.rb
+    spec/canon/json/jcs_vectors_spec.rb
     spec/canon/xml/c14n_w3c_examples_spec.rb
+    spec/canon/cbor_spec.rb
+    spec/canon/rdfc_spec.rb
+    spec/canon/toml_spec.rb
+    spec/canon/jsonld_spec.rb
+    spec/canon/agent_payload_spec.rb
+    spec/canon/multidoc_spec.rb
   ].freeze
 
   OUTPUT = "docs/_references/conformance-matrix.adoc"
@@ -31,6 +38,13 @@ class ConformanceReport
     "JSONTestSuite" => "json_test_suite_spec.rb",
     "json-csc (RFC 8785 JCS reference vectors)" => "json_csc_spec.rb",
     "yaml-test-suite" => "yaml_test_suite_spec.rb",
+    "JCS conformance vectors (RFC 8785 / OSTERA TS 1000)" => "jcs_vectors_spec.rb",
+    "CBOR deterministic encoding (RFC 8949)" => "cbor_spec.rb",
+    "W3C RDFC-1.0 test suite (rdf-canon)" => "rdfc_spec.rb",
+    "toml-test corpus" => "toml_spec.rb",
+    "W3C JSON-LD 1.1 toRdf suite subset" => "jsonld_spec.rb",
+    "agent-payload canonicalization vectors" => "agent_payload_spec.rb",
+    "multi-document streams (canon-rs identity vectors)" => "multidoc_spec.rb",
   }.freeze
 
   # Suites whose gate is example-counted rather than case-counted (no
@@ -70,6 +84,11 @@ class ConformanceReport
       "keys by contract where RFC 8259 allows them syntactically " \
       "(JSONTestSuite tags them y_) — an owned strict-surface design " \
       "decision, not a parse bug",
+    ["toml-test corpus", "engine_unavailable"] =>
+      "optional engine: TOML 1.1 parsing runs on the teptris gem, which is " \
+      "not a gemspec dependency (owner decision); a bundle without teptris " \
+      "cannot exercise the TOML source lane — install the teptris gem to " \
+      "run the corpus gate",
   }.freeze
 
   def initialize(report_path)
@@ -142,10 +161,11 @@ class ConformanceReport
       bucket = examples[file]
       next if bucket.nil?
 
-      total = bucket.values.sum
+      total, text = example_result(bucket)
+      pending = bucket["pending"].to_i
+      notes = pending.positive? ? "example-counted gate; #{pending} pending" : "example-counted gate"
       rows << [
-        suite, "—", total.to_s, bucket["passed"].to_s, "—",
-        "#{bucket['passed']}/#{total}", "example-counted gate"
+        suite, "—", total.to_s, bucket["passed"].to_s, "—", text, notes
       ]
     end
     [
@@ -153,7 +173,10 @@ class ConformanceReport
       "",
       "One row per suite and lane: the corpus cases run, the cases",
       "meeting their gate contract, the ledgered divergences by family,",
-      "the gate's own RSpec example count, and row qualifiers.",
+      "the gate's own RSpec example count, and row qualifiers. Gate",
+      "examples counts passed/failed examples; pending examples (a lane",
+      "whose optional engine is not installed in this run) are noted",
+      "separately.",
       "",
       "[cols=\"3,2,1,1,2,2,3\"]",
       "|===",
@@ -188,8 +211,20 @@ class ConformanceReport
     bucket = record["_examples"]
     return "—" if bucket.nil?
 
-    total = bucket.values.sum
-    "#{bucket['passed']}/#{total}"
+    example_result(bucket).last
+  end
+
+  # [examples run (passed + failed), "passed/total (pending pending)"]
+  # — pending examples are skipped lanes (an optional engine or native
+  # extension absent in this run), not gate failures.
+  def example_result(bucket)
+    passed = bucket["passed"].to_i
+    failed = bucket["failed"].to_i
+    pending = bucket["pending"].to_i
+    total = passed + failed
+    text = "#{passed}/#{total}"
+    text = "#{text} (#{pending} pending)" if pending.positive?
+    [total, text]
   end
 
   def postures
@@ -231,12 +266,23 @@ class ConformanceReport
       "* Corpora: `spec/fixtures/corpora/` — the libxml2 XML instance",
       "  corpus (MIT), JSONTestSuite (MIT), yaml-test-suite (MIT), the",
       "  RFC 8785 (JCS) reference vectors from json-canonicalization",
-      "  (Apache-2.0), the W3C C14N 1.1 examples (`spec/fixtures/c14n/`)",
-      "  and the RFC 8785 worked example in `spec/canon/json/jcs_spec.rb`.",
-      "  Licence files are vendored alongside the corpora.",
+      "  (Apache-2.0), the W3C C14N 1.1 examples (`spec/fixtures/c14n/`),",
+      "  the RFC 8785 / OSTERA TS 1000 dual vectors",
+      "  (`spec/fixtures/jcs_vectors/`), the W3C RDFC-1.0 test suite",
+      "  (`spec/fixtures/rdfc10/`), the toml-test corpus",
+      "  (`spec/fixtures/toml/toml-test/`), the W3C JSON-LD 1.1 toRdf",
+      "  suite subset (`spec/fixtures/jsonld/`), the shared agent-payload",
+      "  vectors (`spec/fixtures/agent_payload/`), and the RFC 8949",
+      "  Appendix A CBOR vectors and canon-rs multi-document identity",
+      "  vectors carried in the gate specs. Licence files are vendored",
+      "  alongside the corpora.",
       "* Gates: `spec/canon/corpora/*_spec.rb`, `spec/canon/json/jcs_spec.rb`,",
-      "  `spec/canon/xml/c14n_w3c_examples_spec.rb` — each records its row",
-      "  through `spec/support/conformance_registry.rb`.",
+      "  `spec/canon/json/jcs_vectors_spec.rb`,",
+      "  `spec/canon/xml/c14n_w3c_examples_spec.rb`, `spec/canon/cbor_spec.rb`,",
+      "  `spec/canon/rdfc_spec.rb`, `spec/canon/toml_spec.rb`,",
+      "  `spec/canon/jsonld_spec.rb`, `spec/canon/agent_payload_spec.rb`,",
+      "  `spec/canon/multidoc_spec.rb` — each records its row through",
+      "  `spec/support/conformance_registry.rb`.",
       "* Regenerate: `rake conformance:report`.",
       "",
     ]

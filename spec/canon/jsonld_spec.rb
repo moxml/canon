@@ -24,6 +24,81 @@ require "openssl"
 # * The remaining examples pin the module API, the offline context
 #   loader, the hazard limits and the CBOR-LD tracking hook. Ported to
 #   canon-rs tests/jsonld.rs.
+#
+# The vendored W3C toRdf suite subset is case-counted for the published
+# conformance matrix (moxml/canon#409): `JsonldSuiteGate` drives the same
+# manifest the assertions below run over.
+module JsonldSuiteGate
+  ROOT = File.expand_path("../fixtures/jsonld", __dir__).freeze
+
+  module_function
+
+  def manifest
+    @manifest ||= Canon::JsonParsing.parse(
+      File.read(File.join(ROOT, "manifest.json")),
+    )
+  end
+
+  def contexts_map
+    @contexts_map ||= Dir[File.join(ROOT, "toRdf", "**", "*context*.jsonld")]
+      .to_h do |path|
+        rel = path.delete_prefix("#{ROOT}/")
+        ["https://w3c.github.io/json-ld-api/tests/#{rel}", File.read(path)]
+      end
+  end
+
+  def kwargs_for(entry)
+    option = entry["option"] || {}
+    kwargs = {
+      contexts: contexts_map,
+      base: option["base"] || "#{manifest.fetch('baseIri')}#{entry['input']}",
+    }
+    case option["rdfDirection"]
+    when "i18n-datatype" then kwargs[:rdf_direction] = :i18n_datatype
+    when "compound-literal" then kwargs[:rdf_direction] = :compound_literal
+    end
+    if option["expandContext"]
+      kwargs[:expand_context] =
+        File.read(File.join(ROOT, option["expandContext"]))
+    end
+    kwargs
+  end
+
+  def outcome(entry)
+    input = File.read(File.join(ROOT, entry.fetch("input")))
+    if entry["expect"]
+      expected = Canon::Rdfc.canonicalize(
+        File.read(File.join(ROOT, entry["expect"])),
+      )
+      Canon::Jsonld.canonical_rdf(input, **kwargs_for(entry)) == expected ? :passed : :failed
+    else
+      begin
+        Canon::Jsonld.canonical_rdf(input, **kwargs_for(entry))
+        :failed
+      rescue Canon::Error
+        :passed
+      end
+    end
+  rescue StandardError
+    :failed
+  end
+
+  def record_conformance
+    tests = manifest.fetch("tests")
+    outcomes = tests.map { |entry| outcome(entry) }
+    positive = tests.count { |entry| entry["expect"] }
+    ConformanceRegistry.record(
+      suite: "W3C JSON-LD 1.1 toRdf suite subset",
+      lane: "jsonld: Canon::Jsonld",
+      total: outcomes.length,
+      passed: outcomes.count(:passed),
+      notes: "#{positive} positive and #{tests.length - positive} negative " \
+             "evaluation tests; expected outputs compared as RDFC-1.0 " \
+             "canonical N-Quads",
+    )
+  end
+end
+
 RSpec.describe Canon::Jsonld do
   def fixture_dir
     File.join(__dir__, "../fixtures/jsonld")
@@ -47,24 +122,11 @@ RSpec.describe Canon::Jsonld do
 
   describe "W3C JSON-LD 1.1 toRdf suite subset" do
     it "passes every vendored positive and negative evaluation test" do
-      base_iri = manifest.fetch("baseIri")
+      tests = JsonldSuiteGate.manifest.fetch("tests")
       failures = []
-      tests = manifest.fetch("tests")
       tests.each do |entry|
-        input_path = File.join(fixture_dir, entry.fetch("input"))
-        input = File.read(input_path)
-        option = entry["option"] || {}
-        kwargs = { contexts: contexts_map,
-                   base: option["base"] || "#{base_iri}#{entry['input']}" }
-        case option["rdfDirection"]
-        when "i18n-datatype" then kwargs[:rdf_direction] = :i18n_datatype
-        when "compound-literal" then kwargs[:rdf_direction] = :compound_literal
-        end
-        if option["expandContext"]
-          kwargs[:expand_context] =
-            File.read(File.join(fixture_dir, option["expandContext"]))
-        end
-
+        input = File.read(File.join(fixture_dir, entry.fetch("input")))
+        kwargs = JsonldSuiteGate.kwargs_for(entry)
         if entry["expect"]
           expected = Canon::Rdfc.canonicalize(
             File.read(File.join(fixture_dir, entry["expect"])),
@@ -82,6 +144,11 @@ RSpec.describe Canon::Jsonld do
       end
       expect(tests.length).to eq(78)
       expect(failures).to be_empty
+    end
+
+    it "records the W3C JSON-LD toRdf conformance matrix row" do
+      expect(JsonldSuiteGate.manifest.fetch("tests").length).to eq(78)
+      JsonldSuiteGate.record_conformance if ConformanceRegistry.enabled?
     end
   end
 

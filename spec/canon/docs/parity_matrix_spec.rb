@@ -58,18 +58,23 @@ RSpec.describe "parity-matrix document review" do
   it "renders the manifest's shipped symbols and statuses" do
     manifest["operations"].each do |operation|
       operation.fetch("runtimes").each_value do |entry|
-        next unless entry["status"] == "shipped"
-
-        (entry["symbols"] || []).each do |symbol|
-          expect(doc).to include("`#{symbol}`")
-        end
-        (entry["commands"] || []).each do |command|
-          expect(doc).to include("`#{command}`")
+        if entry["status"] == "shipped"
+          (entry["symbols"] || []).each do |symbol|
+            expect(doc).to include("`#{symbol}`")
+          end
+          (entry["commands"] || []).each do |command|
+            expect(doc).to include("`#{command}`")
+          end
+        elsif entry["ref"]
+          # Every non-shipped entry with a reference renders its status
+          # label and reference, so the page never hides a tracked gap.
+          label = ParityMatrixReport::STATUS_LABELS.fetch(entry["status"])
+          expect(doc).to include("#{label} (#{entry['ref']})")
         end
       end
     end
-    expect(doc).to include("in review (moxml/canon#488)")
     expect(doc).to include("planned (moxml/canon#478)")
+    expect(doc).to include("shipped")
   end
 
   it "is canonical sorted-key JSON with valid statuses and runtimes" do
@@ -103,10 +108,20 @@ RSpec.describe "parity-matrix document review" do
     c_abi_symbols = c_abi.dig("runtimes", "rust", "symbols")
     expect(wasm_symbols).to all(start_with("wasm:"))
     expect(c_abi_symbols).to all(start_with("c_abi:"))
-    expect(wasm_symbols.length).to eq(30)
-    expect(c_abi_symbols.length).to eq(30)
-    expect(wasm_symbols).to include("wasm:merge_options")
-    expect(c_abi_symbols).to include("c_abi:canon_merge_options")
+    # The face lists mirror canon-rs 0.1.12's src/wasmface.rs and
+    # canon-c/include/canon.h exports exactly (its parity contract test
+    # asserts set equality against the source, so the counts are exact).
+    expect(wasm_symbols.length).to eq(43)
+    expect(c_abi_symbols.length).to eq(41)
+    expect(wasm_symbols).to include(
+      "wasm:merge_options", "wasm:diff_options", "wasm:equivalent_options",
+      "wasm:jsonld_canonical_rdf", "wasm:yaml_multidoc_canonical_form",
+      "wasm:jsonl_equivalent"
+    )
+    expect(c_abi_symbols).to include(
+      "c_abi:canon_merge_options", "c_abi:canon_jsonld_canonical_rdf",
+      "c_abi:canon_yaml_multidoc_canonical_form", "c_abi:canon_jsonl_equivalent"
+    )
   end
 
   def synthetic_manifest

@@ -240,6 +240,12 @@ repos:
 * **link:docs/_references/hazard-limits.adoc[Hazard limits]** -
   Parse-hardening byte, depth, node-count, entity-expansion and alias
   limits: knobs, error taxonomy and production settings
+* **link:docs/_references/parity-matrix.adoc[Cross-runtime API parity matrix]** -
+  Ruby, Rust, Python and TypeScript surfaces for every operation
+* **link:docs/_references/conformance-matrix.adoc[Conformance matrix]** -
+  Corpus and conformance-vector pass counts per format and engine
+* **link:docs/_references/sota-board.adoc[SOTA board]** -
+  canon against the field on the same documents, with stated gaps
 * **link:docs/DIFF_FORMATTING[Diff formatting]** - Customizing diff output
 * **link:docs/CHARACTER_VISUALIZATION[Character visualization]** -
   Whitespace and special characters
@@ -1334,6 +1340,13 @@ bundle exec rake performance:quick
 # Compare against main branch (for PRs)
 bundle exec rake performance:compare
 
+# Tolerant threshold gate (relative CPU cost vs committed references)
+bundle exec rake performance:gate
+
+# SOTA board: canon against the field (regenerates docs/_references/sota-board.adoc)
+bundle exec rake performance:competitors
+bundle exec rake performance:board
+
 # Run specific category
 bundle exec rake performance:category[xml_parsing]
 
@@ -1341,6 +1354,13 @@ bundle exec rake performance:category[xml_parsing]
 bundle exec rake performance:json
 bundle exec rake performance:yaml
 ----
+
+The benchmark gate (`scripts/benchmark_gate.rb`, thresholds in
+`spec/support/benchmark_gate.yml`) gates relative CPU cost with a 4x
+tolerance; re-baseline after an intentional change with
+`CANON_BENCH_GATE_UPDATE=1 bundle exec rake performance:gate`. See
+link:docs/features/performance.adoc[Performance] for the gate, the
+allocation budgets and the SOTA board.
 
 === Benchmark Categories
 

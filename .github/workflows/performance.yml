@@ -32,3 +32,29 @@ jobs:
       - name: Retry performance benchmarks once
         if: steps.perf.outcome == 'failure'
         run: bundle exec rake performance:compare
+
+  # Benchmark regression gate (moxml/canon#484): each lane's time is
+  # divided by an in-run calibration loop and compared with the
+  # committed reference x tolerance (scripts/benchmark_gate.rb), so
+  # shared-runner load cancels and only a real time regression fails.
+  # One retry, as with the comparator above.
+  benchmark_gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: 3.4
+          bundler-cache: true
+
+      - name: Run the benchmark gate
+        id: gate
+        continue-on-error: true
+        run: bundle exec rake performance:gate
+
+      - name: Retry the benchmark gate once
+        if: steps.gate.outcome == 'failure'
+        run: bundle exec rake performance:gate

@@ -15,6 +15,101 @@ JCS_VECTORS_PROVENANCE = File.expand_path(
   "../../fixtures/jcs_vectors/PROVENANCE.txt", __dir__
 ).freeze
 
+# Case-counted gate for the published conformance matrix
+# (moxml/canon#409): drives the same vectors the assertions below run
+# over.
+module JcsVectorGate
+  # The two canonical outputs whose integer-shaped literal exceeds
+  # ±2^53 are valid OSTERA Annex A serializations of IEEE 754 doubles
+  # but re-parse as JSON text into canon's strict I-JSON integer
+  # refusal (PROVENANCE.txt).
+  INTEGER_REPARSE = %w[
+    exponent-threshold-1e20-fixed number-ecmascript-array
+  ].freeze
+
+  module_function
+
+  def cases
+    @cases ||= Canon::JsonParsing.parse(
+      File.read(JCS_VECTORS_FILE, encoding: Encoding::UTF_8),
+    ).fetch("cases")
+  end
+
+  def double_from_bits(bits)
+    [bits].pack("H*").unpack1("G")
+  end
+
+  def outcome_canonicalize(entry)
+    actual = Canon::Json::JCS.canonicalize(entry.fetch("input"))
+    return :failed unless actual == entry.fetch("expected")
+    return :failed unless actual.encoding == Encoding::UTF_8
+
+    hex = entry["expected_hex"]
+    return :failed if hex && actual.b.unpack1("H*") != hex
+
+    if INTEGER_REPARSE.include?(entry["id"])
+      refusal_outcome { Canon::Json::JCS.canonicalize(actual) }
+    else
+      Canon::Json::JCS.canonicalize(actual) == actual ? :passed : :failed
+    end
+  rescue StandardError
+    :failed
+  end
+
+  def outcome_number(entry)
+    value = double_from_bits(entry.fetch("bits"))
+    Canon::Json::JCS.serialize(value) == entry.fetch("expected") ? :passed : :failed
+  rescue StandardError
+    :failed
+  end
+
+  def refusal_outcome
+    yield
+    :failed
+  rescue Canon::Json::JCS::Error
+    :passed
+  end
+
+  def outcome_bytes_refusal(entry)
+    bytes = [entry.fetch("input_hex")].pack("H*")
+    return :failed unless refusal_outcome { Canon::Json::JCS.canonicalize(bytes) } == :passed
+
+    refusal_outcome do
+      Canon::Json::JCS.canonicalize(bytes.dup.force_encoding(Encoding::UTF_8))
+    end
+  rescue StandardError
+    :failed
+  end
+
+  def outcome(entry)
+    case entry.fetch("kind")
+    when "canonicalize" then outcome_canonicalize(entry)
+    when "canonicalize_number" then outcome_number(entry)
+    when "refuse_json"
+      refusal_outcome { Canon::Json::JCS.canonicalize(entry.fetch("input")) }
+    when "refuse_number"
+      value = double_from_bits(entry.fetch("bits"))
+      refusal_outcome { Canon::Json::JCS.serialize(value) }
+    when "refuse_bytes" then outcome_bytes_refusal(entry)
+    else :failed
+    end
+  end
+
+  def record_conformance
+    all = cases
+    outcomes = all.map { |entry| outcome(entry) }
+    kinds = all.group_by { |entry| entry["kind"] }
+      .sort.map { |kind, entries| "#{entries.length} #{kind}" }.join(", ")
+    ConformanceRegistry.record(
+      suite: "JCS conformance vectors (RFC 8785 / OSTERA TS 1000)",
+      lane: "json: Canon::Json::JCS",
+      total: outcomes.length,
+      passed: outcomes.count(:passed),
+      notes: "RFC 8785 and OSTERA TS 1000 v1.0 vectors: #{kinds}",
+    )
+  end
+end
+
 RSpec.describe "JCS conformance vectors (RFC 8785 / OSTERA TS 1000)" do
   let(:fixture) do
     Canon::JsonParsing.parse(File.read(JCS_VECTORS_FILE,
@@ -37,6 +132,11 @@ RSpec.describe "JCS conformance vectors (RFC 8785 / OSTERA TS 1000)" do
     ids = cases.map { |c| c["id"] }
     expect(ids.uniq).to eq(ids)
     expect(ids).not_to be_empty
+  end
+
+  it "records the JCS/OSTERA conformance matrix row" do
+    expect(JcsVectorGate.cases.length).to eq(80)
+    JcsVectorGate.record_conformance if ConformanceRegistry.enabled?
   end
 
   it "covers the RFC 8785 and OSTERA TS 1000 spec examples" do

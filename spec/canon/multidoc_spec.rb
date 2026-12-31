@@ -8,12 +8,119 @@ require "stringio"
 # half of moxml/canon-rs#42): YAML multi-document streams and JSON
 # Lines / NDJSON. The pinned hex digests are the canon-rs
 # tests/multidoc.rs vectors — the cross-runtime identity rows.
+#
+# The identity vectors are case-counted for the published conformance
+# matrix (moxml/canon#409): `MultidocIdentityGate` drives the same
+# pinned forms and digests the assertions below check.
+module MultidocIdentityGate
+  VECTORS = [
+    { id: "yaml-many-documents", kind: :yaml,
+      input: "a: 1\n---\nb: 2\n---\nc: 3\n",
+      canonical: "---\na: 1\n---\nb: 2\n---\nc: 3\n",
+      digest: "be89d6fb674c436c99709f4506c84f2700b184723021c60038ff1425381ff350" },
+    { id: "yaml-two-document-digests", kind: :yaml,
+      input: "a: 1\n---\nb: 2\n",
+      canonical: "---\na: 1\n---\nb: 2\n",
+      first_document_digest: "5a8370e6ce53158c1b87c4faa088fa4c16227221b38002dd0207123bf58748c6" },
+    { id: "yaml-keys-sorted-per-document", kind: :yaml,
+      input: "b: 2\na: 1\n---\nd: 4\nc: 3\n",
+      canonical: "---\na: 1\nb: 2\n---\nc: 3\nd: 4\n" },
+    { id: "yaml-empty-documents", kind: :yaml,
+      input: "---\n---\n", canonical: "--- \n--- \n" },
+    { id: "yaml-trailing-separator", kind: :yaml,
+      input: "a: 1\n---\n", canonical: "---\na: 1\n--- \n" },
+    { id: "yaml-document-end-marker", kind: :yaml,
+      input: "a: 1\n...\n", canonical: "---\na: 1\n" },
+    { id: "yaml-crlf", kind: :yaml,
+      input: "a: 1\r\n---\r\nb: 2\r\n", canonical: "---\na: 1\n---\nb: 2\n" },
+    { id: "jsonl-many-records", kind: :jsonl,
+      input: "{\"b\":1,\"a\":2}\n[3, 2]\n\"x\"\n",
+      canonical: "{\"a\":2,\"b\":1}\n[3,2]\n\"x\"\n",
+      digest: "2100a5fed506dc7ed1a88b51b5c45f67041668e004ba0434f8c384f6227430af" },
+    { id: "jsonl-trailing-newline", kind: :jsonl,
+      input: "{\"a\":1}\n{\"a\":2}",
+      canonical: "{\"a\":1}\n{\"a\":2}\n",
+      digest: "35a4bed300476fba01ebdfc26d809fe0945ce1d3a67f242fa1ec327e727b8279" },
+    { id: "jsonl-numeric-records", kind: :jsonl,
+      input: "1\n2\n3",
+      digest: "ad53e8806d17c82d38902738d1d47d96bddaade27513466322efa0f793149dd0" },
+    { id: "jsonl-crlf", kind: :jsonl,
+      input: "{\"a\":1}\r\n{\"a\":2}\r\n",
+      canonical: "{\"a\":1}\n{\"a\":2}\n" },
+    { id: "jsonl-sorted-set", kind: :jsonl, sorted: true,
+      input: "3\n1\n2\n", canonical: "1\n2\n3\n",
+      digest: "ad53e8806d17c82d38902738d1d47d96bddaade27513466322efa0f793149dd0" },
+  ].freeze
+
+  module_function
+
+  def outcome_yaml(vector)
+    form = Canon::Multidoc::Yaml.canonical_form(vector[:input])
+    return :failed if vector[:canonical] && form != vector[:canonical]
+    return :failed unless Canon::Multidoc::Yaml.canonical_form(form) == form
+
+    if vector[:digest] &&
+        Canon::Multidoc::Yaml.canonical_digest(vector[:input]) != vector[:digest]
+      return :failed
+    end
+
+    if vector[:first_document_digest]
+      digests = Canon::Multidoc::Yaml.digests(vector[:input])
+      return :failed unless digests.first == vector[:first_document_digest]
+    end
+    :passed
+  rescue StandardError
+    :failed
+  end
+
+  def outcome_jsonl(vector)
+    sorted = vector[:sorted] == true
+    form = Canon::Multidoc::Jsonl.canonical_form(vector[:input], sorted: sorted)
+    return :failed if vector[:canonical] && form != vector[:canonical]
+    return :failed unless Canon::Multidoc::Jsonl.canonical_form(form, sorted: sorted) == form
+
+    if vector[:digest]
+      digest = Canon::Multidoc::Jsonl.canonical_digest(vector[:input], sorted: sorted)
+      return :failed unless digest == vector[:digest]
+    end
+    :passed
+  rescue StandardError
+    :failed
+  end
+
+  def outcome(vector)
+    case vector[:kind]
+    when :yaml then outcome_yaml(vector)
+    when :jsonl then outcome_jsonl(vector)
+    else :failed
+    end
+  end
+
+  def record_conformance
+    outcomes = VECTORS.map { |vector| outcome(vector) }
+    ConformanceRegistry.record(
+      suite: "multi-document streams (canon-rs identity vectors)",
+      lane: "multidoc: Canon::Multidoc",
+      total: outcomes.length,
+      passed: outcomes.count(:passed),
+      notes: "YAML multi-document and JSON Lines canonical form, digest and " \
+             "per-document digest vectors pinned against canon-rs " \
+             "tests/multidoc.rs",
+    )
+  end
+end
+
 RSpec.describe "multi-document streams" do
   def sha256(text, algorithm: "sha256")
     OpenSSL::Digest.new(algorithm).hexdigest(text)
   end
 
   let(:empty_sha256) { sha256("") }
+
+  it "records the multi-document conformance matrix row" do
+    expect(MultidocIdentityGate::VECTORS.length).to eq(12)
+    MultidocIdentityGate.record_conformance if ConformanceRegistry.enabled?
+  end
 
   describe "Canon::Multidoc hazard limits" do
     it "pins the constants" do

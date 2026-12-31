@@ -10,6 +10,80 @@ require "openssl"
 # (docs/_references/toml-canonical-form.adoc): the same vectors are
 # asserted by canon-rs tests/toml.rs and re-derived by
 # scripts/cross_runtime_identity.rb.
+#
+# The vendored toml-test corpus is case-counted for the published
+# conformance matrix (moxml/canon#409): `TomlSuiteGate` drives the same
+# fixture files the assertions below run over.
+module TomlSuiteGate
+  ROOT = File.expand_path("../fixtures/toml/toml-test", __dir__).freeze
+
+  module_function
+
+  def valid_paths
+    Dir.glob(File.join(ROOT, "valid", "**", "*.toml"))
+  end
+
+  def invalid_paths
+    Dir.glob(File.join(ROOT, "invalid", "**", "*.toml"))
+  end
+
+  def outcome_valid(path)
+    input = File.read(path)
+    canonical = Canon::Toml.canonical_form(input)
+    return :failed unless Canon::Toml.canonical_form(canonical) == canonical
+    return :failed unless Canon::Toml.equivalent?(input, canonical)
+
+    # The canonical form is portable to a strict TOML 1.0 parser
+    # (teptris's own strict-mode token is :toml_1_0).
+    strict_mode = :toml_1_0 # rubocop:disable Naming/VariableNumber
+    Teptris::TOML.load(canonical, strict: strict_mode)
+    :passed
+  rescue StandardError
+    :failed
+  end
+
+  def outcome_invalid(path)
+    Canon::Toml.canonical_form(File.read(path))
+    :failed
+  rescue Canon::TomlParseError
+    :passed
+  rescue StandardError
+    :failed
+  end
+
+  def record_conformance
+    total = valid_paths.length + invalid_paths.length
+    unless Canon::Toml.available?
+      # teptris is an optional engine, not a gemspec dependency (owner
+      # decision): the row still renders with the engine-unavailable
+      # disposition so the matrix never silently drops the suite.
+      ConformanceRegistry.record(
+        suite: "toml-test corpus",
+        lane: "toml: Canon::Toml",
+        total: total,
+        passed: 0,
+        ledger: { "engine_unavailable" => total },
+        notes: "teptris engine not loadable in this bundle (optional engine; " \
+               "not a gemspec dependency) — install the teptris gem to run " \
+               "the TOML source lane",
+      )
+      return
+    end
+
+    outcomes = valid_paths.map { |path| outcome_valid(path) } +
+      invalid_paths.map { |path| outcome_invalid(path) }
+    ConformanceRegistry.record(
+      suite: "toml-test corpus",
+      lane: "toml: Canon::Toml",
+      total: outcomes.length,
+      passed: outcomes.count(:passed),
+      notes: "#{valid_paths.length} valid vectors (fixed point, equivalent " \
+             "to the source and accepted by a strict TOML 1.0 parser) and " \
+             "#{invalid_paths.length} invalid vectors (refused)",
+    )
+  end
+end
+
 RSpec.describe Canon::Toml do
   def canonical_vectors
     [
@@ -587,5 +661,11 @@ RSpec.describe Canon::Toml do
         expect(Canon.toml_diff("a = 1\n", "a = 2\n")).not_to be_equivalent
       end
     end
+  end
+
+  it "records the toml-test conformance matrix row" do
+    expect(TomlSuiteGate.valid_paths.length +
+           TomlSuiteGate.invalid_paths.length).to eq(39)
+    TomlSuiteGate.record_conformance if ConformanceRegistry.enabled?
   end
 end
