@@ -33,6 +33,37 @@ module Canon
   #   Canon::Native.merge_patch(format, target, patch)
   #   Canon::Native.merge_patch_generate(format, first, second)
   #   Canon::Native.merge(format, base, ours, theirs)
+  #   Canon::Native.cbor_canonical_form(bytes)
+  #   Canon::Native.cbor_canonical_digest(bytes)
+  #   Canon::Native.cbor_equivalent(first, second)
+  #   Canon::Native.cbor_diff(first, second)
+  #   Canon::Native.rdfc_canonicalize(nquads)
+  #   Canon::Native.rdfc_canonical_digest(nquads)
+  #   Canon::Native.rdfc_equivalent(first, second)
+  #   Canon::Native.rdfc_diff(first, second)
+  #
+  # The CBOR entry points follow canon-rs 0.1.11's deterministic CBOR
+  # face (RFC 8949 Section 4.2.1) and mirror {Canon::Cbor}: inputs are
+  # Strings of bytes (read as bytes regardless of encoding; a non-String
+  # raises ArgumentError), `cbor_canonical_form` returns the canonical
+  # bytes as an ASCII-8BIT String, `cbor_canonical_digest` returns the
+  # lowercase SHA-256 hex String, `cbor_equivalent` answers a Boolean,
+  # and `cbor_diff` returns the wasm-face diff JSON decoded into String-
+  # keyed Hashes: `{ "equivalent", "differences" }` where each
+  # difference is `{ "path", "kind", "message", "value_a", "value_b" }`
+  # (`kind` one of `"missing_node"`, `"extra_node"`, `"type_mismatch"`,
+  # `"value_mismatch"`; `value_a` / `value_b` are diagnostic-notation
+  # Strings or nil).
+  #
+  # The RDFC entry points follow canon-rs 0.1.11's RDF Dataset
+  # Canonicalization 1.0 face and mirror {Canon::Rdfc}: N-Quads inputs
+  # are UTF-8 Strings, `rdfc_canonicalize` returns the canonical
+  # N-Quads String, `rdfc_canonical_digest` the lowercase SHA-256 hex
+  # String, `rdfc_equivalent` a Boolean, and `rdfc_diff` the wasm-face
+  # diff JSON decoded into String-keyed Hashes: `{ "equivalent",
+  # "differences" }` where each difference is `{ "graph", "kind",
+  # "message", "statement" }` (`kind` one of `"missing_quad"`,
+  # `"extra_quad"`).
   #
   # Semantic entry points return the semantic result decoded from
   # canon-rs's JSON contract (String keys, the `JSON.parse` shape:
@@ -45,7 +76,7 @@ module Canon
   # `{ key: "id" }`), `rename_detection`, `rename_threshold`,
   # `move_matching`, `max_node_count`.
   #
-  # Patch entry points follow canon-rs 0.1.9: `patch_generate` returns
+  # Patch entry points follow canon-rs 0.1.11: `patch_generate` returns
   # the RFC 6902 operations as an Array of String-keyed Hashes for JSON
   # and YAML, and the RFC 5261 `<diff>` document text for XML;
   # `patch_apply` and `merge_patch` take the patch document text and
@@ -167,6 +198,38 @@ module Canon
         end
 
         def merge(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def cbor_canonical_form(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def cbor_canonical_digest(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def cbor_equivalent(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def cbor_diff(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def rdfc_canonicalize(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def rdfc_canonical_digest(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def rdfc_equivalent(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def rdfc_diff(*_args, **_kwargs)
           raise NotBuiltError, BUILD_HINT
         end
       end

@@ -1,12 +1,14 @@
 //! magnus 0.9.5 native Rust engine behind the Canon Ruby API.
 //!
-//! The processing model is `canon-rs` 0.1.9 (the Rust runtime of the
+//! The processing model is `canon-rs` 0.1.11 (the Rust runtime of the
 //! canon contract): canonical forms (inclusive C14N 1.1, RFC 8785 JCS,
-//! YAML, HTML), canonical digests, equivalence, structured differences,
-//! the semantic tree diff, the RFC 6902/7396/5261 patch formats, and the
-//! three-way structural merge. Every function is stateless — arguments
-//! in, Ruby values out — so the extension holds no global mutable state
-//! and independent calls are safe from worker Ractors.
+//! YAML, HTML), deterministic CBOR (RFC 8949 Section 4.2.1), RDF Dataset
+//! Canonicalization 1.0 (RDFC-1.0) for N-Quads, canonical digests,
+//! equivalence, structured differences, the semantic tree diff, the RFC
+//! 6902/7396/5261 patch formats, and the three-way structural merge.
+//! Every function is stateless — arguments in, Ruby values out — so the
+//! extension holds no global mutable state and independent calls are
+//! safe from worker Ractors.
 
 use magnus::{
     function, kwargs,
@@ -20,8 +22,8 @@ use canon_rs::{
     merge::{Conflict, MergeResult},
     patch::GeneratedPatch,
     semantic::{MatchBy, SemanticDiffOptions},
-    CanonicalizeOptions, ComparisonResult, DiffCode, DiffValue, Difference, Error as CanonRsError,
-    Format, JsonNumber, JsonValue, PatchValue, Profile,
+    CanonicalizeOptions, CborDiffResult, ComparisonResult, DiffCode, DiffValue, Difference,
+    Error as CanonRsError, Format, JsonNumber, JsonValue, PatchValue, Profile, RdfcDiffResult,
 };
 
 extern "C" {
@@ -76,6 +78,39 @@ fn canon_error(ruby: &Ruby, error: CanonRsError) -> Error {
             exception_class(ruby, "Canon::Json::JCS::Error"),
             error.to_string(),
         ),
+        CanonRsError::CborParse(message) => {
+            Error::new(exception_class(ruby, "Canon::CborParseError"), message)
+        }
+        CanonRsError::CborDuplicateKey(key) => {
+            Error::new(exception_class(ruby, "Canon::CborDuplicateKeyError"), key)
+        }
+        CanonRsError::CborNotDeterministic(message) => Error::new(
+            exception_class(ruby, "Canon::CborNotDeterministicError"),
+            message,
+        ),
+        CanonRsError::CborEncode(message) => {
+            Error::new(exception_class(ruby, "Canon::CborEncodeError"), message)
+        }
+        CanonRsError::NQuadsParse(message) => {
+            let class = exception_class(ruby, "Canon::NQuadsParseError");
+            let (line, column) = nquads_position(&message);
+            let line: Value = match line {
+                Some(number) => ruby.into_value(number).as_value(),
+                None => ruby.qnil().as_value(),
+            };
+            let column: Value = match column {
+                Some(number) => ruby.into_value(number).as_value(),
+                None => ruby.qnil().as_value(),
+            };
+            let keywords = kwargs!(ruby, "line" => line, "column" => column);
+            match class.new_instance((message.clone(), keywords)) {
+                Ok(instance) => Error::from(instance),
+                Err(_) => Error::new(class, message),
+            }
+        }
+        CanonRsError::Rdfc(message) => {
+            Error::new(exception_class(ruby, "Canon::RdfcError"), message)
+        }
         CanonRsError::SizeLimitExceeded {
             kind,
             actual,
@@ -97,6 +132,38 @@ fn canon_error(ruby: &Ruby, error: CanonRsError) -> Error {
         }
         other => Error::new(exception_class(ruby, "Canon::Error"), other.to_string()),
     }
+}
+
+/// The 1-based `line` and `column` carried by an N-Quads parse error
+/// message ("line N, column M: ..."), when present.
+fn nquads_position(message: &str) -> (Option<i64>, Option<i64>) {
+    let Some(rest) = message.strip_prefix("line ") else {
+        return (None, None);
+    };
+    let Some((line, rest)) = rest.split_once(", column ") else {
+        return (None, None);
+    };
+    let Some((column, _)) = rest.split_once(':') else {
+        return (None, None);
+    };
+    match (line.parse::<i64>(), column.parse::<i64>()) {
+        (Ok(line), Ok(column)) => (Some(line), Some(column)),
+        _ => (None, None),
+    }
+}
+
+/// A Ruby String argument copied as raw bytes regardless of encoding
+/// (CBOR inputs are byte strings; the pure-Ruby lane requires a String).
+fn bytes_argument(ruby: &Ruby, value: Value) -> Result<Vec<u8>, Error> {
+    if let Some(string) = RString::from_value(value) {
+        return Ok(unsafe { string.as_slice() }.to_vec());
+    }
+    let class: Value = value.funcall("class", ())?;
+    let class: String = class.funcall("to_s", ())?;
+    Err(Error::new(
+        ruby.exception_arg_error(),
+        format!("CBOR input must be a String of bytes, got {class}"),
+    ))
 }
 
 /// A Ruby-value copy of any name/value argument. A Ruby String is read
@@ -514,6 +581,62 @@ fn merge_result_to_ruby(ruby: &Ruby, result: &MergeResult) -> Result<RHash, Erro
     Ok(hash)
 }
 
+/// The wasm-face `cbor_diff` JSON shape decoded into Ruby objects:
+/// `{"equivalent" => bool, "differences" => [{"path", "kind", "message",
+/// "value_a", "value_b"}]}` with String keys (the `JSON.parse` shape).
+fn cbor_diff_to_ruby(ruby: &Ruby, result: &CborDiffResult) -> Result<Value, Error> {
+    let hash = ruby.hash_new();
+    hash.aset(ruby.str_new("equivalent"), result.equivalent)?;
+    let differences = ruby.ary_new_capa(result.differences.len());
+    for difference in &result.differences {
+        let entry = ruby.hash_new();
+        entry.aset(ruby.str_new("path"), ruby.str_new(&difference.path))?;
+        entry.aset(
+            ruby.str_new("kind"),
+            ruby.str_new(difference.kind.as_str()),
+        )?;
+        entry.aset(ruby.str_new("message"), ruby.str_new(&difference.message))?;
+        let value_a: Value = match &difference.value_a {
+            Some(value) => ruby.str_new(value).as_value(),
+            None => ruby.qnil().as_value(),
+        };
+        entry.aset(ruby.str_new("value_a"), value_a)?;
+        let value_b: Value = match &difference.value_b {
+            Some(value) => ruby.str_new(value).as_value(),
+            None => ruby.qnil().as_value(),
+        };
+        entry.aset(ruby.str_new("value_b"), value_b)?;
+        differences.push(entry)?;
+    }
+    hash.aset(ruby.str_new("differences"), differences)?;
+    Ok(hash.as_value())
+}
+
+/// The wasm-face `rdfc_diff` JSON shape decoded into Ruby objects:
+/// `{"equivalent" => bool, "differences" => [{"graph", "kind",
+/// "message", "statement"}]}` with String keys (the `JSON.parse` shape).
+fn rdfc_diff_to_ruby(ruby: &Ruby, result: &RdfcDiffResult) -> Result<Value, Error> {
+    let hash = ruby.hash_new();
+    hash.aset(ruby.str_new("equivalent"), result.equivalent)?;
+    let differences = ruby.ary_new_capa(result.differences.len());
+    for difference in &result.differences {
+        let entry = ruby.hash_new();
+        entry.aset(ruby.str_new("graph"), ruby.str_new(&difference.graph))?;
+        entry.aset(
+            ruby.str_new("kind"),
+            ruby.str_new(difference.kind.as_str()),
+        )?;
+        entry.aset(ruby.str_new("message"), ruby.str_new(&difference.message))?;
+        entry.aset(
+            ruby.str_new("statement"),
+            ruby.str_new(&difference.statement),
+        )?;
+        differences.push(entry)?;
+    }
+    hash.aset(ruby.str_new("differences"), differences)?;
+    Ok(hash.as_value())
+}
+
 fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
@@ -712,6 +835,70 @@ fn native_merge(ruby: &Ruby, args: &[Value]) -> Result<RHash, Error> {
     merge_result_to_ruby(ruby, &result)
 }
 
+fn native_cbor_canonical_form(ruby: &Ruby, args: &[Value]) -> Result<RString, Error> {
+    let args = scan_args::<(Value,), (), (), (), (), ()>(args)?;
+    let (input,) = args.required;
+    let bytes = bytes_argument(ruby, input)?;
+    let canonical =
+        canon_rs::cbor_canonical_form(&bytes).map_err(|error| canon_error(ruby, error))?;
+    Ok(ruby.str_from_slice(&canonical))
+}
+
+fn native_cbor_canonical_digest(ruby: &Ruby, args: &[Value]) -> Result<String, Error> {
+    let args = scan_args::<(Value,), (), (), (), (), ()>(args)?;
+    let (input,) = args.required;
+    let bytes = bytes_argument(ruby, input)?;
+    canon_rs::cbor_canonical_digest(&bytes).map_err(|error| canon_error(ruby, error))
+}
+
+fn native_cbor_equivalent(ruby: &Ruby, args: &[Value]) -> Result<bool, Error> {
+    let args = scan_args::<(Value, Value), (), (), (), (), ()>(args)?;
+    let (first, second) = args.required;
+    let first = bytes_argument(ruby, first)?;
+    let second = bytes_argument(ruby, second)?;
+    canon_rs::cbor_equivalent(&first, &second).map_err(|error| canon_error(ruby, error))
+}
+
+fn native_cbor_diff(ruby: &Ruby, args: &[Value]) -> Result<Value, Error> {
+    let args = scan_args::<(Value, Value), (), (), (), (), ()>(args)?;
+    let (first, second) = args.required;
+    let first = bytes_argument(ruby, first)?;
+    let second = bytes_argument(ruby, second)?;
+    let result = canon_rs::cbor_diff(&first, &second).map_err(|error| canon_error(ruby, error))?;
+    cbor_diff_to_ruby(ruby, &result)
+}
+
+fn native_rdfc_canonicalize(ruby: &Ruby, args: &[Value]) -> Result<String, Error> {
+    let args = scan_args::<(Value,), (), (), (), (), ()>(args)?;
+    let (input,) = args.required;
+    let input = value_to_string(ruby, input)?;
+    canon_rs::rdfc_canonicalize(&input).map_err(|error| canon_error(ruby, error))
+}
+
+fn native_rdfc_canonical_digest(ruby: &Ruby, args: &[Value]) -> Result<String, Error> {
+    let args = scan_args::<(Value,), (), (), (), (), ()>(args)?;
+    let (input,) = args.required;
+    let input = value_to_string(ruby, input)?;
+    canon_rs::rdfc_canonical_digest(&input).map_err(|error| canon_error(ruby, error))
+}
+
+fn native_rdfc_equivalent(ruby: &Ruby, args: &[Value]) -> Result<bool, Error> {
+    let args = scan_args::<(Value, Value), (), (), (), (), ()>(args)?;
+    let (first, second) = args.required;
+    let first = value_to_string(ruby, first)?;
+    let second = value_to_string(ruby, second)?;
+    canon_rs::rdfc_equivalent(&first, &second).map_err(|error| canon_error(ruby, error))
+}
+
+fn native_rdfc_diff(ruby: &Ruby, args: &[Value]) -> Result<Value, Error> {
+    let args = scan_args::<(Value, Value), (), (), (), (), ()>(args)?;
+    let (first, second) = args.required;
+    let first = value_to_string(ruby, first)?;
+    let second = value_to_string(ruby, second)?;
+    let result = canon_rs::rdfc_diff(&first, &second).map_err(|error| canon_error(ruby, error))?;
+    rdfc_diff_to_ruby(ruby, &result)
+}
+
 #[magnus::init]
 fn init(ruby: &Ruby) -> Result<(), Error> {
     // The extension holds no global mutable state: every call is a pure
@@ -754,6 +941,23 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
         function!(native_merge_patch_generate, -1),
     )?;
     native.define_module_function("merge", function!(native_merge, -1))?;
+    native.define_module_function(
+        "cbor_canonical_form",
+        function!(native_cbor_canonical_form, -1),
+    )?;
+    native.define_module_function(
+        "cbor_canonical_digest",
+        function!(native_cbor_canonical_digest, -1),
+    )?;
+    native.define_module_function("cbor_equivalent", function!(native_cbor_equivalent, -1))?;
+    native.define_module_function("cbor_diff", function!(native_cbor_diff, -1))?;
+    native.define_module_function("rdfc_canonicalize", function!(native_rdfc_canonicalize, -1))?;
+    native.define_module_function(
+        "rdfc_canonical_digest",
+        function!(native_rdfc_canonical_digest, -1),
+    )?;
+    native.define_module_function("rdfc_equivalent", function!(native_rdfc_equivalent, -1))?;
+    native.define_module_function("rdfc_diff", function!(native_rdfc_diff, -1))?;
 
     Ok(())
 }
