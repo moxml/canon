@@ -26,6 +26,8 @@ RSpec.describe Canon::Native do
         ruby_canonical_digest jcs_canonicalize equivalent diff
         semantic_diff semantic_diff_options semantic_equivalent
         patch_generate patch_apply merge_patch merge_patch_generate merge
+        cbor_canonical_form cbor_canonical_digest cbor_equivalent cbor_diff
+        rdfc_canonicalize rdfc_canonical_digest rdfc_equivalent rdfc_diff
       ]
       expect(described_class.methods).to include(*entry_points)
     end
@@ -56,12 +58,28 @@ RSpec.describe Canon::Native do
           abort "missing build hint" unless e.message.include?("rake native:build")
           puts "semantic-not-built-ok"
         end
+        begin
+          Canon::Native.cbor_canonical_form("\x00".b)
+          abort "expected NotBuiltError"
+        rescue Canon::Native::NotBuiltError => e
+          abort "missing build hint" unless e.message.include?("rake native:build")
+          puts "cbor-not-built-ok"
+        end
+        begin
+          Canon::Native.rdfc_canonicalize("")
+          abort "expected NotBuiltError"
+        rescue Canon::Native::NotBuiltError => e
+          abort "missing build hint" unless e.message.include?("rake native:build")
+          puts "rdfc-not-built-ok"
+        end
       RUBY
       env = { "CANON_NATIVE_LIB" => File.join(Dir.tmpdir, "missing-canon-native.bundle") }
       out, status = Open3.capture2e(env, RbConfig.ruby, "-I", lib, "-e", script)
       expect(status.success?).to be(true), out
       expect(out).to include("not-built-ok")
       expect(out).to include("semantic-not-built-ok")
+      expect(out).to include("cbor-not-built-ok")
+      expect(out).to include("rdfc-not-built-ok")
     end
   end
 
@@ -591,6 +609,319 @@ RSpec.describe Canon::Native do
     end
   end
 
+  # -- Deterministic CBOR (RFC 8949 Section 4.2.1) -------------------------
+
+  describe "CBOR entry points" do
+    def cbor_bytes(text)
+      [text.gsub(/\s+/, "")].pack("H*")
+    end
+
+    describe ".cbor_canonical_form" do
+      it "returns the RFC 8949 Appendix A deterministic vectors as binary bytes" do
+        vectors = %w[
+          00 01 0a 17 1818 1819 1864 1903e8 1a000f4240 1b000000e8d4a51000
+          1bffffffffffffffff c249010000000000000000 3bffffffffffffffff
+          c349010000000000000000 20 29 3863 3903e7 f90000 f98000 f93c00
+          fb3ff199999999999a f93e00 f97bff fa47c35000 fa7f7fffff
+          fb7e37e43c8800759c f90001 f90400 f9c400 fbc010666666666666
+          f97c00 f97e00 f9fc00 f4 f5 f6 f7 f0 f8ff
+          c074323031332d30332d32315432303a30343a30305a c11a514b67b0
+          c1fb41d452d9ec200000 d74401020304 d818456449455446
+          d82076687474703a2f2f7777772e6578616d706c652e636f6d 40 4401020304
+          60 6161 6449455446 62225c 62c3bc 63e6b0b4 64f0908591 80 83010203
+          8301820203820405
+          98190102030405060708090a0b0c0d0e0f101112131415161718181819
+          a0 a201020304 a26161016162820203 826161a161626163
+          a56161614161626142616361436164614461656145
+        ]
+        vectors.each do |vector|
+          result = described_class.cbor_canonical_form(cbor_bytes(vector))
+          expect(result.encoding).to eq(Encoding::ASCII_8BIT)
+          expect(result.unpack1("H*")).to eq(vector)
+        end
+      end
+
+      it "normalizes non-preferred floats and indefinite lengths" do
+        cases = [
+          ["fa7f800000", "f97c00"], ["fa7fc00000", "f97e00"],
+          ["faff800000", "f9fc00"], ["fb7ff0000000000000", "f97c00"],
+          ["fb7ff8000000000000", "f97e00"], ["fbfff0000000000000", "f9fc00"],
+          ["fbfff8000000000000", "f97e00"],
+          ["5f42010243030405ff", "450102030405"],
+          ["7f657374726561646d696e67ff", "6973747265616d696e67"],
+          ["9fff", "80"], ["9f018202039f0405ffff", "8301820203820405"],
+          ["bf61610161629f0203ffff", "a26161016162820203"],
+          ["bf6346756ef563416d7421ff", "a263416d74216346756ef5"]
+        ]
+        cases.each do |input, expected|
+          expect(described_class.cbor_canonical_form(cbor_bytes(input))
+            .unpack1("H*")).to eq(expected), "normalizing #{input}"
+        end
+      end
+
+      it "sorts map keys bytewise-lexicographically, not length-first" do
+        result = described_class.cbor_canonical_form(cbor_bytes("a22001186402"))
+        expect(result.unpack1("H*")).to eq("a21864022001")
+      end
+
+      it "keeps binary byte strings intact and reads any String encoding as bytes" do
+        input = cbor_bytes("4400ff7f80")
+        utf8 = input.dup.force_encoding(Encoding::UTF_8)
+        expect(described_class.cbor_canonical_form(input)).to eq(input)
+        expect(described_class.cbor_canonical_form(utf8)).to eq(input)
+      end
+
+      it "rejects non-String input with ArgumentError" do
+        expect { described_class.cbor_canonical_form(42) }
+          .to raise_error(ArgumentError, /String of bytes/)
+      end
+
+      it "raises Canon::CborParseError for malformed input and trailing bytes" do
+        ["", "1c", "0000", "f8 18", "61"].each do |input|
+          expect { described_class.cbor_canonical_form(cbor_bytes(input)) }
+            .to raise_error(Canon::CborParseError), "malformed #{input.inspect}"
+        end
+      end
+
+      it "raises Canon::CborDuplicateKeyError for duplicate map keys" do
+        expect { described_class.cbor_canonical_form(cbor_bytes("a201000101")) }
+          .to raise_error(Canon::CborDuplicateKeyError, /duplicate map key/)
+      end
+
+      it "enforces the nesting depth and node count limits" do
+        too_deep = (([0x81] * 129) + [0x00]).pack("C*")
+        expect { described_class.cbor_canonical_form(too_deep) }
+          .to raise_error(Canon::SizeLimitExceededError) { |error|
+            expect(error.limit_type).to eq(:cbor_depth)
+            expect(error.limit).to eq(128)
+          }
+
+        count = 1_000_001
+        too_many = [0x9a, count].pack("CN") + ("\x00".b * count)
+        expect { described_class.cbor_canonical_form(too_many) }
+          .to raise_error(Canon::SizeLimitExceededError) { |error|
+            expect(error.limit_type).to eq(:cbor_nodes)
+            expect(error.limit).to eq(1_000_000)
+          }
+      end
+    end
+
+    describe ".cbor_canonical_digest" do
+      it "returns the lowercase SHA-256 hex of the canonical bytes" do
+        input = cbor_bytes("a2 6162 02 6161 01")
+        canonical = described_class.cbor_canonical_form(input)
+        expect(described_class.cbor_canonical_digest(input))
+          .to eq(Digest::SHA256.hexdigest(canonical))
+        expect(described_class.cbor_canonical_digest(input)).to match(/\A[0-9a-f]{64}\z/)
+        expect(described_class.cbor_canonical_digest(cbor_bytes("00")))
+          .to eq(Digest::SHA256.hexdigest(cbor_bytes("00")))
+      end
+
+      it "raises Canon::CborParseError for malformed input" do
+        expect { described_class.cbor_canonical_digest(cbor_bytes("ff")) }
+          .to raise_error(Canon::CborParseError)
+      end
+    end
+
+    describe ".cbor_equivalent" do
+      it "compares maps order-insensitively, all NaNs equal, signed zeros distinct" do
+        expect(described_class.cbor_equivalent(
+                 cbor_bytes("a2616101616202"), cbor_bytes("a2616202616101")
+               )).to be(true)
+        expect(described_class.cbor_equivalent(
+                 cbor_bytes("81 f97e00"), cbor_bytes("81 fa7fc00001")
+               )).to be(true)
+        expect(described_class.cbor_equivalent(
+                 cbor_bytes("f90000"), cbor_bytes("f98000")
+               )).to be(false)
+        expect(described_class.cbor_equivalent(
+                 cbor_bytes("01"), cbor_bytes("f93c00")
+               )).to be(false)
+      end
+
+      it "raises Canon::CborParseError for malformed input" do
+        expect { described_class.cbor_equivalent(cbor_bytes("00"), cbor_bytes("1c")) }
+          .to raise_error(Canon::CborParseError)
+      end
+    end
+
+    describe ".cbor_diff" do
+      it "returns the String-keyed wasm-face JSON shape" do
+        result = described_class.cbor_diff(
+          cbor_bytes("a2616101616202"), cbor_bytes("a2616103616202")
+        )
+        expect(result.keys).to eq(["equivalent", "differences"])
+        expect(result["equivalent"]).to be(false)
+        expect(result["differences"]).to eq([
+                                              {
+                                                "path" => "/a", "kind" => "value_mismatch",
+                                                "message" => "unsigned integers differ",
+                                                "value_a" => "1", "value_b" => "3"
+                                              },
+                                            ])
+      end
+
+      it "reports no differences for equivalent documents" do
+        result = described_class.cbor_diff(
+          cbor_bytes("a2616101616202"), cbor_bytes("a2616202616101")
+        )
+        expect(result).to eq("equivalent" => true, "differences" => [])
+      end
+
+      it "classifies type mismatches and missing or extra nodes" do
+        mismatch = described_class.cbor_diff(cbor_bytes("01"), cbor_bytes("f93c00"))
+        expect(mismatch["differences"].first)
+          .to include("path" => "", "kind" => "type_mismatch")
+
+        missing = described_class.cbor_diff(cbor_bytes("81 01"), cbor_bytes("80"))
+        expect(missing["differences"].first).to include(
+          "path" => "/0", "kind" => "missing_node",
+          "value_a" => "1", "value_b" => nil
+        )
+
+        extra = described_class.cbor_diff(cbor_bytes("80"), cbor_bytes("81 01"))
+        expect(extra["differences"].first).to include(
+          "path" => "/0", "kind" => "extra_node",
+          "value_a" => nil, "value_b" => "1"
+        )
+
+        map_key = described_class.cbor_diff(cbor_bytes("a101 00"), cbor_bytes("a0"))
+        expect(map_key["differences"].first).to include(
+          "path" => "/1", "kind" => "missing_node",
+          "message" => "map key 1 present only in the first document"
+        )
+      end
+
+      it "raises Canon::CborParseError for malformed input" do
+        expect { described_class.cbor_diff(cbor_bytes("00"), cbor_bytes("")) }
+          .to raise_error(Canon::CborParseError)
+      end
+    end
+  end
+
+  # -- RDF Dataset Canonicalization 1.0 (RDFC-1.0) -------------------------
+
+  describe "RDFC-1.0 entry points" do
+    def rdfc_fixture_dir
+      File.join(__dir__, "../fixtures/rdfc10")
+    end
+
+    def read_rdfc_fixture(name)
+      File.read(File.join(rdfc_fixture_dir, name))
+    end
+
+    describe ".rdfc_canonicalize" do
+      it "relabels blank nodes canonically and sorts statements" do
+        input = "_:b <http://example/p> \"2\" .\n" \
+                "_:a <http://example/p> \"1\" .\n" \
+                "_:a <http://example/q> _:b .\n"
+        expected = "_:c14n0 <http://example/p> \"1\" .\n" \
+                   "_:c14n0 <http://example/q> _:c14n1 .\n" \
+                   "_:c14n1 <http://example/p> \"2\" .\n"
+        expect(described_class.rdfc_canonicalize(input)).to eq(expected)
+        expect(described_class.rdfc_canonicalize(expected)).to eq(expected)
+      end
+
+      it "returns the empty string for an empty dataset" do
+        expect(described_class.rdfc_canonicalize("")).to eq("")
+      end
+
+      it "matches the W3C suite eval vectors byte-for-byte" do
+        %w[test001 test002 test044 test053 test062].each do |test|
+          input = read_rdfc_fixture("#{test}-in.nq")
+          expected = read_rdfc_fixture("#{test}-rdfc10.nq")
+          expect(described_class.rdfc_canonicalize(input))
+            .to eq(expected), "#{test}: canonical N-Quads"
+        end
+      end
+
+      it "raises Canon::NQuadsParseError with line and column for malformed N-Quads" do
+        expect { described_class.rdfc_canonicalize("<urn:s> <urn:p> <urn:o>\n") }
+          .to raise_error(Canon::NQuadsParseError) { |error|
+            expect(error.message).to match(/\Aline 1, column 24: /)
+            expect(error.line).to eq(1)
+            expect(error.column).to eq(24)
+          }
+        expect { described_class.rdfc_canonicalize("<urn:s> <urn:p> \"\\q\" .\n") }
+          .to raise_error(Canon::NQuadsParseError, /invalid escape/)
+      end
+
+      it "raises Canon::RdfcError when the work budget is exhausted" do
+        poison = read_rdfc_fixture("test074-in.nq")
+        expect { described_class.rdfc_canonicalize(poison) }
+          .to raise_error(Canon::RdfcError, /Hash N-Degree Quads iterations/)
+      end
+    end
+
+    describe ".rdfc_canonical_digest" do
+      it "returns the lowercase SHA-256 hex of the canonical N-Quads" do
+        input = read_rdfc_fixture("test001-in.nq")
+        canonical = described_class.rdfc_canonicalize(input)
+        expect(described_class.rdfc_canonical_digest(input))
+          .to eq(Digest::SHA256.hexdigest(canonical))
+        expect(described_class.rdfc_canonical_digest(input)).to match(/\A[0-9a-f]{64}\z/)
+      end
+
+      it "raises Canon::NQuadsParseError for malformed input" do
+        expect { described_class.rdfc_canonical_digest("<urn:s> <urn:p>") }
+          .to raise_error(Canon::NQuadsParseError)
+      end
+    end
+
+    describe ".rdfc_equivalent" do
+      it "treats isomorphic blank node relabelings as equivalent" do
+        first = "_:a <urn:p> _:b .\n_:b <urn:p> \"x\" .\n"
+        second = "_:x <urn:p> _:y .\n_:y <urn:p> \"x\" .\n"
+        different = "_:a <urn:p> _:b .\n_:b <urn:p> \"y\" .\n"
+        expect(described_class.rdfc_equivalent(first, second)).to be(true)
+        expect(described_class.rdfc_equivalent(first, different)).to be(false)
+        expect(described_class.rdfc_equivalent("", "")).to be(true)
+      end
+
+      it "raises Canon::NQuadsParseError for malformed input" do
+        expect { described_class.rdfc_equivalent("", "<urn:s>") }
+          .to raise_error(Canon::NQuadsParseError)
+      end
+    end
+
+    describe ".rdfc_diff" do
+      it "returns the String-keyed wasm-face JSON shape" do
+        first = "<urn:s> <urn:p> \"a\" .\n"
+        second = "<urn:s> <urn:p> \"b\" .\n"
+        result = described_class.rdfc_diff(first, second)
+        expect(result.keys).to eq(["equivalent", "differences"])
+        expect(result["equivalent"]).to be(false)
+        expect(result["differences"]).to eq([
+                                              {
+                                                "graph" => "", "kind" => "missing_quad",
+                                                "message" => "quad present only in the first dataset",
+                                                "statement" => "<urn:s> <urn:p> \"a\" ."
+                                              },
+                                              {
+                                                "graph" => "", "kind" => "extra_quad",
+                                                "message" => "quad present only in the second dataset",
+                                                "statement" => "<urn:s> <urn:p> \"b\" ."
+                                              },
+                                            ])
+      end
+
+      it "reports the graph label for named graphs and no differences when equivalent" do
+        first = "<urn:s> <urn:p> \"a\" <urn:g> .\n"
+        second = "<urn:s> <urn:p> \"b\" <urn:g> .\n"
+        result = described_class.rdfc_diff(first, second)
+        expect(result["differences"].map { |d| d["graph"] }).to eq(["<urn:g>", "<urn:g>"])
+
+        same = described_class.rdfc_diff(first, first)
+        expect(same).to eq("equivalent" => true, "differences" => [])
+      end
+
+      it "raises Canon::NQuadsParseError for malformed input" do
+        expect { described_class.rdfc_diff("<urn:s> <urn:p> <urn:o>", "") }
+          .to raise_error(Canon::NQuadsParseError)
+      end
+    end
+  end
+
   describe "error mapping" do
     it "raises Canon::Error for malformed input" do
       expect { described_class.canonical_form(:xml, "<root><a></root>") }
@@ -610,6 +941,15 @@ RSpec.describe Canon::Native do
         .to raise_error(Canon::Json::JCS::Error, /finite/)
       expect { described_class.jcs_canonicalize('{"a":9007199254740993}') }
         .to raise_error(Canon::Json::JCS::Error, /I-JSON/)
+    end
+
+    it "maps CBOR and RDFC failures onto their Canon error classes" do
+      expect { described_class.cbor_canonical_form("\x1c".b) }
+        .to raise_error(Canon::CborParseError, /\ACBOR parse error: /)
+      expect { described_class.rdfc_canonicalize("_: <urn:p> <urn:o> .") }
+        .to raise_error(Canon::NQuadsParseError) { |error|
+          expect(error.message).not_to include("N-Quads parse error:")
+        }
     end
 
     it "raises Canon::Error for an unknown format or profile" do
