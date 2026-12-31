@@ -103,8 +103,10 @@ RSpec.describe "parity-matrix document review" do
     c_abi_symbols = c_abi.dig("runtimes", "rust", "symbols")
     expect(wasm_symbols).to all(start_with("wasm:"))
     expect(c_abi_symbols).to all(start_with("c_abi:"))
-    expect(wasm_symbols.length).to eq(29)
-    expect(c_abi_symbols.length).to eq(29)
+    expect(wasm_symbols.length).to eq(30)
+    expect(c_abi_symbols.length).to eq(30)
+    expect(wasm_symbols).to include("wasm:merge_options")
+    expect(c_abi_symbols).to include("c_abi:canon_merge_options")
   end
 
   def synthetic_manifest
