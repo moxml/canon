@@ -9,6 +9,7 @@ require "canon/ractor_support"
 # Canon::Config resolves Canon::ColorDetector while it loads, and a
 # non-main Ractor cannot autoload on Ruby 3.3.
 module Canon
+  autoload :AgentPayload, "canon/agent_payload"
   autoload :Cache, "canon/cache"
   autoload :Cbor, "canon/cbor"
   autoload :Cli, "canon/cli"

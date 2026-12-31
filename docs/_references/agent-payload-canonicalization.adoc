@@ -1,0 +1,437 @@
+= Signing agent payloads with canon (JCS and deterministic CBOR)
+
+This document specifies canon's agent-payload canonicalization helpers
+(`Canon::AgentPayload` in Ruby, `canon_rs::agent_payload` in Rust) and
+the signing-preimage recipes for A2A Agent Cards, MCP/VERNOT messages,
+SCITT signed statements, x402 payment receipts and C2PA claims
+(moxml/canon#480). It is reviewed against the shipped implementation by
+`spec/canon/docs/agent_payload_canonicalization_spec.rb`.
+
+== 1. Scope
+
+The 2026 agent-interop stack signs canonical bytes:
+
+* A2A 1.0 Agent Cards are signed with JWS over the RFC 8785 JCS form of
+  the card (`AgentCardSignature`).
+* IETF 2026 drafts build JCS preimages for signed MCP/A2A messages
+  (VERNOT), execution-trace delegation attestations (JCS + RFC 7638)
+  and x402 payment receipts; SCITT payload-binding registers `jcs`.
+* C2PA 2.2 §10.1 mandates RFC 8949 §4.2.1 core deterministic encoding
+  for claims, and COSE `Sig_structure` must be deterministically
+  encoded.
+
+Serialization drift between runtimes (number formatting, `-0`, UTF-16
+key order) breaks those signatures. `Canon::AgentPayload` and
+`canon_rs::agent_payload` are thin, strict facades over canon's shipped
+RFC 8785 JCS (`Canon::Json::JCS` / `jcs_canonicalize`), RFC 8949
+deterministic CBOR (`Canon::Cbor` / `cbor`), and — in Ruby — the
+XMLDSig toolkit's JOSE helpers (`Canon::Xmldsig`). No new format or CLI
+command is required, and no cryptography beyond digesting is performed:
+signature creation and verification stay with the caller.
+
+== 2. Entry points
+
+=== 2.1 Ruby: `Canon::AgentPayload`
+
+[source,ruby]
+----
+require "canon"
+
+Canon::AgentPayload.jcs_preimage(payload)              # => canonical JSON String (UTF-8)
+Canon::AgentPayload.digest(payload)                    # => SHA-256 hex of the preimage
+Canon::AgentPayload.cbor_canonical_form(cbor_bytes)    # => deterministic CBOR bytes
+Canon::AgentPayload.cbor_digest(cbor_bytes)            # => SHA-256 hex of canonical CBOR
+Canon::AgentPayload.jws_signing_input(header, payload) # => RFC 7515 §5.1 signing input
+Canon::AgentPayload.jwk_thumbprint(jwk)                # => RFC 7638 thumbprint (base64url)
+Canon::AgentPayload.jwk_thumbprint_preimage(jwk)       # => RFC 7638 canonical JSON
+----
+
+`jcs_preimage` accepts a JSON text `String` or an already-parsed Ruby
+graph (`Hash`, `Array`, and JSON scalar values); `Hash` keys may be
+`String` or `Symbol`, and duplicate normalized keys are refused.
+`digest` returns lowercase hex (SHA-256 by default; any OpenSSL digest
+name is accepted through `algorithm:`). `cbor_canonical_form` and
+`cbor_digest` delegate to `Canon::Cbor`. `jws_signing_input` and
+`jwk_thumbprint` delegate to `Canon::Xmldsig` when the XMLDSig toolkit
+is loaded and otherwise run the same JCS + base64url recipe locally.
+
+=== 2.2 Rust: `canon_rs::agent_payload`
+
+[source,rust]
+----
+use canon_rs::agent_payload;
+
+let preimage = agent_payload::jcs_preimage(card_json)?;
+let preimage_from_bytes = agent_payload::jcs_preimage_bytes(card_bytes)?; // refuses invalid UTF-8
+let digest = agent_payload::digest(card_json)?;
+let canonical_cbor = agent_payload::cbor_canonical_form(claim_bytes)?;
+let cbor_digest = agent_payload::cbor_digest(claim_bytes)?;
+let signing_input = agent_payload::jws_signing_input(header_json, card_json)?;
+let signing_input_raw = agent_payload::jws_signing_input_bytes(header_json, payload_bytes)?;
+let thumbprint = agent_payload::jwk_thumbprint(jwk_json)?;
+let thumbprint_preimage = agent_payload::jwk_thumbprint_preimage(jwk_json)?;
+----
+
+`jws_signing_input` takes JSON texts for both header and payload and
+requires the header to be a JSON object; `jws_signing_input_bytes`
+takes raw payload octets. `jwk_thumbprint` is SHA-256 (RFC 7638's
+default): `DEFAULT_DIGEST_ALGORITHM` is `"sha256"`. Invalid UTF-8 is a
+type-level impossibility for `&str` entry points and is explicitly
+refused by `jcs_preimage_bytes` at byte boundaries.
+
+=== 2.3 Refusals
+
+Non-I-JSON input is refused, never silently repaired. Every refusal
+raises `Canon::AgentPayload::Error` (Ruby) with a `reason` symbol:
+
+[cols="1,3,2",options="header"]
+|===
+| `reason` | Trigger | canon-rs error
+| `duplicate_key` | an object repeats a key (literal or escaped spelling); Ruby Hash keys differing only as `"a"` vs `:a` | `Error::JsonDuplicateKey`
+| `lone_surrogate` | an unpaired `\uXXXX` surrogate escape in JSON text (RFC 8785 §3.2.2.2) | `Error::JsonParse` (`incomplete surrogate pair`)
+| `invalid_utf8` | invalid UTF-8 bytes in text or binary input, or a non-UTF-8 Ruby String encoding | `Error::JsonParse` from `jcs_preimage_bytes`
+| `non_finite` | NaN, ±Infinity, or a number beyond the IEEE 754 double range (including `1e999`) | `Error::JcsNonFiniteNumber`
+| `integer_out_of_range` | an integer outside the 2^53 exact range (RFC 7493 I-JSON) | `Error::JcsIntegerOutOfRange`
+| `malformed_json` | a JSON syntax error | `Error::JsonParse`
+|===
+
+Ruby `Canon::Json::JCS` already refuses duplicate keys, non-finite
+numbers, integers beyond 2^53 and lone surrogate escapes;
+`Canon::AgentPayload` adds the byte-level UTF-8 check (a binary Ruby
+String is reinterpreted as UTF-8 bytes, never as Latin-1 code points),
+an unpaired-surrogate escape scan over raw JSON text, and a uniform
+`Canon::AgentPayload::Error#reason`. CBOR refusals come from
+`Canon::Cbor` (`Canon::CborDuplicateKeyError`, `Canon::CborParseError`)
+and `canon_rs::cbor` (`Error::CborDuplicateKey`, `Error::CborParse`).
+
+== 3. The strict JCS preimage
+
+`Canon::AgentPayload.jcs_preimage` returns the RFC 8785 JCS form of
+the payload, refusing non-I-JSON input (RFC 7493):
+
+* *Strings*: RFC 8785 §3.2.2.2 — short escapes for `\b \t \n \f \r`,
+  lowercase `\u00xx` for the remaining C0 controls, `\"` and `\\`;
+  every other code point verbatim as UTF-8 (DEL is not escaped). A
+  paired surrogate escape decodes to one astral code point; an
+  unpaired surrogate is refused (`lone_surrogate`).
+* *Numbers*: ECMA-262 `Number::toString` — `-0.0` serializes as `0`,
+  fixed notation in `[1e-6, 1e21)`, exponential outside. Equidistant
+  shortest decimals follow ECMA-262 7.1.12.1 "Note 2" (round to the
+  closest even value): for IEEE 754 bits `43143ff3c1cb0959`
+  (`1424953923781206.25`) the canonical form is `1424953923781206.2`.
+* *Object keys*: recursively sorted by UTF-16 code units, not code
+  points. A supplementary character (surrogate pair, high unit
+  `0xD800..0xDBFF`) sorts before BMP characters above `0xE000`:
+  `U+10000` sorts before `U+1F600`, which sorts before `U+E000`,
+  which sorts before `U+FFFD`; array order is preserved.
+* *Containers*: no insignificant whitespace.
+
+The RFC 8785 §3.2.2–§3.2.4 worked example canonicalizes to 118 bytes
+(SHA-256 `2d5e01a318d0f0879ab568c4be289c8b1f64ef8921a53c6277d5e069978baacb`).
+The RFC's §3.2.3 sorting example canonical key order is `"\r"`, `"1"`,
+`U+0080`, `U+00F6`, `U+20AC`, `U+1F600`, `U+FB33`. All 24 IEEE 754
+samples from RFC 8785 Appendix B Table 1 are pinned in the vectors.
+
+== 4. RFC 7638 JWK thumbprints
+
+`jwk_thumbprint` implements RFC 7638: the unpadded base64url digest
+(SHA-256 by default) of the JCS canonical object holding only the
+required members for the key's `kty`:
+
+[cols="1,2",options="header"]
+|===
+| `kty` | Required members (lexicographic order)
+| `RSA` | `e`, `kty`, `n` (RFC 7518)
+| `EC` | `crv`, `kty`, `x`, `y` (RFC 7518)
+| `OKP` | `crv`, `kty`, `x` (RFC 8037 §2)
+| `oct` | `k`, `kty` (RFC 7518)
+|===
+
+Other members (`alg`, `kid`, `use`, `d`, ...) are excluded.
+`jwk_thumbprint_preimage` returns the step-1 JSON object. For the
+RFC 7638 §3.1 RSA example the preimage is
+`{"e":"AQAB","kty":"RSA","n":"0vx7ago..."}` and the thumbprint is
+`NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs`. The vectors also pin
+synthetic EC (P-256), OKP (Ed25519) and `oct` thumbprints built from
+public test-vector key material.
+
+== 5. JWS signing input
+
+`jws_signing_input(header, payload)` returns the RFC 7515 §5.1 signing
+input:
+
+----
+BASE64URL(UTF8(JCS(header))) || "." || BASE64URL(payload)
+----
+
+The header must be a JSON object (`Hash` in Ruby). A `Hash`/`Array`
+payload is JCS-canonicalized; a `String` payload is taken as raw
+payload octets (in Rust: `jws_signing_input` for JSON texts,
+`jws_signing_input_bytes` for raw octets). `base64url` is RFC 7515 §2
+base64url without padding. The signing input is canonical bytes only —
+producing or verifying the signature is the caller's cryptography.
+
+The raw-octet payload vector (`raw-octet-payload-signing-input`, header
+`{"alg":"ES256","kid":"https://issuer.example/keys/2027-01"}`) has the
+signing input:
+
+[source,text]
+----
+eyJhbGciOiJFUzI1NiIsImtpZCI6Imh0dHBzOi8vaXNzdWVyLmV4YW1wbGUva2V5cy8yMDI3LTAxIn0.c2hhMjU2OjZjMDE3OTJmZWUyMzljZTExZjFiYmI5NTI4OWQ0ZGJmOTY0OTQxZjAzZTYwZTFmNGRhZjBiNGFhZjFiYTgxZTM
+----
+
+== 6. Deterministic CBOR claims
+
+`cbor_canonical_form` and `cbor_digest` are byte-oriented wrappers over
+`Canon::Cbor` (Ruby) and `cbor` (Rust), applying RFC 8949 Section 4.2.1
+core deterministic encoding: preferred serialization for arguments and
+lengths, definite lengths only, map keys sorted bytewise
+lexicographically on their deterministic encodings, the shortest
+floating-point form (every NaN is `f9 7e00`), valid UTF-8 text strings
+and duplicate map keys refused.
+
+COSE protected header `{1: -7, 3: "application/json"}` (RFC 9052 §3.1
+labels: `1` algorithm `-7` = ES256, `3` content type) canonicalizes
+from the non-preferred input to:
+
+[source,text]
+----
+a2012603706170706c69636174696f6e2f6a736f6e
+----
+
+with SHA-256
+`82955dea474780c97b18f8eab698d483f9ee75d7a4ed88f2c5865297c8b11d36`.
+The EdDSA variant `{1: -8, 3: "application/cbor", 4: h'6b69642d31'}`
+canonicalizes to
+
+[source,text]
+----
+a3012703706170706c69636174696f6e2f63626f7204456b69642d31
+----
+
+with SHA-256
+`b155a99388c4c9f0a26ed7288472b5a3102679f9b66eca20f3a7dccaf022628a`.
+
+A COSE §4.4 `Sig_structure` `["Signature1", protected, external_aad,
+payload]` (ES256 protected header `a10126`, empty `external_aad`, a JCS
+payload `{"message":"hello","to":"did:web:treasury.agents.example"}`)
+encodes deterministically to
+
+[source,text]
+----
+846a5369676e61747572653143a1012640583a7b226d657373616765223a2268656c6c6f
+222c22746f223a226469643a7765623a74726561737572792e6167656e74732e6578616d
+706c65227d
+----
+
+SHA-256
+`0491fb332ecf218acf64e807cf7520ab67c964bb6ea6eda3dbde90dface0daed`. A
+C2PA-style claim map (synthetic; labels `1` claim generator, `3`
+signature reference, `6` assertions, `8` claim generator info) has
+canonical bytes
+
+[source,text]
+----
+a4016d63616e6f6e2f302e332e31353503784d73656c66236a756d62663d2f633270612f
+75726e3a757569643a38663261366331652d346237642d346430652d396133662d356336
+6237643865396630302f633270612e7369676e61747572650682a2016c633270612e6163
+74696f6e7302582072baf4152a922873c7b76d4ecf3be1ca352df43b82ff7481e3e5bb14
+78aa6341a2016e633270612e686173682e646174610258200835ca299887842131cd6819
+6db3ef83744928abfc28a7e1562ae4455a33a8d408a2017243616e6f6e20546573742048
+61726e6573730265312e302e30
+----
+
+with SHA-256
+`757596c1a2aff36bb9909c26b1170b4b86dd0e2d0b273b8c80e996cf671326ae`.
+The claim label numbering is illustrative of the C2PA 2.2 §10.1 claim
+shape; only the deterministic encoding rules are asserted.
+
+== 7. Recipes
+
+The synthetic inputs and expected values below are carried verbatim in
+the conformance vectors (`spec/fixtures/agent_payload/vectors.json`);
+the digests and canonical forms shown are the vector values.
+
+=== 7.1 A2A Agent Card signing preimage
+
+An unsigned A2A Agent Card (`a2a-agent-card`: `name`, `description`,
+`version`, `url`, `supportedInterfaces`, `provider`, `capabilities`,
+`defaultInputModes`, `defaultOutputModes`, `skills`, with a UTF-8
+description) is canonicalized and bound to its SHA-256 digest before
+signing. The card's JCS canonical form has SHA-256
+`02fa740a73caf9896648c671585bb5a8089930a8dfb9058463dc54a36053f76c`.
+
+[source,ruby]
+----
+require "canon"
+
+card = Canon::JsonParsing.parse(File.read("agent-card.json"))
+preimage = Canon::AgentPayload.jcs_preimage(card)
+digest   = Canon::AgentPayload.digest(card)
+
+jws_input = Canon::AgentPayload.jws_signing_input(
+  { "alg" => "ES256",
+    "kid" => "https://agent.example.com/.well-known/jwks.json#key-1",
+    "typ" => "JOSE" },
+  card,
+)
+# Sign jws_input with the key; AgentCardSignature carries base64url(protected)
+# and base64url(signature) per the A2A specification.
+----
+
+With the synthetic header above, `jws_signing_input` is the JCS
+preimage of the header and card joined by `.` after base64url encoding.
+
+=== 7.2 MCP / VERNOT signed message
+
+The VERNOT-style envelope (`vernot-signed-message-envelope`) carries
+`alg`, `format` (`"jcs"`), `key_id`, `message`, `to` and `vernot`. Its
+JCS preimage has SHA-256
+`1a26da4d367a49828ba49ccf1562006f358aa9fbb78c0e264b8116ff00e6f568`.
+MCP messages bound with `format: "jcs"` use the same recipe.
+
+[source,ruby]
+----
+envelope = Canon::JsonParsing.parse(File.read("vernot-envelope.json"))
+preimage = Canon::AgentPayload.jcs_preimage(envelope)
+digest   = Canon::AgentPayload.digest(envelope)
+
+signing_input = Canon::AgentPayload.jws_signing_input(
+  { "alg" => "EdDSA",
+    "kid" => envelope["key_id"],
+    "typ" => "JOSE" },
+  envelope,
+)
+----
+
+=== 7.3 SCITT signed statement
+
+A SCITT signed statement registered with `payload_binding: "jcs"`
+binds the JCS preimage of its statement payload. The synthetic
+statement (`scitt-signed-statement`) has JCS preimage SHA-256
+`fd5b3ec09c2c6a157e437a4d07d38b334163ba941439affbaa80d4038da0be2b`.
+
+[source,ruby]
+----
+statement = Canon::JsonParsing.parse(File.read("statement.json"))
+binding   = Canon::AgentPayload.jcs_preimage(statement)
+digest    = Canon::AgentPayload.digest(statement)
+
+signing_input = Canon::AgentPayload.jws_signing_input(
+  { "alg" => "ES256",
+    "cty" => "application/json",
+    "kid" => "https://issuer.example/keys/2027-01" },
+  statement,
+)
+----
+
+=== 7.4 x402 payment receipt
+
+An x402-style receipt (`x402-payment-receipt`: `x402Version`, `scheme`,
+`network`, `resource`, `payTo`, `asset`, `amount`, `payer`, `nonce`,
+`validAfter`, `validBefore`, `txHash`, `settledAt`) is canonically
+bound for integrity checks; its JCS preimage has SHA-256
+`9caddf4868e922c2ba3e25e33ad69e0bc1132044e30aea94358a960123307a06`.
+Amounts and validity windows are strings, so canonicalization never
+changes their representation.
+
+[source,ruby]
+----
+receipt = Canon::JsonParsing.parse(File.read("receipt.json"))
+canonical = Canon::AgentPayload.jcs_preimage(receipt)
+digest    = Canon::AgentPayload.digest(receipt)
+
+# Optional JWS wrapper for transport-level signing:
+signing_input = Canon::AgentPayload.jws_signing_input(
+  { "alg" => "ES256", "kid" => "https://api.example.com/keys/payment-1" },
+  receipt,
+)
+----
+
+=== 7.5 C2PA claim
+
+C2PA 2.2 §10.1 requires core deterministic encoding for claims. Feed
+the encoded claim bytes through `cbor_canonical_form` /
+`cbor_digest` (or canonicalize through `Canon::Cbor` directly):
+
+[source,ruby]
+----
+claim = File.binread("claim.cbor")
+canonical = Canon::AgentPayload.cbor_canonical_form(claim)
+digest    = Canon::AgentPayload.cbor_digest(claim)
+----
+
+The synthetic C2PA-style claim's canonical bytes are shown in section
+6 and have SHA-256
+`757596c1a2aff36bb9909c26b1170b4b86dd0e2d0b273b8c80e996cf671326ae`.
+
+=== 7.6 CLI recipes
+
+No new CLI format is required. The existing `canon digest` command
+hashes canon's formatter-based canonical forms (for JSON, the sorted
+pretty form — *not* RFC 8785 JCS), so agent signing preimages are
+produced through the library helpers above:
+
+[source,bash]
+----
+# Canonical formatter digest (not a JCS preimage):
+canon digest document.json
+
+# JCS preimage digest via the library:
+ruby -rcanon -e 'puts Canon::AgentPayload.digest(File.read(ARGV[0]))' agent-card.json
+ruby -rcanon -e 'puts Canon::AgentPayload.jcs_preimage(File.read(ARGV[0]))' agent-card.json
+----
+
+== 8. Conformance vectors
+
+The vendored corpus is `spec/fixtures/agent_payload/vectors.json`
+(Ruby canon) and `tests/fixtures/agent_payload/vectors.json` (canon-rs),
+kept byte-identical. Schema: `canon-agent-payload-vectors/1`. Every
+expected value is computed by the shipped implementations and
+cross-verified between Ruby and Rust; see `PROVENANCE.md` beside the
+fixture.
+
+* `jcs_vectors` — RFC 8785 §3.2.2–§3.2.4 worked example (with the
+  published §3.2.4 hex bytes), §3.2.3 sorting example, string escaping,
+  UTF-16 key ordering and a valid surrogate pair.
+* `jcs_number_vectors` — all 24 RFC 8785 Appendix B Table 1 IEEE 754
+  samples; `jcs_number_text_vectors` — ECMA-262 boundary spellings
+  (`-0.0`, `1e-7`, `1e-6`, `1e20`, `1e21`).
+* `jcs_refusals` — duplicate keys, lone surrogates, invalid UTF-8
+  bytes, non-finite values, an out-of-range integer and malformed JSON.
+* `jwk_thumbprints` — RFC 7638 §3.1 RSA example and synthetic EC, OKP
+  and `oct` keys.
+* `payloads` — synthetic `a2a-agent-card`,
+  `vernot-signed-message-envelope`, `x402-payment-receipt` and
+  `scitt-signed-statement` JSON documents with canonical preimages and
+  SHA-256 digests.
+* `jws_vectors` — RFC 7515 §5.1 signing inputs for those payloads and
+  a raw-octet payload.
+* `cbor_vectors` — `cose-protected-header-es256`,
+  `cose-protected-header-eddsa-kid`, `cose-sig-structure-es256` and the
+  synthetic `c2pa-claim-synthetic` claim, each with canonical bytes and
+  SHA-256; `cbor_refusals` — duplicate map key, invalid UTF-8 text
+  string and truncated input.
+
+`spec/canon/agent_payload_spec.rb` and canon-rs `tests/agent_payload.rs`
+both drive the complete corpus. The shared cross-runtime identity
+corpus rows (`conformance.json`) are a follow-up after the release that
+ships these APIs, because that gate runs against published releases.
+
+== 9. Limitations
+
+* Signing and verification (RSA, ECDSA, EdDSA, HMAC) remain with the
+  caller's cryptography; only canonical bytes and digests are produced.
+* `jwk_thumbprint` covers RSA, EC, OKP and `oct`. `x5c` certificate
+  chains are not used in the thumbprint (RFC 7638 excludes them).
+* The Rust `jwk_thumbprint` is SHA-256 only; Ruby accepts any OpenSSL
+  digest through `digest:`.
+* CBOR entry points are bytes-in: constructing a claim map uses
+  `Canon::Cbor::Value` or `canon_rs::CborValue` (or another encoder);
+  no JSON-to-CBOR mapping is asserted.
+* Ruby `Canon::AgentPayload` delegates JWS/JWK helpers to
+  `Canon::Xmldsig` when that toolkit is present; without it the same
+  JCS + base64url recipe runs locally.
+* The A2A, VERNOT, x402, SCITT and C2PA payloads are synthetic
+  illustrations of the 2026 interop shapes, not copies of published
+  specification fixtures.
