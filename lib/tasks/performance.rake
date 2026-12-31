@@ -36,6 +36,15 @@ namespace :performance do
     FastPathsBench.new.run
   end
 
+  desc "Run the benchmark regression gate (relative-cost thresholds, moxml/canon#484)"
+  task :gate do
+    require_relative "../../scripts/benchmark_gate"
+    gate = BenchmarkGate.new(File.expand_path(
+                               "../../#{BenchmarkGate::THRESHOLDS}", __dir__
+                             ))
+    abort "benchmark gate failed" unless gate.run
+  end
+
   desc "Regenerate the SOTA board page (docs/_references/sota-board.adoc)"
   task :board do
     require "fileutils"

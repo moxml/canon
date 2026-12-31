@@ -11,6 +11,120 @@ require "openssl"
 # normalization expectations follow RFC 8949 Section 4.2.1. The
 # map-key ordering vector follows the example list in RFC 8949
 # Section 4.2.1. Ported from canon-rs tests/cbor.rs (moxml/canon#445).
+#
+# The three Appendix A vector families are case-counted for the
+# published conformance matrix (moxml/canon#409): `CborSuiteGate`
+# drives the same lists the assertions below run over.
+module CborSuiteGate
+  # RFC 8949 Appendix A vectors that are already deterministically
+  # encoded: the canonical form is the vector itself, parse_strict
+  # accepts it, and re-encoding reproduces the exact bytes.
+  DETERMINISTIC = %w[
+    00 01 0a 17 1818 1819 1864 1903e8
+    1a000f4240 1b000000e8d4a51000 1bffffffffffffffff
+    c249010000000000000000 3bffffffffffffffff
+    c349010000000000000000 20 29 3863 3903e7
+    f90000 f98000 f93c00 fb3ff199999999999a f93e00
+    f97bff fa47c35000 fa7f7fffff fb7e37e43c8800759c
+    f90001 f90400 f9c400 fbc010666666666666 f97c00
+    f97e00 f9fc00 f4 f5 f6 f7 f0 f8ff
+    c074323031332d30332d32315432303a30343a30305a
+    c11a514b67b0 c1fb41d452d9ec200000 d74401020304
+    d818456449455446
+    d82076687474703a2f2f7777772e6578616d706c652e636f6d
+    40 4401020304 60 6161 6449455446 62225c
+    62c3bc 63e6b0b4 64f0908591 80 83010203
+    8301820203820405
+    98190102030405060708090a0b0c0d0e0f101112131415161718181819
+    a0 a201020304 a26161016162820203 826161a161626163
+    a56161614161626142616361436164614461656145
+  ].freeze
+
+  # RFC 8949 Appendix A non-preferred floating-point encodings normalize
+  # to the shortest form (and the canonical half-precision NaN).
+  FLOAT_NORMALIZATIONS = [
+    ["fa7f800000", "f97c00"], ["fa7fc00000", "f97e00"],
+    ["faff800000", "f9fc00"], ["fb7ff0000000000000", "f97c00"],
+    ["fb7ff8000000000000", "f97e00"], ["fbfff0000000000000", "f9fc00"],
+    ["fbfff8000000000000", "f97e00"]
+  ].freeze
+
+  # RFC 8949 Appendix A indefinite-length vectors normalize to the
+  # equivalent definite-length canonical form.
+  INDEFINITE_NORMALIZATIONS = [
+    ["5f42010243030405ff", "450102030405"],
+    ["7f657374726561646d696e67ff", "6973747265616d696e67"],
+    ["9fff", "80"], ["9f018202039f0405ffff", "8301820203820405"],
+    ["9f01820203820405ff", "8301820203820405"],
+    ["83018202039f0405ff", "8301820203820405"],
+    ["83019f0203ff820405", "8301820203820405"],
+    ["9f0102030405060708090a0b0c0d0e0f101112131415161718181819ff",
+     "98190102030405060708090a0b0c0d0e0f101112131415161718181819"],
+    ["bf61610161629f0203ffff", "a26161016162820203"],
+    ["826161bf61626163ff", "826161a161626163"],
+    ["bf6346756ef563416d7421ff", "a263416d74216346756ef5"]
+  ].freeze
+
+  module_function
+
+  def outcome_deterministic(vector)
+    bytes = [vector].pack("H*")
+    canonical = Canon::Cbor.canonical_form(bytes)
+    return :failed unless canonical.unpack1("H*") == vector
+
+    parsed = Canon::Cbor.parse_strict(bytes)
+    return :failed unless Canon::Cbor.encode_deterministic(parsed).unpack1("H*") == vector
+
+    Canon::Cbor.parse(bytes) == parsed ? :passed : :failed
+  rescue StandardError
+    :failed
+  end
+
+  def outcome_normalization(input, expected)
+    Canon::Cbor.canonical_form([input].pack("H*")).unpack1("H*") == expected ? :passed : :failed
+  rescue StandardError
+    :failed
+  end
+
+  def outcome_map_key_order
+    keys = [
+      Canon::Cbor::Value.unsigned(10), Canon::Cbor::Value.unsigned(100),
+      Canon::Cbor::Value.negative(0), Canon::Cbor::Value.text("z"),
+      Canon::Cbor::Value.text("aa"),
+      Canon::Cbor::Value.array([Canon::Cbor::Value.unsigned(100)]),
+      Canon::Cbor::Value.array([Canon::Cbor::Value.negative(0)]),
+      Canon::Cbor::Value.boolean(false), Canon::Cbor::Value.text("☃"),
+      Canon::Cbor::Value.boolean(true), Canon::Cbor::Value.null
+    ]
+    sorted_hex = %w[0a 1864 20 617a 626161 63e29883 811864 8120 f4 f5 f6]
+    encoded = Canon::Cbor.encode_deterministic(
+      Canon::Cbor::Value.map(keys.reverse.map { |key| [key, Canon::Cbor::Value.unsigned(0)] }),
+    )
+    expected = format("%02x", 0xa0 | keys.length) +
+      sorted_hex.map { |key| "#{key}00" }.join
+    Canon::Cbor.canonical_form(encoded).unpack1("H*") == expected ? :passed : :failed
+  rescue StandardError
+    :failed
+  end
+
+  def record_conformance
+    outcomes = DETERMINISTIC.map { |vector| outcome_deterministic(vector) } +
+      FLOAT_NORMALIZATIONS.map { |input, expected| outcome_normalization(input, expected) } +
+      INDEFINITE_NORMALIZATIONS.map { |input, expected| outcome_normalization(input, expected) } +
+      [outcome_map_key_order]
+    ConformanceRegistry.record(
+      suite: "CBOR deterministic encoding (RFC 8949)",
+      lane: "cbor: Canon::Cbor",
+      total: outcomes.length,
+      passed: outcomes.count(:passed),
+      notes: "RFC 8949 Appendix A: #{DETERMINISTIC.length} deterministic fixed points, " \
+             "#{FLOAT_NORMALIZATIONS.length} non-preferred float normalizations, " \
+             "#{INDEFINITE_NORMALIZATIONS.length} indefinite-length normalizations, " \
+             "1 map-key ordering example",
+    )
+  end
+end
+
 RSpec.describe Canon::Cbor do
   def hex(text)
     clean = text.gsub(/\s+/, "")
@@ -39,26 +153,7 @@ RSpec.describe Canon::Cbor do
   # encoded: the canonical form is the vector itself, parse_strict
   # accepts it, and re-encoding reproduces the exact bytes.
   it "keeps the Appendix A deterministic vectors as fixed points" do
-    vectors = [
-      "00", "01", "0a", "17", "1818", "1819", "1864", "1903e8",
-      "1a000f4240", "1b000000e8d4a51000", "1bffffffffffffffff",
-      "c249010000000000000000", "3bffffffffffffffff",
-      "c349010000000000000000", "20", "29", "3863", "3903e7",
-      "f90000", "f98000", "f93c00", "fb3ff199999999999a", "f93e00",
-      "f97bff", "fa47c35000", "fa7f7fffff", "fb7e37e43c8800759c",
-      "f90001", "f90400", "f9c400", "fbc010666666666666", "f97c00",
-      "f97e00", "f9fc00", "f4", "f5", "f6", "f7", "f0", "f8ff",
-      "c074323031332d30332d32315432303a30343a30305a",
-      "c11a514b67b0", "c1fb41d452d9ec200000", "d74401020304",
-      "d818456449455446",
-      "d82076687474703a2f2f7777772e6578616d706c652e636f6d",
-      "40", "4401020304", "60", "6161", "6449455446", "62225c",
-      "62c3bc", "63e6b0b4", "64f0908591", "80", "83010203",
-      "8301820203820405",
-      "98190102030405060708090a0b0c0d0e0f101112131415161718181819",
-      "a0", "a201020304", "a26161016162820203", "826161a161626163",
-      "a56161614161626142616361436164614461656145"
-    ]
+    vectors = CborSuiteGate::DETERMINISTIC
     vectors.each do |vector|
       bytes = hex(vector)
       expect(to_hex(described_class.canonical_form(bytes))).to eq(vector)
@@ -66,17 +161,13 @@ RSpec.describe Canon::Cbor do
       expect(to_hex(described_class.encode_deterministic(parsed))).to eq(vector)
       expect(described_class.parse(bytes)).to eq(parsed)
     end
+    CborSuiteGate.record_conformance if ConformanceRegistry.enabled?
   end
 
   # RFC 8949 Appendix A non-preferred floating-point encodings normalize
   # to the shortest form (and the canonical half-precision NaN).
   it "normalizes Appendix A non-preferred floats to the shortest form" do
-    cases = [
-      ["fa7f800000", "f97c00"], ["fa7fc00000", "f97e00"],
-      ["faff800000", "f9fc00"], ["fb7ff0000000000000", "f97c00"],
-      ["fb7ff8000000000000", "f97e00"], ["fbfff0000000000000", "f9fc00"],
-      ["fbfff8000000000000", "f97e00"]
-    ]
+    cases = CborSuiteGate::FLOAT_NORMALIZATIONS
     cases.each do |input, expected|
       expect(canonical_hex(input)).to eq(expected), "normalizing #{input}"
     end
@@ -85,19 +176,7 @@ RSpec.describe Canon::Cbor do
   # RFC 8949 Appendix A indefinite-length vectors normalize to the
   # equivalent definite-length canonical form.
   it "normalizes Appendix A indefinite-length vectors to definite lengths" do
-    cases = [
-      ["5f42010243030405ff", "450102030405"],
-      ["7f657374726561646d696e67ff", "6973747265616d696e67"],
-      ["9fff", "80"], ["9f018202039f0405ffff", "8301820203820405"],
-      ["9f01820203820405ff", "8301820203820405"],
-      ["83018202039f0405ff", "8301820203820405"],
-      ["83019f0203ff820405", "8301820203820405"],
-      ["9f0102030405060708090a0b0c0d0e0f101112131415161718181819ff",
-       "98190102030405060708090a0b0c0d0e0f101112131415161718181819"],
-      ["bf61610161629f0203ffff", "a26161016162820203"],
-      ["826161bf61626163ff", "826161a161626163"],
-      ["bf6346756ef563416d7421ff", "a263416d74216346756ef5"]
-    ]
+    cases = CborSuiteGate::INDEFINITE_NORMALIZATIONS
     cases.each do |input, expected|
       expect(canonical_hex(input)).to eq(expected), "normalizing #{input}"
       canonical = hex(expected)

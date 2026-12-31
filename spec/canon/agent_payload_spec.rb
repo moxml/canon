@@ -14,6 +14,142 @@ require "support/ractor_worker"
 # deterministic CBOR claims. Expected values were computed by the
 # shipped implementations and cross-verified between Ruby and canon-rs;
 # see PROVENANCE.md beside the fixture.
+#
+# The vector groups are case-counted for the published conformance
+# matrix (moxml/canon#409): `AgentPayloadGate` drives the same fixture
+# the assertions below run over.
+module AgentPayloadGate
+  ROOT = File.expand_path("../fixtures/agent_payload/vectors.json", __dir__).freeze
+
+  GROUPS = %w[
+    jcs_vectors jcs_number_vectors jcs_number_text_vectors jcs_refusals
+    jwk_thumbprints payloads jws_vectors cbor_vectors cbor_refusals
+  ].freeze
+
+  module_function
+
+  def vectors
+    @vectors ||= ::JSON.parse(File.read(ROOT))
+  end
+
+  def unhex(text)
+    [text.gsub(/\s+/, "")].pack("H*")
+  end
+
+  def float_value(name)
+    case name
+    when "NaN" then Float::NAN
+    when "Infinity" then Float::INFINITY
+    when "-Infinity" then -Float::INFINITY
+    else raise "unknown float literal #{name}"
+    end
+  end
+
+  def outcome_jcs(entry)
+    canonical = entry["canonical"]
+    return :failed unless Canon::AgentPayload.jcs_preimage(entry["input"]) == canonical
+    return :failed unless Canon::AgentPayload.digest(entry["input"]) == entry["sha256"]
+    return :failed unless Canon::Json::JCS.canonicalize(entry["input"]) == canonical
+
+    Canon::AgentPayload.jcs_preimage(canonical) == canonical ? :passed : :failed
+  end
+
+  def outcome_jcs_number(entry)
+    value = [entry["ieee754"]].pack("H*").unpack1("G")
+    expected = "[#{entry['canonical']}]"
+    Canon::AgentPayload.jcs_preimage([value]) == expected ? :passed : :failed
+  end
+
+  def outcome_refusal(entry)
+    input = case entry["input_type"]
+            when "json_text" then entry["input"]
+            when "bytes" then unhex(entry["input_hex"])
+            when "float" then [float_value(entry["input"])]
+            else raise "unknown input_type #{entry['input_type']}"
+            end
+    Canon::AgentPayload.jcs_preimage(input)
+    :failed
+  rescue Canon::AgentPayload::Error => e
+    e.reason == entry["reason"].to_sym ? :passed : :failed
+  end
+
+  def outcome_jwk(entry)
+    unless Canon::AgentPayload.jwk_thumbprint_preimage(entry["jwk"]) == entry["canonical"]
+      return :failed
+    end
+
+    Canon::AgentPayload.jwk_thumbprint(entry["jwk"]) == entry["thumbprint"] ? :passed : :failed
+  end
+
+  def outcome_payload(entry)
+    return :failed unless Canon::AgentPayload.jcs_preimage(entry["input"]) == entry["canonical"]
+
+    Canon::AgentPayload.digest(entry["input"]) == entry["sha256"] ? :passed : :failed
+  end
+
+  def outcome_jws(entry)
+    header = Canon::JsonParsing.parse(entry["header"])
+    payload = if entry["payload_canonical"]
+                Canon::JsonParsing.parse(entry["payload"])
+              else
+                unhex(entry["payload_hex"]).force_encoding(Encoding::UTF_8)
+              end
+    Canon::AgentPayload.jws_signing_input(header, payload) == entry["signing_input"] ? :passed : :failed
+  end
+
+  def outcome_cbor(entry)
+    input = unhex(entry["input_hex"])
+    canonical = unhex(entry["canonical_hex"])
+    return :failed unless Canon::AgentPayload.cbor_canonical_form(input) == canonical
+
+    Canon::AgentPayload.cbor_digest(input) == entry["sha256"] ? :passed : :failed
+  end
+
+  def outcome_cbor_refusal(entry)
+    expected = {
+      "duplicate_key" => Canon::CborDuplicateKeyError,
+      "invalid_utf8" => Canon::CborParseError,
+      "malformed_cbor" => Canon::CborParseError,
+    }.fetch(entry["reason"])
+    Canon::AgentPayload.cbor_canonical_form(unhex(entry["input_hex"]))
+    :failed
+  rescue Canon::CborError => e
+    e.is_a?(expected) ? :passed : :failed
+  end
+
+  def outcome(group, entry)
+    case group
+    when "jcs_vectors" then outcome_jcs(entry)
+    when "jcs_number_vectors" then outcome_jcs_number(entry)
+    when "jcs_number_text_vectors"
+      Canon::AgentPayload.jcs_preimage(entry["input"]) == entry["canonical"] ? :passed : :failed
+    when "jcs_refusals" then outcome_refusal(entry)
+    when "jwk_thumbprints" then outcome_jwk(entry)
+    when "payloads" then outcome_payload(entry)
+    when "jws_vectors" then outcome_jws(entry)
+    when "cbor_vectors" then outcome_cbor(entry)
+    when "cbor_refusals" then outcome_cbor_refusal(entry)
+    else :failed
+    end
+  rescue StandardError
+    :failed
+  end
+
+  def record_conformance
+    outcomes = GROUPS.flat_map do |group|
+      Array(vectors[group]).map { |entry| outcome(group, entry) }
+    end
+    ConformanceRegistry.record(
+      suite: "agent-payload canonicalization vectors",
+      lane: "agent-payload: Canon::AgentPayload",
+      total: outcomes.length,
+      passed: outcomes.count(:passed),
+      notes: "shared canon/canon-rs vectors: RFC 8785 JCS, RFC 7638 JWK " \
+             "thumbprints, JWS signing inputs and deterministic CBOR claims",
+    )
+  end
+end
+
 RSpec.describe Canon::AgentPayload do
   include RactorWorkerSupport
 
@@ -63,6 +199,13 @@ RSpec.describe Canon::AgentPayload do
       expect(provenance).to include("moxml/canon#480")
       expect(provenance).to include("canon-rs")
     end
+  end
+
+  it "records the agent-payload conformance matrix row" do
+    expect(AgentPayloadGate::GROUPS.sum do |group|
+      Array(AgentPayloadGate.vectors[group]).length
+    end).to eq(75)
+    AgentPayloadGate.record_conformance if ConformanceRegistry.enabled?
   end
 
   describe "RFC 8785 JCS vectors" do

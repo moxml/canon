@@ -125,6 +125,11 @@ Choose your interface:
 
 * link:reference/options-across-interfaces[Options Across Interfaces] - Same options in CLI, Ruby API, and RSpec
 * link:reference/environment-variables[Environment Variables] - Configure Canon via ENV variables
+* link:_references/parity-matrix[Cross-runtime API parity matrix] - Ruby, Rust, Python and TypeScript surfaces for every operation
+* link:_references/conformance-matrix[Conformance matrix] - Corpus and conformance-vector pass counts per format and engine
+* link:_references/sota-board[SOTA board] - canon against the field on the same documents, with stated gaps
+* link:_references/hazard-limits[Hazard limits] - Parse-hardening resource limits and the error taxonomy
+* link:features/performance/#benchmark-regression-gate[Performance] - Benchmarks, allocation budgets and the regression gate
 * link:features/patch/[Patch formats] - Standard edit scripts from a comparison
 * link:features/merge/[Structural merge] - Three-way merge over RFC 6901 pointers
 * link:features/explain/[Change explanations] - Deterministic change summaries and opt-in LLM provider

@@ -122,6 +122,59 @@ XML Parsing: SAX (large)
 
 On pushes to `main`, benchmarks run to log baseline metrics for performance tracking.
 
+== Benchmark Regression Gate
+
+`rake performance:gate` runs the tolerant threshold gate in
+`scripts/benchmark_gate.rb` against the committed reference ratios in
+`spec/support/benchmark_gate.yml` (moxml/canon#484). It complements the
+allocation budgets (`spec/canon/allocation_budgets_spec.rb`): the
+budgets gate exact object counts on the reference lane, while the
+benchmark gate catches time regressions from lost native fast paths,
+extra copies or algorithmic complexity.
+
+Each lane's per-call CPU time (`CLOCK_PROCESS_CPUTIME_ID`) is divided
+by an in-run pure-Ruby calibration loop's CPU time, so host speed and
+background load cancel; the median of 7 samples is compared with the
+committed reference times the gate tolerance (4x). Lanes whose optional
+engine is not installed (TOML needs the teptris gem) are skipped, not
+failed. The gate runs in CI on every pull request and push to `main`
+(`.github/workflows/performance.yml`, `benchmark_gate` job).
+
+[source,bash]
+----
+# Run the gate
+bundle exec rake performance:gate
+
+# Re-baseline after an intentional change (writes the measured
+# relative-cost ratios into spec/support/benchmark_gate.yml)
+CANON_BENCH_GATE_UPDATE=1 bundle exec rake performance:gate
+----
+
+Never lower a reference to make a regression pass: a ratio shift means
+the work per call changed. Verify the change is intentional before
+re-baselining.
+
+== SOTA Board
+
+The SOTA board (`docs/_references/sota-board.adoc`) is the reference
+run of canon against the field on the same documents (libxml2/Nokogiri,
+lxml, xmllint, jcs, canonicaljson, xmldiff, cbor2, the Python toml
+library, Psych): one table per operation canon sells, with the ratio
+against the best competitor and a stated reason whenever canon trails
+or no field baseline is available (W3.2).
+
+[source,bash]
+----
+$ bundle exec rake performance:competitors   # print the tables
+$ bundle exec rake performance:board         # regenerate docs/_references/sota-board.adoc
+----
+
+Run it on a quiet machine: the reference run records the machine,
+engine/tool versions and the load average (the same-run ratios are the
+durable signal; absolute ops/s on a shared, loaded host are not). The
+`CANON_SOTA_STREAM_BYTES` environment variable overrides the streaming
+row's document size for a constrained host (default 1 GB).
+
 == Threshold Configuration
 
 The default regression threshold is 10%. Configure via rake task:

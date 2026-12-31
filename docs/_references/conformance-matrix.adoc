@@ -14,28 +14,38 @@ run; the docs workflow regenerates it on `main`.
 
 [cols="1,3"]
 |===
-| Generated | 2026-12-29T16:16:48Z
+| Generated | 2026-12-31T21:03:25Z
 | Ruby | 4.0.7 on arm64-darwin23
 | XML lane | moxml / leptris
 | YAML lane | yeptris
-| Engines | moxml 0.6.85, leptris 1.10.21.0, yeptris 0.6.120.0
+| Engines | moxml 0.6.97, leptris 1.10.32.0, yeptris 0.6.127.0, teptris 0.3.42.1, psych 5.5.5
 |===
 
 == The matrix
 
 One row per suite and lane: the corpus cases run, the cases
 meeting their gate contract, the ledgered divergences by family,
-the gate's own RSpec example count, and row qualifiers.
+the gate's own RSpec example count, and row qualifiers. Gate
+examples counts passed/failed examples; pending examples (a lane
+whose optional engine is not installed in this run) are noted
+separately.
 
 [cols="3,2,1,1,2,2,3"]
 |===
 | Suite | Lane | Cases | Passed | Ledgered findings | Gate examples | Notes
 
-| XML Conformance (libxml2 instance corpus) | xml: moxml | 191 | 187 | inequivalent: 2 | 3/3 | parser-rejected: 2
+| XML Conformance (libxml2 instance corpus) | xml: moxml | 191 | 180 | — | 3/3 | parser-rejected: 11
 | JSONTestSuite | json: yeptris (strict surface) | 318 | 316 | strict duplicate-key rejection: 2 | 4/4 | —
 | json-csc (RFC 8785 JCS reference vectors) | json: Canon::Json::JCS | 6 | 6 | — | 13/13 | outhex/ cross-checked; no refusal cases in the vector set
 | yaml-test-suite | yaml: yeptris | 277 | 215 | validator_rejected: 38; non_idempotent: 10; inequivalent: 14 | 78/78 | validator_rejected is informational (engine-dependent coverage); error-tagged cases exercised separately
-| RFC 8785 (JCS) vectors | — | 37 | 37 | — | 37/37 | example-counted gate
+| JCS conformance vectors (RFC 8785 / OSTERA TS 1000) | json: Canon::Json::JCS | 80 | 80 | — | 12/12 | RFC 8785 and OSTERA TS 1000 v1.0 vectors: 25 canonicalize, 30 canonicalize_number, 6 refuse_bytes, 15 refuse_json, 4 refuse_number
+| CBOR deterministic encoding (RFC 8949) | cbor: Canon::Cbor | 83 | 83 | — | 35/35 (36 pending) | RFC 8949 Appendix A: 64 deterministic fixed points, 7 non-preferred float normalizations, 11 indefinite-length normalizations, 1 map-key ordering example
+| W3C RDFC-1.0 test suite (rdf-canon) | rdf: Canon::Rdfc | 84 | 84 | — | 34/34 (7 pending) | test075 skipped (SHA384 in the suite manifest; RDFC-1.0 specifies SHA-256); 63 SHA-256 eval vectors, 1 poison-graph negative and 20 issued-identifier maps
+| toml-test corpus | toml: Canon::Toml | 39 | 39 | — | 33/33 | 26 valid vectors (fixed point, equivalent to the source and accepted by a strict TOML 1.0 parser) and 13 invalid vectors (refused)
+| W3C JSON-LD 1.1 toRdf suite subset | jsonld: Canon::Jsonld | 78 | 78 | — | 26/26 | 64 positive and 14 negative evaluation tests; expected outputs compared as RDFC-1.0 canonical N-Quads
+| agent-payload canonicalization vectors | agent-payload: Canon::AgentPayload | 75 | 75 | — | 25/25 | shared canon/canon-rs vectors: RFC 8785 JCS, RFC 7638 JWK thumbprints, JWS signing inputs and deterministic CBOR claims
+| multi-document streams (canon-rs identity vectors) | multidoc: Canon::Multidoc | 12 | 12 | — | 36/36 | YAML multi-document and JSON Lines canonical form, digest and per-document digest vectors pinned against canon-rs tests/multidoc.rs
+| RFC 8785 (JCS) vectors | — | 37 | 37 | — | 37/37 (5 pending) | example-counted gate; 5 pending
 | W3C C14N 1.1 examples | — | 2 | 2 | — | 2/2 | example-counted gate
 |===
 
@@ -49,7 +59,6 @@ finding beyond the ledger and on any stale entry.
 |===
 | Suite | Family | Posture
 
-| XML Conformance (libxml2 instance corpus) | inequivalent | engine-dependent: DTD ATTLIST default attributes (`xml:space`, `id` ID) are not materialized by the moxml/leptris lane (DTD attribute defaults are opt-in there) while libxml2 applies them — ledgered for the two C14N 1.1 xml:base cases on the moxml lane only (equivalent on the raw-nokogiri lane)
 | JSONTestSuite | strict duplicate-key rejection | spec-strict: canon's strict JSON surface rejects duplicate object keys by contract where RFC 8259 allows them syntactically (JSONTestSuite tags them y_) — an owned strict-surface design decision, not a parse bug
 | yaml-test-suite | validator_rejected | engine-dependent validator coverage: Psych rejects suite-valid directive variants that yeptris accepts — informational family, not a product gate
 | yaml-test-suite | non_idempotent | spec-strict: a canonical form that is not a fixed point is a canon defect — ledgered by case id at the current engine, hard gate for anything new
@@ -61,10 +70,21 @@ finding beyond the ledger and on any stale entry.
 * Corpora: `spec/fixtures/corpora/` — the libxml2 XML instance
   corpus (MIT), JSONTestSuite (MIT), yaml-test-suite (MIT), the
   RFC 8785 (JCS) reference vectors from json-canonicalization
-  (Apache-2.0), the W3C C14N 1.1 examples (`spec/fixtures/c14n/`)
-  and the RFC 8785 worked example in `spec/canon/json/jcs_spec.rb`.
-  Licence files are vendored alongside the corpora.
+  (Apache-2.0), the W3C C14N 1.1 examples (`spec/fixtures/c14n/`),
+  the RFC 8785 / OSTERA TS 1000 dual vectors
+  (`spec/fixtures/jcs_vectors/`), the W3C RDFC-1.0 test suite
+  (`spec/fixtures/rdfc10/`), the toml-test corpus
+  (`spec/fixtures/toml/toml-test/`), the W3C JSON-LD 1.1 toRdf
+  suite subset (`spec/fixtures/jsonld/`), the shared agent-payload
+  vectors (`spec/fixtures/agent_payload/`), and the RFC 8949
+  Appendix A CBOR vectors and canon-rs multi-document identity
+  vectors carried in the gate specs. Licence files are vendored
+  alongside the corpora.
 * Gates: `spec/canon/corpora/*_spec.rb`, `spec/canon/json/jcs_spec.rb`,
-  `spec/canon/xml/c14n_w3c_examples_spec.rb` — each records its row
-  through `spec/support/conformance_registry.rb`.
+  `spec/canon/json/jcs_vectors_spec.rb`,
+  `spec/canon/xml/c14n_w3c_examples_spec.rb`, `spec/canon/cbor_spec.rb`,
+  `spec/canon/rdfc_spec.rb`, `spec/canon/toml_spec.rb`,
+  `spec/canon/jsonld_spec.rb`, `spec/canon/agent_payload_spec.rb`,
+  `spec/canon/multidoc_spec.rb` — each records its row through
+  `spec/support/conformance_registry.rb`.
 * Regenerate: `rake conformance:report`.

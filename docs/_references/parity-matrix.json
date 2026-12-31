@@ -16,7 +16,7 @@
       "typescript": "runtime named export of src/index.ts"
     },
     "title": "Cross-runtime API parity matrix",
-    "updated": "2026-12-31"
+    "updated": "2027-01-01"
   },
   "operations": [
     {
@@ -228,7 +228,7 @@
       "name": "Structured diff",
       "runtimes": {
         "python": {
-          "note": "profile only; per-dimension match options are tracked in moxml/canon-py#4",
+          "note": "profile, per-dimension match options and custom ProfileDefinition",
           "status": "shipped",
           "symbols": [
             "diff"
@@ -275,7 +275,7 @@
           ]
         },
         "ruby": {
-          "note": "also Canon::Comparison.equivalent? with diff_algorithm: :semantic",
+          "note": "also Canon::Comparison.equivalent? with diff_algorithm: :semantic; the canon-rs matcher fast path runs through Canon::Native when the extension is built (match: { native: ... })",
           "status": "shipped",
           "symbols": [
             "Canon::Comparison.semantic_diff"
@@ -419,7 +419,7 @@
           ]
         },
         "ruby": {
-          "note": "JSON and YAML; XML/HTML tracked in moxml/canon#478",
+          "note": "JSON, YAML, XML and HTML (see merge_3way_markup)",
           "status": "shipped",
           "symbols": [
             "Canon.merge",
@@ -427,14 +427,14 @@
           ]
         },
         "rust": {
-          "note": "JSON and YAML; XML/HTML in review in moxml/canon-rs#44",
+          "note": "JSON, YAML, TOML, XML and HTML; XML/HTML options through merge_with_options",
           "status": "shipped",
           "symbols": [
             "merge"
           ]
         },
         "typescript": {
-          "note": "JSON and YAML",
+          "note": "JSON and YAML (canon-ts pins canon-rs 0.1.11)",
           "status": "shipped",
           "symbols": [
             "merge"
@@ -448,17 +448,21 @@
       "name": "XML and HTML three-way merge",
       "runtimes": {
         "python": {
+          "note": "canon-py 0.1.4 pins canon-rs 0.1.11; XML/HTML merge is still refused",
           "ref": "moxml/canon#478",
           "status": "planned"
         },
         "ruby": {
-          "ref": "moxml/canon#478",
-          "status": "planned"
+          "status": "shipped",
+          "symbols": [
+            "Canon.merge",
+            "Canon::Merge.merge",
+            "Canon::Merge.merge_elementwise"
+          ]
         },
         "rust": {
-          "note": "canon-rs PR #44 adds merge_with_options, MergeOptions, wasm:merge_options and c_abi:canon_merge_options",
-          "ref": "moxml/canon-rs#44",
-          "status": "in_review",
+          "note": "merge and merge_with_options accept XML/HTML; MergeOptions carries identity_attribute, conflict markers and conflict_style",
+          "status": "shipped",
           "symbols": [
             "MergeOptions",
             "merge::merge_with_options",
@@ -466,6 +470,7 @@
           ]
         },
         "typescript": {
+          "note": "canon-ts pins canon-rs 0.1.11; XML/HTML merge is still refused",
           "ref": "moxml/canon#478",
           "status": "planned"
         }
@@ -477,8 +482,8 @@
       "name": "Deterministic CBOR (RFC 8949 4.2.1)",
       "runtimes": {
         "python": {
-          "ref": "moxml/canon-py#12",
-          "status": "in_review",
+          "note": "PyO3 wrappers over canon-rs 0.1.11",
+          "status": "shipped",
           "symbols": [
             "cbor_canonical_digest",
             "cbor_canonical_form",
@@ -525,8 +530,8 @@
       "name": "RDFC-1.0 (RDF Dataset Canonicalization)",
       "runtimes": {
         "python": {
-          "ref": "moxml/canon-py#12",
-          "status": "in_review",
+          "note": "PyO3 wrappers over canon-rs 0.1.11",
+          "status": "shipped",
           "symbols": [
             "rdfc_canonical_digest",
             "rdfc_canonicalize",
@@ -573,32 +578,62 @@
       "name": "Multi-document streams",
       "runtimes": {
         "python": {
+          "note": "not offered on the Python surface yet",
           "ref": "moxml/canon#447",
           "status": "planned"
         },
         "ruby": {
-          "ref": "moxml/canon#447",
-          "status": "planned"
+          "status": "shipped",
+          "symbols": [
+            "Canon.yaml_multidoc_canonical_form",
+            "Canon.yaml_multidoc_canonical_digest",
+            "Canon.yaml_multidoc_digests",
+            "Canon.yaml_multidoc_equivalent?",
+            "Canon.jsonl_canonical_form",
+            "Canon.jsonl_canonical_digest",
+            "Canon.jsonl_digests",
+            "Canon.jsonl_equivalent?",
+            "Canon.jsonl_canonicalize_io",
+            "Canon.jsonl_digest_io",
+            "Canon::Multidoc::Yaml.canonical_form",
+            "Canon::Multidoc::Yaml.canonical_digest",
+            "Canon::Multidoc::Yaml.digests",
+            "Canon::Multidoc::Yaml.equivalent?",
+            "Canon::Multidoc::Jsonl.canonical_form",
+            "Canon::Multidoc::Jsonl.canonical_digest",
+            "Canon::Multidoc::Jsonl.digests",
+            "Canon::Multidoc::Jsonl.equivalent?",
+            "Canon::Multidoc::Jsonl.canonicalize_io",
+            "Canon::Multidoc::Jsonl.digest_io"
+          ]
         },
         "rust": {
-          "note": "canon-rs PR #45 (moxml/canon-rs#42); the wasm face refuses YAML",
-          "ref": "moxml/canon-rs#45",
-          "status": "in_review",
+          "note": "the wasm face exports the yaml_multidoc_* entry points but refuses YAML (no YAML engine in the bundle)",
+          "status": "shipped",
           "symbols": [
             "JsonlOptions",
             "jsonl_canonical_digest",
             "jsonl_canonical_digest_with",
             "jsonl_canonical_form",
             "jsonl_canonical_form_with",
+            "jsonl_canonicalize_io",
+            "jsonl_canonicalize_io_with",
+            "jsonl_digest_io",
+            "jsonl_digest_io_with",
             "jsonl_digests",
+            "jsonl_digests_with",
             "jsonl_equivalent",
+            "jsonl_equivalent_with",
             "yaml_multidoc_canonical_digest",
             "yaml_multidoc_canonical_form",
+            "yaml_multidoc_canonicalize_io",
+            "yaml_multidoc_digest_io",
             "yaml_multidoc_digests",
             "yaml_multidoc_equivalent"
           ]
         },
         "typescript": {
+          "note": "not offered on the TypeScript surface yet",
           "ref": "moxml/canon#447",
           "status": "planned"
         }
@@ -610,8 +645,7 @@
       "name": "XMLDSig canonicalization toolkit",
       "runtimes": {
         "ruby": {
-          "ref": "moxml/canon#488",
-          "status": "in_review",
+          "status": "shipped",
           "symbols": [
             "Canon.jcs_signing_input",
             "Canon.jwk_thumbprint",
@@ -638,8 +672,7 @@
       "name": "Word-level redline report",
       "runtimes": {
         "ruby": {
-          "ref": "moxml/canon#489",
-          "status": "in_review",
+          "status": "shipped",
           "symbols": [
             "Canon::Redline.mark",
             "Canon::Redline.mark_all",
@@ -658,7 +691,7 @@
       "name": "Native engine binding",
       "runtimes": {
         "ruby": {
-          "note": "entry points exist with or without the compiled extension; absent the extension they raise Canon::Native::NotBuiltError",
+          "note": "entry points exist with or without the compiled extension; absent the extension they raise Canon::Native::NotBuiltError; the native fast paths cover JCS, streaming digest, semantic diff matching and CBOR/RDFC (moxml/canon#482)",
           "status": "shipped",
           "symbols": [
             "Canon::Native.available?",
@@ -700,12 +733,15 @@
           "commands": [
             "format",
             "diff",
+            "explain",
             "patch",
             "apply",
             "digest",
-            "merge"
+            "merge",
+            "serve",
+            "version"
           ],
-          "note": "Thor CLI (exe/canon, lib/canon/cli.rb)",
+          "note": "Thor CLI (exe/canon, lib/canon/cli.rb); CLI 2.0 adds exit codes, format --check, diff JSON/SARIF/unified and canon serve",
           "status": "shipped"
         }
       },
@@ -729,8 +765,17 @@
             "wasm:cbor_diff",
             "wasm:cbor_equivalent",
             "wasm:diff",
+            "wasm:diff_options",
             "wasm:equivalent",
+            "wasm:equivalent_options",
             "wasm:jcs_canonicalize",
+            "wasm:jsonl_canonical_digest",
+            "wasm:jsonl_canonical_form",
+            "wasm:jsonl_digests",
+            "wasm:jsonl_equivalent",
+            "wasm:jsonld_canonical_digest",
+            "wasm:jsonld_canonical_rdf",
+            "wasm:jsonld_equivalent",
             "wasm:merge",
             "wasm:merge_generate",
             "wasm:merge_options",
@@ -748,7 +793,11 @@
             "wasm:semantic_equivalent",
             "wasm:version",
             "wasm:xml_c14n_subset",
-            "wasm:xml_excl_c14n"
+            "wasm:xml_excl_c14n",
+            "wasm:yaml_multidoc_canonical_digest",
+            "wasm:yaml_multidoc_canonical_form",
+            "wasm:yaml_multidoc_digests",
+            "wasm:yaml_multidoc_equivalent"
           ]
         }
       },
@@ -773,6 +822,13 @@
             "c_abi:canon_diff",
             "c_abi:canon_equivalent",
             "c_abi:canon_jcs_canonicalize",
+            "c_abi:canon_jsonl_canonical_digest",
+            "c_abi:canon_jsonl_canonical_form",
+            "c_abi:canon_jsonl_digests",
+            "c_abi:canon_jsonl_equivalent",
+            "c_abi:canon_jsonld_canonical_digest",
+            "c_abi:canon_jsonld_canonical_rdf",
+            "c_abi:canon_jsonld_equivalent",
             "c_abi:canon_last_error",
             "c_abi:canon_merge",
             "c_abi:canon_merge_generate",
@@ -791,11 +847,220 @@
             "c_abi:canon_ruby_canonical_digest",
             "c_abi:canon_ruby_canonical_form",
             "c_abi:canon_string_free",
-            "c_abi:canon_version"
+            "c_abi:canon_version",
+            "c_abi:canon_yaml_multidoc_canonical_digest",
+            "c_abi:canon_yaml_multidoc_canonical_form",
+            "c_abi:canon_yaml_multidoc_digests",
+            "c_abi:canon_yaml_multidoc_equivalent"
           ]
         }
       },
       "summary": "The stable C ABI over canon-rs (canon-c)"
+    },
+    {
+      "id": "toml",
+      "name": "TOML canonical form",
+      "runtimes": {
+        "python": {
+          "ref": "moxml/canon#444",
+          "status": "planned"
+        },
+        "ruby": {
+          "status": "shipped",
+          "symbols": [
+            "Canon.toml_canonical_form",
+            "Canon.toml_canonical_digest",
+            "Canon.toml_equivalent?",
+            "Canon.toml_diff",
+            "Canon::Toml.canonical_form",
+            "Canon::Toml.canonical_digest",
+            "Canon::Toml.equivalent?",
+            "Canon::Toml.diff",
+            "Canon::Toml.parse"
+          ]
+        },
+        "rust": {
+          "status": "shipped",
+          "symbols": [
+            "parse_toml",
+            "toml_canonical_form",
+            "toml_canonical_digest",
+            "toml_equivalent",
+            "toml_diff",
+            "TomlValue",
+            "TomlDatetime",
+            "TomlDatetimeKind"
+          ]
+        },
+        "typescript": {
+          "ref": "moxml/canon#444",
+          "status": "planned"
+        }
+      },
+      "summary": "TOML 1.1 canonical form, digest, equivalence, diff and patch"
+    },
+    {
+      "id": "jsonld",
+      "name": "JSON-LD 1.1 expansion and RDFC-1.0",
+      "runtimes": {
+        "python": {
+          "ref": "moxml/canon#486",
+          "status": "planned"
+        },
+        "ruby": {
+          "status": "shipped",
+          "symbols": [
+            "Canon.jsonld_canonical_rdf",
+            "Canon.jsonld_canonical_digest",
+            "Canon.jsonld_equivalent?",
+            "Canon::Jsonld.canonical_rdf",
+            "Canon::Jsonld.canonical_digest",
+            "Canon::Jsonld.equivalent?",
+            "Canon::Jsonld.expand",
+            "Canon::Jsonld.context_document",
+            "Canon::Jsonld.cbor_ld_available?"
+          ]
+        },
+        "rust": {
+          "status": "shipped",
+          "symbols": [
+            "jsonld_canonical_rdf",
+            "jsonld_canonical_digest",
+            "jsonld_equivalent",
+            "jsonld::expand",
+            "jsonld::expand_with",
+            "jsonld::expand_with_loader",
+            "jsonld::canonical_rdf_with",
+            "jsonld::canonical_digest_with",
+            "jsonld::equivalent_with"
+          ]
+        },
+        "typescript": {
+          "ref": "moxml/canon#486",
+          "status": "planned"
+        }
+      },
+      "summary": "JSON-LD 1.1 expansion to RDF, RDFC-1.0 canonical N-Quads and the CBOR-LD 1.0 readiness hook"
+    },
+    {
+      "id": "agent_payload",
+      "name": "Agent-payload canonicalization",
+      "runtimes": {
+        "python": {
+          "ref": "moxml/canon#480",
+          "status": "planned"
+        },
+        "ruby": {
+          "status": "shipped",
+          "symbols": [
+            "Canon::AgentPayload.jcs_preimage",
+            "Canon::AgentPayload.digest",
+            "Canon::AgentPayload.cbor_canonical_form",
+            "Canon::AgentPayload.cbor_digest",
+            "Canon::AgentPayload.jws_signing_input",
+            "Canon::AgentPayload.jwk_thumbprint_preimage",
+            "Canon::AgentPayload.jwk_thumbprint"
+          ]
+        },
+        "rust": {
+          "status": "shipped",
+          "symbols": [
+            "agent_payload::jcs_preimage",
+            "agent_payload::jcs_preimage_bytes",
+            "agent_payload::digest",
+            "agent_payload::cbor_canonical_form",
+            "agent_payload::cbor_digest",
+            "agent_payload::jws_signing_input",
+            "agent_payload::jws_signing_input_bytes",
+            "agent_payload::jwk_thumbprint_preimage",
+            "agent_payload::jwk_thumbprint",
+            "agent_payload::base64url"
+          ]
+        },
+        "typescript": {
+          "ref": "moxml/canon#480",
+          "status": "planned"
+        }
+      },
+      "summary": "JCS preimage and digest, deterministic CBOR claims, JWS signing input and RFC 7638 JWK thumbprints for A2A, MCP, SCITT and x402 payloads"
+    },
+    {
+      "id": "package",
+      "name": "Document package formats",
+      "runtimes": {
+        "ruby": {
+          "status": "shipped",
+          "symbols": [
+            "Canon.package_digest",
+            "Canon.package_equivalent?",
+            "Canon.package_diff",
+            "Canon::Package.digest",
+            "Canon::Package.equivalent?",
+            "Canon::Package.diff",
+            "Canon::Package.parts",
+            "Canon::Package.detect",
+            "Canon::Package.open"
+          ]
+        }
+      },
+      "summary": "OOXML/ODF/EPUB canonical digest, equivalence and semantic part comparison"
+    },
+    {
+      "id": "explain",
+      "name": "Change explanations",
+      "runtimes": {
+        "ruby": {
+          "status": "shipped",
+          "symbols": [
+            "Canon.explain",
+            "Canon.explain_summary",
+            "Canon::Explain.summary",
+            "Canon::Explain.explain",
+            "Canon::Explain.narrate"
+          ]
+        }
+      },
+      "summary": "Deterministic change summaries and natural-language explanations derived from canon's diff (offline by default; opt-in provider)"
+    },
+    {
+      "id": "einvoice_profiles",
+      "name": "E-invoicing profiles (EN 16931)",
+      "runtimes": {
+        "ruby": {
+          "status": "shipped",
+          "symbols": [
+            "Canon::Profiles::Einvoice.canonical_form",
+            "Canon::Profiles::Einvoice.digest",
+            "Canon::Profiles::Einvoice.compare",
+            "Canon::Profiles::Einvoice.equivalent?",
+            "Canon::Profiles::Einvoice.detect_profile",
+            "Canon::Profiles::Einvoice.metadata",
+            "Canon::Profiles::Einvoice.validate",
+            "Canon::Profiles::Einvoice.digest_tree",
+            "Canon::Profiles::Einvoice.document",
+            "Canon::Profiles::Einvoice.facturx_level"
+          ]
+        }
+      },
+      "summary": "UBL 2.1, CII and Factur-X profiles: canonical digests, faceted semantic comparison and validation hooks"
+    },
+    {
+      "id": "hazard_limits",
+      "name": "Hazard limits",
+      "runtimes": {
+        "ruby": {
+          "status": "shipped",
+          "symbols": [
+            "Canon::Limits.max_file_size",
+            "Canon::Limits.max_node_count",
+            "Canon::Limits.max_depth",
+            "Canon::Limits.effective_xml_depth_limit",
+            "Canon::Limits.effective_json_depth_limit",
+            "Canon::Limits.effective_yaml_depth_limit"
+          ]
+        }
+      },
+      "summary": "Parse-hardening limits and resource budgets: file size, nesting depth, node count, entity expansion, CBOR/RDFC/TOML/JSON-LD work budgets"
     }
   ],
   "options": [
@@ -862,9 +1127,18 @@
       "name": "Per-dimension match options",
       "runtimes": {
         "python": {
-          "note": "diff() takes profile only; per-dimension match options are not exposed",
-          "ref": "moxml/canon-py#4",
-          "status": "planned"
+          "note": "diff()/equivalent() match keyword; per-dimension options mirror canon-rs XmlMatchOptions / JsonMatchOptions / YamlMatchOptions; custom canon.ProfileDefinition profiles",
+          "status": "shipped",
+          "values": [
+            "attribute_order",
+            "attribute_values",
+            "canonicalize_first",
+            "comments",
+            "element_position",
+            "key_order",
+            "namespace_prefix",
+            "text_content"
+          ]
         },
         "ruby": {
           "note": "match: hash; xml and html share 8 dimensions, json has 3, yaml has 4",
@@ -998,21 +1272,21 @@
       "name": "Python canon-py",
       "package": "moxml-canon",
       "repo": "moxml/canon-py",
-      "version": "0.1.3"
+      "version": "0.1.4"
     },
     "ruby": {
       "check": "spec/canon/parity_matrix_spec.rb",
       "name": "Ruby canon",
       "package": "canon",
       "repo": "moxml/canon",
-      "version": "0.3.154"
+      "version": "0.3.156"
     },
     "rust": {
       "check": "tests/parity_surface.rs",
       "name": "Rust canon-rs",
       "package": "canon-rs",
       "repo": "moxml/canon-rs",
-      "version": "0.1.11"
+      "version": "0.1.12"
     },
     "typescript": {
       "check": "test/parity.test.mjs",

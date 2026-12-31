@@ -1,0 +1,29 @@
+# Benchmark regression gate thresholds (scripts/benchmark_gate.rb).
+#
+# Each value is the lane's reference RELATIVE COST: per-call time
+# divided by the in-run calibration loop's time. The gate compares
+# the median of 7 samples against reference x tolerance. Both
+# times are CPU time (CLOCK_PROCESS_CPUTIME_ID), so a loaded shared
+# runner does not trip it while a real regression (lost native fast
+# path, extra copies, algorithmic complexity) does.
+#
+# Re-baseline after an intentional change with:
+#   CANON_BENCH_GATE_UPDATE=1 bundle exec rake performance:gate
+tolerance: 4.0
+lanes:
+  cbor: 0.0152
+  digest_stream_xml: 0.0251
+  equiv_json: 0.0505
+  equiv_xml: 0.2214
+  format_html: 0.1914
+  format_json: 0.0282
+  format_xml: 0.0718
+  format_yaml: 0.0965
+  jcs: 0.0171
+  jsonl: 0.0166
+  jsonld: 0.1731
+  merge_json: 0.0714
+  merge_xml: 2.4330
+  multidoc_yaml: 0.0825
+  rdfc: 0.2037
+  toml: 0.0191

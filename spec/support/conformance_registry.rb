@@ -87,7 +87,7 @@ module ConformanceRegistry
     end
 
     def engine_versions
-      %w[moxml leptris yeptris psych].each_with_object({}) do |name, map|
+      %w[moxml leptris yeptris teptris psych].each_with_object({}) do |name, map|
         spec = Gem.loaded_specs[name]
         map[name] = spec.version.to_s if spec
       end

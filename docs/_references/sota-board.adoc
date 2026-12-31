@@ -11,11 +11,12 @@ page states why.
 
 [cols="1,3"]
 |===
-| Generated | 2026-12-28T08:29:38Z
-| Machine | AMD EPYC 9V74 80-Core Processor — Ubuntu 26.04.1 LTS
-| Ruby | 3.3.14
-| Engines | moxml 0.6.85, leptris 1.10.19.0, yeptris 0.6.120.0
-| Tools | ruby: 3.3.14; nokogiri: 1.20.0; libxml2 (nokogiri): 2.13.9; xmllint: xmllint: using libxml version 21502; python: Python 3.14.4; lxml: 6.2.1; xmldiff: present; jcs: 0.3.0; canonicaljson: 2.0.0
+| Generated | 2026-12-31T21:22:23Z
+| Machine | Apple M1 Max — macOS 14.1.1
+| Conditions | load average (1m/5m/15m): 133.71 143.27 146.59 — shared, heavily loaded host: absolute ops/s and same-row ratios reflect the load, re-run on a quiet host for reference numbers; benchmark-ips window 0.25 s (warm-up 0.05 s); streaming row document 50 MB (CANON_SOTA_STREAM_BYTES override; quiet-box default 1 GB) |
+| Ruby | 4.0.7
+| Engines | moxml 0.6.97, leptris 1.10.32.0, yeptris 0.6.127.0, teptris 0.3.42.1, psych 5.5.5
+| Tools | ruby: 4.0.7; nokogiri: 1.20.0; libxml2 (nokogiri): 2.13.9; xmllint: xmllint: using libxml version 20913; python: Python 3.10.5; lxml: 6.0.2; xmldiff: present; jcs: 0.3.0; canonicaljson: 2.0.0; cbor2: present; toml: 0.10.2
 |===
 
 Documents (same text through every lane; generated deterministically):
@@ -24,10 +25,18 @@ Documents (same text through every lane; generated deterministically):
 |===
 | Kind | Bytes | Documents
 | xml | 6664, 113438, 1171314, 12078969 | fixture: isodoc-figures-spec-1-prex.xml; 100 KB; 1 MB; 10 MB
-| stream | 1281068435 | 1 GB
+| stream | 61814172 | 50 MB
 | json | 123452, 1282521, 13301583 | 100 KB; 1 MB; 10 MB
 | yaml | 117724, 1223007 | 100 KB; 1 MB
 | compare | 158, 113438, 113438, 113438, 1171314, 1171314, 1171314 | fixture: scenario1 actual vs expected; 100 KB identical; 100 KB similar; 100 KB different; 1 MB identical; 1 MB similar; 1 MB different
+| cbor | 26280, 106107 | 50 KB; 200 KB
+| toml | 56429, 231907 | 50 KB; 200 KB
+| rdfc | 48007, 201652 | 50 KB; 200 KB
+| jsonld | 50472, 208509 | 50 KB; 200 KB
+| multidoc_yaml | 113176, 1177276 | 100 KB; 1 MB
+| multidoc_jsonl | 129801, 1348015 | 100 KB; 1 MB
+| merge_json | 100461, 1000461 | 100 KB; 1 MB
+| merge_xml | 104426, 1004426 | 100 KB; 1 MB
 |===
 
 == XML C14N 1.1
@@ -38,16 +47,18 @@ Each lane includes its parse. lxml ships C14N 2.0 (`method="c14n2"`), not C14N 1
 |===
 | Document | canon (leptris native C14N 1.1) | nokogiri (libxml2 C14N 1.1) | lxml c14n2 (Python) | xmllint --c14n11 (process) | canon (leptris native C14N 1.1) vs best competitor
 
-| fixture: isodoc-figures-spec-1-prex.xml | 13523 | 7991 | 1510 | 363 | 1.69x
-| 100 KB | 806 | 336 | 54.6 | 243 | 2.40x
-| 1 MB | 72.9 | 33.8 | 5.427 | 31.7 | 2.16x
-| 10 MB | 6.586 | 3.171 | 0.538 | 3.242 | 2.08x
+| fixture: isodoc-figures-spec-1-prex.xml | 32.9 | 254 | 119 | 74.6 | 0.13x
+| 100 KB | 52.8 | 17.5 | 5.474 | 47.9 | 3.01x
+| 1 MB | 3.271 | 2.305 | 0.660 | 6.368 | 1.42x
+| 10 MB | 0.436 | 0.267 | 0.064 | 0.456 | 1.64x
 |===
 
-* fixture: isodoc-figures-spec-1-prex.xml: canon leads (1.7x)
-* 100 KB: canon leads (2.4x)
-* 1 MB: canon leads (2.2x)
-* 10 MB: canon leads (2.1x)
+* fixture: isodoc-figures-spec-1-prex.xml: canon trails (0.130x of the best competitor)
+* 100 KB: canon leads (3.0x)
+* 1 MB: canon leads (1.4x)
+* 10 MB: canon leads (1.6x)
+
+canon's C14N lane is the leptris native C14N over the moxml parse; when it trails, libxml2's in-tree canonicalizer is the gap — the canonicalizer itself is ~0.2 s per 10 MB, the parse is the cost.
 
 == canonical SHA-256 digest
 
@@ -57,51 +68,53 @@ Each lane is parse + canonicalize + SHA-256. The libxml2 lane is Nokogiri's C14N
 |===
 | Document | canon (Canon::Digest) | libxml2 canonical bytes + OpenSSL | canon (Canon::Digest) vs best competitor
 
-| fixture: isodoc-figures-spec-1-prex.xml | 12549 | 8502 | 1.48x
-| 100 KB | 727 | 331 | 2.19x
-| 1 MB | 70.6 | 33.6 | 2.10x
-| 10 MB | 6.333 | 2.985 | 2.12x
+| fixture: isodoc-figures-spec-1-prex.xml | 65.9 | 430 | 0.15x
+| 100 KB | 55.8 | 28.7 | 1.94x
+| 1 MB | 4.993 | 3.392 | 1.47x
+| 10 MB | 0.406 | 0.345 | 1.18x
 |===
 
-* fixture: isodoc-figures-spec-1-prex.xml: canon leads (1.5x)
-* 100 KB: canon leads (2.2x)
-* 1 MB: canon leads (2.1x)
-* 10 MB: canon leads (2.1x)
+* fixture: isodoc-figures-spec-1-prex.xml: canon trails (0.153x of the best competitor)
+* 100 KB: canon leads (1.9x)
+* 1 MB: canon leads (1.5x)
+* 10 MB: canon leads (1.2x)
+
+canon's digest is its canonical form + SHA-256; libxml2's lane rides the same native tree.
 
 == streaming canonical digest
 
-Each lane is parse + canonicalize + SHA-256. `digest_file` reads the document in 64 KB chunks through the SAX-fed streaming C14N writer and never holds it; the in-memory lanes hold the document and its tree. The 1 GB row is a single timed pass of the streaming lane only — the in-memory lanes' trees need gigabytes of memory, which is the row's point.
+Each lane is parse + canonicalize + SHA-256. `digest_file` reads the document in 64 KB chunks through the SAX-fed streaming C14N writer and never holds it; the in-memory lanes hold the document and its tree. The 50 MB row is a single timed pass of the streaming lane only — the in-memory lanes' trees hold the whole document in memory, which is the row's point.
 
 [cols="2,1,1,1,1"]
 |===
 | Document | canon (Digest.digest_io, streaming) | canon (Canon::Digest, in-memory) | libxml2 canonical bytes + OpenSSL | canon (Digest.digest_io, streaming) vs best competitor
 
-| fixture: isodoc-figures-spec-1-prex.xml | 1281 | 12689 | 8039 | 0.10x
-| 10 MB | 0.570 | 6.193 | 3.180 | 0.09x
-| 1 GB | 0.006 | n/a | n/a | —
+| fixture: isodoc-figures-spec-1-prex.xml | 68.4 | 62.8 | 417 | 0.16x
+| 10 MB | 0.126 | 0.487 | 0.311 | 0.26x
+| 50 MB | 0.031 | n/a | n/a | —
 |===
 
-* fixture: isodoc-figures-spec-1-prex.xml: canon trails (0.101x of the best competitor)
-* 10 MB: canon trails (0.092x of the best competitor)
+* fixture: isodoc-figures-spec-1-prex.xml: canon trails (0.164x of the best competitor)
+* 10 MB: canon trails (0.259x of the best competitor)
 
-the streaming lane runs the canonical writer on SAX events one chunk at a time in Ruby, while the in-memory lanes canonicalize a built tree in C — streaming trades throughput for constant memory. At 1 GB only the streaming lane runs.
+the streaming lane runs the canonical writer on SAX events one chunk at a time in Ruby, while the in-memory lanes canonicalize a built tree in C — streaming trades throughput for constant memory. At 50 MB only the streaming lane runs.
 
-== JSON canonical form (RFC 8785)
+== JSON canonical form (RFC 8785 / OSTERA TS 1000)
 
-canon and jcs implement RFC 8785 (JCS: keys sorted by UTF-16 code units, ECMA-262 numbers). canonicaljson is the nearest Python reference (code-point key order), not byte-identical to JCS.
+canon and jcs implement RFC 8785 (JCS: keys sorted by UTF-16 code units, ECMA-262 numbers); the same algorithm is now OSTERA TS 1000 v1.0. canonicaljson is the nearest Python reference (code-point key order), not byte-identical to JCS.
 
 [cols="2,1,1,1,1"]
 |===
 | Document | canon (Canon::Json::JCS) | jcs (Python) | canonicaljson (Python) | canon (Canon::Json::JCS) vs best competitor
 
-| 100 KB | 112 | 61.8 | 378 | 0.30x
-| 1 MB | 12.0 | 6.226 | 35.5 | 0.34x
-| 10 MB | 1.123 | 0.522 | 2.215 | 0.51x
+| 100 KB | 5.933 | 7.387 | 34.8 | 0.17x
+| 1 MB | 0.504 | 0.759 | 5.023 | 0.10x
+| 10 MB | 0.079 | 0.113 | 0.585 | 0.14x
 |===
 
-* 100 KB: canon trails (0.296x of the best competitor)
-* 1 MB: canon trails (0.338x of the best competitor)
-* 10 MB: canon trails (0.507x of the best competitor)
+* 100 KB: canon trails (0.170x of the best competitor)
+* 1 MB: canon trails (0.100x of the best competitor)
+* 10 MB: canon trails (0.135x of the best competitor)
 
 canon's JCS lane parses and refuses duplicate keys in the yeptris C engine; the canonical writer is a pure-Ruby walk (UTF-16 key sort, ECMA-262 number formatting). The Python references parse with CPython's C json module and emit through compiled code — the remaining gap is the interpreter's emit pass.
 
@@ -113,12 +126,136 @@ The Ruby field has no canonical YAML: Psych load + dump is the raw engine baseli
 |===
 | Document | canon (Canon.format_yaml) | psych load + dump | canon (Canon.format_yaml) vs best competitor
 
-| 100 KB | 22.2 | 11.3 | 1.95x
-| 1 MB | 1.859 | 1.119 | 1.66x
+| 100 KB | 3.105 | 2.597 | 1.20x
+| 1 MB | 0.480 | 0.235 | 2.04x
 |===
 
-* 100 KB: canon leads (2.0x)
-* 1 MB: canon leads (1.7x)
+* 100 KB: canon leads (1.2x)
+* 1 MB: canon leads (2.0x)
+
+== deterministic CBOR (RFC 8949)
+
+RFC 8949 Section 4.2.1 deterministic encoding. The documents are non-canonical CBOR (map entries in reversed key order); each lane parses the bytes and re-encodes them deterministically. cbor2 is the Python reference implementation (`canonical=True`).
+
+[cols="2,1,1,1"]
+|===
+| Document | canon (Canon::Cbor) | cbor2 canonical=True (Python) | canon (Canon::Cbor) vs best competitor
+
+| 50 KB | 11.0 | 76.9 | 0.14x
+| 200 KB | 2.787 | 22.1 | 0.13x
+|===
+
+* 50 KB: canon trails (0.143x of the best competitor)
+* 200 KB: canon trails (0.126x of the best competitor)
+
+canon's CBOR lane parses and re-encodes in Ruby on the pure lane; cbor2 runs on CPython with a compiled codec. When canon trails, the gap is the Ruby canonical walk — building the canon-rs native extension (moxml/canon#482) is the fast path.
+
+== TOML canonical form
+
+TOML 1.1 canonical form. canon's lane is Canon::Toml on the optional teptris engine; the Python toml lane parses and dumps without canonical sorting (a raw engine baseline, not a canonicalizer). When teptris is not loadable the TOML lane is n/a in that run.
+
+[cols="2,1,1,1"]
+|===
+| Document | canon (Canon::Toml) | toml loads + dumps (Python) | canon (Canon::Toml) vs best competitor
+
+| 50 KB | 11.3 | 5.806 | 1.94x
+| 200 KB | 2.554 | 1.235 | 2.07x
+|===
+
+* 50 KB: canon leads (1.9x)
+* 200 KB: canon leads (2.1x)
+
+== RDFC-1.0 canonical N-Quads
+
+W3C RDF Dataset Canonicalization 1.0 (RDFC-1.0) over N-Quads datasets with blank nodes. canon-only row: no comparable RDFC-1.0 implementation is installed in the harness (the W3C reference tools are rdf-canonize for JavaScript and pyld for Python; rdflib has no RDFC-1.0 canonicalizer) — the gap is stated here per W3.2.
+
+[cols="2,1,1"]
+|===
+| Document | canon (Canon::Rdfc) | no field baseline (canon-only)
+
+| 50 KB | 2.709 | —
+| 200 KB | 0.604 | —
+|===
+
+
+canon-only row: no compatible field implementation is installed in this harness; the W3C RDFC-1.0 reference tools are not part of the harness.
+
+== JSON-LD 1.1 to RDF (RDFC-1.0)
+
+JSON-LD 1.1 expansion to RDF followed by RDFC-1.0 canonicalization over an inline offline context. canon-only row: no comparable JSON-LD + RDFC-1.0 implementation is installed in the harness (pyld and rdf-canonize are absent) — the gap is stated here per W3.2.
+
+[cols="2,1,1"]
+|===
+| Document | canon (Canon::Jsonld) | no field baseline (canon-only)
+
+| 50 KB | 1.466 | —
+| 200 KB | 0.399 | —
+|===
+
+
+canon-only row: no compatible field implementation is installed in this harness; the W3C JSON-LD + RDFC-1.0 reference tools are not part of the harness.
+
+== YAML multi-document streams
+
+YAML multi-document streams. canon runs Canon::Multidoc::Yaml (per-document canonical form) against Psych's load_stream + dump_stream raw engine baseline (not a canonicalizer).
+
+[cols="2,1,1,1"]
+|===
+| Document | canon (Canon::Multidoc::Yaml) | psych load_stream + dump_stream | canon (Canon::Multidoc::Yaml) vs best competitor
+
+| 100 KB | 3.427 | 2.548 | 1.34x
+| 1 MB | 0.518 | 0.192 | 2.69x
+|===
+
+* 100 KB: canon leads (1.3x)
+* 1 MB: canon leads (2.7x)
+
+== JSON Lines / NDJSON
+
+JSON Lines / NDJSON. canon runs Canon::Multidoc::Jsonl (one RFC 8785 JCS record per line) against a Python stdlib json.loads + json.dumps(sort_keys, compact) baseline. The streaming digest lane (Jsonl.digest_io) computes a SHA-256 over the canonical stream and is reported separately, not ranked.
+
+[cols="2,1,1,1,1"]
+|===
+| Document | canon (Canon::Multidoc::Jsonl) | python json.loads + json.dumps(sort_keys) | canon (Jsonl.digest_io, streaming digest) | canon (Canon::Multidoc::Jsonl) vs best competitor
+
+| 100 KB | 8.843 | 15.2 | 11.3 | 0.58x
+| 1 MB | 1.216 | 1.948 | 1.070 | 0.62x
+|===
+
+* 100 KB: canon trails (0.583x of the best competitor)
+* 1 MB: canon trails (0.624x of the best competitor)
+
+canon parses and canonically rewrites each record in Ruby (the yeptris C JSON parser); CPython's json module parses and emits in C.
+
+== structural three-way merge (JSON)
+
+Structural three-way merge of JSON documents: base, ours and theirs differ in separate members. canon-only row: no structural three-way merge library is installed in the harness (python jsonmerge/deepmerge are absent) — the gap is stated here per W3.2.
+
+[cols="2,1,1"]
+|===
+| Document | canon (Canon.merge, JSON) | no field baseline (canon-only)
+
+| 100 KB | 41.0 | —
+| 1 MB | 9.883 | —
+|===
+
+
+canon-only row: no compatible structural three-way merge library is installed in this harness.
+
+== structural three-way merge (XML)
+
+Structural three-way merge of XML documents (xml:id identity alignment): base, ours and theirs differ in separate elements. canon-only row: no comparable XML three-way merge library is installed in the harness — the gap is stated here per W3.2.
+
+[cols="2,1,1"]
+|===
+| Document | canon (Canon.merge, XML) | no field baseline (canon-only)
+
+| 100 KB | 3.811 | —
+| 1 MB | 0.640 | —
+|===
+
+
+canon-only row: no compatible XML three-way merge library is installed in this harness.
 
 == comparison
 
@@ -128,22 +265,41 @@ Identical, similar (1 in 500 values changed) and different (1 in 20 values chang
 |===
 | Document | canon DOM | canon semantic | xmldiff (Python) | canon DOM vs best competitor
 
-| fixture: scenario1 actual vs expected | 2182 | 2941 | 8808 | 0.25x
-| 100 KB identical | 455821 | 442491 | 7.975 | 57156.08x
-| 100 KB similar | 5.794 | 4.059 | 3.780 | 1.53x
-| 100 KB different | 5.806 | 3.031 | 0.239 | 24.26x
-| 1 MB identical | 41957 | 41544 | 0.217 | 193278.10x
-| 1 MB similar | 0.529 | n/a | n/a | —
-| 1 MB different | 0.526 | n/a | n/a | —
+| fixture: scenario1 actual vs expected | 187 | 605 | 674 | 0.28x
+| 100 KB identical | 27462 | 24987 | 0.780 | 35197.04x
+| 100 KB similar | 0.797 | 0.879 | 0.329 | 2.42x
+| 100 KB different | 1.573 | 0.526 | 0.016 | 95.59x
+| 1 MB identical | 2292 | 1318 | 0.017 | 135622.43x
+| 1 MB similar | 0.201 | n/a | n/a | —
+| 1 MB different | 0.144 | n/a | n/a | —
 |===
 
-* fixture: scenario1 actual vs expected: canon trails (0.248x of the best competitor)
-* 100 KB identical: canon leads (57156.1x)
-* 100 KB similar: canon leads (1.5x)
-* 100 KB different: canon leads (24.3x)
-* 1 MB identical: canon leads (193278.1x)
+* fixture: scenario1 actual vs expected: canon trails (0.278x of the best competitor)
+* 100 KB identical: canon leads (35197.0x)
+* 100 KB similar: canon leads (2.4x)
+* 100 KB different: canon leads (95.6x)
+* 1 MB identical: canon leads (135622.4x)
 
 identical pairs short-circuit in every engine (the gap is parse overhead); on changed pairs the DOM comparator is O(n) and the semantic tree diff and xmldiff are quadratic signature/edit matching (experimental lane — the DOM comparator is the product lane).
+
+== semantic tree diff (native fast path)
+
+Semantic tree diff on changed pairs: canon's pure-Ruby matcher against the canon-rs native matcher fast path (moxml/canon#482), with xmldiff as the Python field baseline. The native lane requires the magnus extension (`rake native:build`); when the extension is not built the lane is n/a in this run.
+
+[cols="2,1,1,1,1"]
+|===
+| Document | canon semantic (pure Ruby) | canon semantic (native fast path) | xmldiff (Python) | canon semantic (pure Ruby) vs best competitor
+
+| fixture: scenario1 actual vs expected | 310 | n/a | 1118 | 0.28x
+| 100 KB similar | 0.780 | n/a | 0.379 | 2.06x
+| 100 KB different | 0.763 | n/a | 0.020 | 38.20x
+|===
+
+* fixture: scenario1 actual vs expected: canon trails (0.277x of the best competitor)
+* 100 KB similar: canon leads (2.1x)
+* 100 KB different: canon leads (38.2x)
+
+the semantic matcher is quadratic by design; the native fast path runs the canon-rs matcher when the extension is built and falls back to pure Ruby otherwise.
 
 == Commands
 
@@ -154,6 +310,11 @@ $ bundle exec rake performance:board         # regenerate this page
 ----
 
 In-process lanes are timed with benchmark-ips (1 s measured, 0.2 s
-warm-up); Python lanes run in their own process and time themselves
+warm-up; `CANON_SOTA_RUN_TIME` / `CANON_SOTA_WARMUP` override the
+window for a constrained host and are recorded in the Conditions
+row); Python lanes run in their own process and time themselves
 (perf_counter, 1 s); xmllint is invoked per document and its wall
-clock includes process startup, reported separately.
+clock includes process startup, reported separately. Run the board
+on a quiet host: the same-run ratios are the durable signal, and the
+Reference run table records the machine, engine and tool versions,
+load average and measurement window of the committed run.

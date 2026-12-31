@@ -20,6 +20,74 @@ require "openssl"
 #   circle, Appendix A canonical N-Quads serialization vectors, the
 #   strict parser's refusal matrix, the dataset/diff API and the hazard
 #   limits.
+#
+# The vendored W3C suite is case-counted for the published conformance
+# matrix (moxml/canon#409): `RdfcSuiteGate` drives the same fixtures the
+# assertions below run over.
+module RdfcSuiteGate
+  ROOT = File.join(__dir__, "../fixtures/rdfc10").freeze
+  # test075 is marked SHA384 in the suite manifest; RDFC-1.0 specifies
+  # SHA-256, so it is outside the contract.
+  SKIPPED = %w[test075].freeze
+  POISON = "test074"
+
+  module_function
+
+  def eval_tests
+    Dir[File.join(ROOT, "*-in.nq")]
+      .map { |path| File.basename(path, "-in.nq") }.sort - SKIPPED
+  end
+
+  def map_tests
+    Dir[File.join(ROOT, "*-rdfc10map.json")]
+      .map { |path| File.basename(path, "-rdfc10map.json") }.sort - SKIPPED
+  end
+
+  def outcome_eval(test)
+    input = File.read(File.join(ROOT, "#{test}-in.nq"))
+    if test == POISON
+      begin
+        Canon::Rdfc.canonicalize(input)
+        :failed
+      rescue Canon::RdfcError
+        :passed
+      end
+    else
+      expected = File.read(File.join(ROOT, "#{test}-rdfc10.nq"))
+      Canon::Rdfc.canonicalize(input) == expected ? :passed : :failed
+    end
+  rescue StandardError
+    :failed
+  end
+
+  def outcome_map(test)
+    input = File.read(File.join(ROOT, "#{test}-in.nq"))
+    expected = Canon::JsonParsing.parse(
+      File.read(File.join(ROOT, "#{test}-rdfc10map.json")),
+    )
+    result = Canon::Rdfc.canonicalize_with_identifiers(input)
+    result.issued_identifiers == expected ? :passed : :failed
+  rescue StandardError
+    :failed
+  end
+
+  def record_conformance
+    outcomes = eval_tests.map { |test| outcome_eval(test) } +
+      map_tests.map { |test| outcome_map(test) }
+    positive = eval_tests.count { |test| test != POISON }
+    ConformanceRegistry.record(
+      suite: "W3C RDFC-1.0 test suite (rdf-canon)",
+      lane: "rdf: Canon::Rdfc",
+      total: outcomes.length,
+      passed: outcomes.count(:passed),
+      notes: "test075 skipped (SHA384 in the suite manifest; RDFC-1.0 " \
+             "specifies SHA-256); #{positive} SHA-256 eval vectors, " \
+             "1 poison-graph negative and #{map_tests.length} " \
+             "issued-identifier maps",
+    )
+  end
+end
+
 RSpec.describe Canon::Rdfc do
   def fixture_dir
     File.join(__dir__, "../fixtures/rdfc10")
@@ -200,6 +268,12 @@ RSpec.describe Canon::Rdfc do
         compared += 1
       end
       expect(compared).to eq(20)
+    end
+
+    it "records the W3C RDFC-1.0 conformance matrix row" do
+      expect(RdfcSuiteGate.eval_tests.length + RdfcSuiteGate.map_tests.length)
+        .to eq(84)
+      RdfcSuiteGate.record_conformance if ConformanceRegistry.enabled?
     end
   end
 
