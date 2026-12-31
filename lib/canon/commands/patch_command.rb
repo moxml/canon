@@ -8,6 +8,8 @@ module Canon
     # RFC 5261 XML diff document over XML; `canon apply FILE PATCH`
     # applies it and prints the canonical form of the result.
     class PatchCommand
+      include Canon::Cli::Failure
+
       def initialize(options = {})
         @options = options
       end
@@ -21,9 +23,9 @@ module Canon
                  end
         write(result)
       rescue Errno::ENOENT => e
-        abort "Error: #{e.message}"
+        error!(e.message)
       rescue Canon::Error => e
-        abort "Error: #{e.message}"
+        error!(e.message)
       end
 
       def apply(document_file, patch_file)
@@ -37,9 +39,9 @@ module Canon
                  end
         write(result)
       rescue Errno::ENOENT => e
-        abort "Error: #{e.message}"
+        error!(e.message)
       rescue Canon::Error => e
-        abort "Error: #{e.message}"
+        error!(e.message)
       end
 
       private
@@ -82,8 +84,8 @@ module Canon
         when ".xml"
           :xml
         else
-          abort "Error: Cannot detect format from extension '#{ext}'. " \
-                "Please specify --format (json, yaml or xml)"
+          error!("Cannot detect format from extension '#{ext}'. " \
+                 "Please specify --format (json, yaml or xml)")
         end
       end
     end

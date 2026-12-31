@@ -36,18 +36,12 @@ module Canon
     #   canonical lanes, bounded by the largest container); raw files
     #   are hashed in chunks.
     class Tree
-      EXTENSION_FORMATS = {
-        ".xml" => :xml,
-        ".html" => :html,
-        ".htm" => :html,
-        ".json" => :json,
-        ".yaml" => :yaml,
-        ".yml" => :yaml,
-      }.freeze
+      # The walk policy (relative "/" paths, sorted, symlinks skipped,
+      # hidden files included, ignore globs) lives in {Canon::FileTree}.
+      EXTENSION_FORMATS = Canon::FileTree::EXTENSION_FORMATS
       FORMATS = %i[xml json yaml html html4 html5 raw].freeze
       AUTO_FORMAT = :auto
       RAW_FORMAT = :raw
-      FNM_FLAGS = File::FNM_PATHNAME | File::FNM_DOTMATCH
 
       def self.digest(root, format: AUTO_FORMAT, algorithm: DEFAULT_ALGORITHM,
                       ignore: [], manifest: false,
@@ -100,45 +94,11 @@ module Canon
       end
 
       def validate_root!(root)
-        unless File.exist?(root)
-          raise Canon::Error, "Directory not found: #{root}"
-        end
-        return if File.directory?(root)
-
-        raise Canon::Error, "Not a directory: #{root}"
+        Canon::FileTree.validate_directory!(root)
       end
 
       def collect(root)
-        entries = []
-        walk(root.to_s, nil, entries)
-        entries.sort_by { |entry| entry[:path].b }
-      end
-
-      def walk(directory, relative, entries)
-        Dir.children(directory).each do |name|
-          path = relative ? "#{relative}/#{name}" : name
-          next if ignored?(path, name)
-
-          absolute = File.join(directory, name)
-          stat = File.lstat(absolute)
-          next if stat.symlink?
-
-          if stat.directory?
-            walk(absolute, path, entries)
-          elsif stat.file?
-            entries << { path: path, absolute: absolute }
-          end
-        end
-      end
-
-      def ignored?(relative_path, basename)
-        @ignore.any? do |pattern|
-          if pattern.include?("/")
-            File.fnmatch?(pattern, relative_path, FNM_FLAGS)
-          else
-            File.fnmatch?(pattern, basename, FNM_FLAGS)
-          end
-        end
+        Canon::FileTree.entries(root, ignore: @ignore)
       end
 
       def digest_entry(entry)
@@ -150,8 +110,7 @@ module Canon
       def file_format(relative_path)
         return @format unless @format == AUTO_FORMAT
 
-        EXTENSION_FORMATS.fetch(File.extname(relative_path).downcase,
-                                RAW_FORMAT)
+        Canon::FileTree.extension_format(relative_path) || RAW_FORMAT
       end
 
       def file_digest(absolute, format)

@@ -6,6 +6,10 @@ module Canon
   module Commands
     # Command for semantic diffing of two files
     class DiffCommand
+      include Canon::Cli::Failure
+
+      OUTPUT_FORMATS = %w[text json unified sarif].freeze
+
       def initialize(options = {})
         @options = options
       end
@@ -13,11 +17,16 @@ module Canon
       # rubocop:disable Metrics/MethodLength
       # rubocop:disable-next Metrics/AbcSize
       def run(file1, file2)
+        return Canon::Cli::RecursiveDiff.new(@options).run(file1, file2) if @options[:recursive]
+
+        validate_output_format!
         validate_report_options
 
-        # Detect formats
-        format1 = @options[:format1] || @options[:format] || detect_format(file1)
-        format2 = @options[:format2] || @options[:format] || detect_format(file2)
+        # Detect formats (Thor delivers option values as strings)
+        format1 = (@options[:format1] || @options[:format] ||
+          detect_format(file1)).to_sym
+        format2 = (@options[:format2] || @options[:format] ||
+          detect_format(file2)).to_sym
 
         # Check file sizes before reading
         check_file_size(file1, format1)
@@ -27,82 +36,35 @@ module Canon
         content1 = File.read(file1, encoding: "utf-8")
         content2 = File.read(file2, encoding: "utf-8")
 
-        # Parse documents
-        doc1 = parse_document_content(content1, format1)
-        doc2 = parse_document_content(content2, format2)
-
-        # Build comparison options
+        # Build comparison inputs and options
+        input1, input2, hint = Canon::Cli::DocumentFormat.comparison_inputs(
+          content1, format1, content2, format2
+        )
         comp_opts = build_comparison_options
+        comp_opts[:format] = hint if hint
 
         # Perform semantic comparison
-        result = Canon::Comparison.equivalent?(doc1, doc2, comp_opts)
+        result = Canon::Comparison.equivalent?(input1, input2, comp_opts)
 
         # Self-contained HTML redline report mode
         if report_requested?
           return run_redline_report(content1, content2, format1, result)
         end
 
-        # Determine diff mode
-        mode = determine_mode(format1)
+        # Emit the result in the requested output format
+        emit(result, content1, content2, format1, format2, file1, file2)
 
-        # Prepare formatted content for by-line mode
-        formatted1, formatted2 = prepare_formatted_content(
-          content1, content2, format1, mode
-        )
-
-        # Format and output results
-        formatter = Canon::DiffFormatter.new(
-          use_color: resolve_color_option,
-          mode: mode,
-          context_lines: @options.fetch(:context_lines, 3),
-          diff_grouping_lines: @options[:diff_grouping_lines],
-          show_diffs: @options[:show_diffs]&.to_sym || :all,
-          show_raw_inputs: @options[:show_raw_inputs] || false,
-          show_preprocessed_inputs: @options[:show_preprocessed_inputs] || false,
-          show_preprocessed_expected: @options[:show_preprocessed_expected] || false,
-          show_preprocessed_received: @options[:show_preprocessed_received] || false,
-          show_prettyprint_inputs: @options[:show_prettyprint_inputs] || false,
-          show_prettyprint_expected: @options[:show_prettyprint_expected] || false,
-          show_prettyprint_received: @options[:show_prettyprint_received] || false,
-          show_line_numbered_inputs: @options[:show_line_numbered_inputs] || false,
-        )
-
-        # Show configuration in verbose mode using shared DebugOutput
-        if @options[:verbose]
-          config_output = Canon::DiffFormatter::DebugOutput.verbose_tables_only(
-            result,
-            {
-              use_color: resolve_color_option,
-              mode: mode,
-              context_lines: @options.fetch(:context_lines, 3),
-              diff_grouping_lines: @options[:diff_grouping_lines],
-              show_diffs: @options[:show_diffs]&.to_sym || :all,
-              verbose_diff: true, # Enable verbose table output
-            },
-          )
-          puts config_output unless config_output.empty?
-        end
-
-        # Always show diff when files are not equivalent
-        # result is always a ComparisonResult object when verbose: true
-        output = formatter.format(
-          result,
-          format1,
-          doc1: formatted1,
-          doc2: formatted2,
-        )
-        puts output
-        exit result.equivalent? ? 0 : 1
+        exit exit_status(result)
       rescue Errno::ENOENT => e
-        abort "Error: #{e.message}"
+        error!(e.message)
       rescue ::Yeptris::JSON::ParseError => e
-        abort "Error parsing JSON: #{e.message}"
+        error!("Error parsing JSON: #{e.message}")
       rescue Psych::SyntaxError => e
-        abort "Error parsing YAML: #{e.message}"
+        error!("Error parsing YAML: #{e.message}")
       rescue Canon::Error => e
-        abort "Error: #{e.message}"
+        error!(e.message)
       rescue StandardError => e
-        abort "Error processing files: #{e.message}"
+        error!("Processing files: #{e.message}")
       end
       # rubocop:enable Metrics/MethodLength
 
@@ -160,7 +122,7 @@ module Canon
           print html
         end
 
-        exit comparison.equivalent? ? 0 : 1
+        exit exit_status(comparison)
       end
 
       # Build the comparison result for the redline report.
@@ -182,62 +144,152 @@ module Canon
         Canon::Comparison.equivalent?(content1, content2, options)
       end
 
+      # Emit the comparison result in the requested output format.
+      #
+      # @param result [Canon::Comparison::ComparisonResult] the comparison
+      # @param content1 [String] raw first document
+      # @param content2 [String] raw second document
+      # @param format1 [Symbol] first document format
+      # @param format2 [Symbol] second document format
+      # @param file1 [String] first path
+      # @param file2 [String] second path
+      # rubocop:disable Metrics/ParameterLists
+      def emit(result, content1, content2, format1, format2, file1, file2)
+        case output_format
+        when "text"
+          emit_text(result, content1, content2, format1)
+        when "json"
+          puts render_json(result, format1, format2, file1, file2)
+        when "unified"
+          emit_unified(result, content1, content2, format1, format2, file1, file2)
+        when "sarif"
+          puts render_sarif(result, file2)
+        end
+      end
+      # rubocop:enable Metrics/ParameterLists
+
+      # The human-readable text diff (the default output format).
+      def emit_text(result, content1, content2, format1)
+        # Determine diff mode
+        mode = determine_mode(format1)
+
+        # Prepare formatted content for by-line mode
+        formatted1, formatted2 = prepare_formatted_content(
+          content1, content2, format1, mode
+        )
+
+        # Format and output results
+        formatter = Canon::DiffFormatter.new(
+          use_color: resolve_color_option,
+          mode: mode,
+          context_lines: @options.fetch(:context_lines, 3),
+          diff_grouping_lines: @options[:diff_grouping_lines],
+          show_diffs: @options[:show_diffs]&.to_sym || :all,
+          show_raw_inputs: @options[:show_raw_inputs] || false,
+          show_preprocessed_inputs: @options[:show_preprocessed_inputs] || false,
+          show_preprocessed_expected: @options[:show_preprocessed_expected] || false,
+          show_preprocessed_received: @options[:show_preprocessed_received] || false,
+          show_prettyprint_inputs: @options[:show_prettyprint_inputs] || false,
+          show_prettyprint_expected: @options[:show_prettyprint_expected] || false,
+          show_prettyprint_received: @options[:show_prettyprint_received] || false,
+          show_line_numbered_inputs: @options[:show_line_numbered_inputs] || false,
+        )
+
+        # Show configuration in verbose mode using shared DebugOutput
+        if @options[:verbose]
+          config_output = Canon::DiffFormatter::DebugOutput.verbose_tables_only(
+            result,
+            {
+              use_color: resolve_color_option,
+              mode: mode,
+              context_lines: @options.fetch(:context_lines, 3),
+              diff_grouping_lines: @options[:diff_grouping_lines],
+              show_diffs: @options[:show_diffs]&.to_sym || :all,
+              verbose_diff: true, # Enable verbose table output
+            },
+          )
+          puts config_output unless config_output.empty?
+        end
+
+        # Always show diff when files are not equivalent
+        # result is always a ComparisonResult object when verbose: true
+        output = formatter.format(
+          result,
+          format1,
+          doc1: formatted1,
+          doc2: formatted2,
+        )
+        puts output
+      end
+
+      # The versioned JSON report (diff-v1 schema).
+      def render_json(result, format1, format2, file1, file2)
+        Canon::JsonParsing.pretty_generate(
+          Canon::Cli::DiffJson.single(
+            result: result,
+            file1: file1, format1: format1,
+            file2: file2, format2: format2,
+            algorithm: determine_algorithm
+          ),
+        )
+      end
+
+      # The unified diff of the pretty-printed renderings; nothing is
+      # printed for equivalent documents.
+      # rubocop:disable Metrics/ParameterLists
+      def emit_unified(result, content1, content2, format1, format2,
+                       file1, file2)
+        return if result.equivalent?
+
+        old_text = render_for_unified(content1, format1)
+        new_text = render_for_unified(content2, format2)
+        print Canon::Cli::UnifiedDiff.render(
+          old_text, new_text,
+          old_label: file1, new_label: file2,
+          context: @options.fetch(:context_lines, 3)
+        )
+      end
+      # rubocop:enable Metrics/ParameterLists
+
+      def render_for_unified(content, format)
+        Canon::Cli::DocumentFormat.render(
+          content, format, indent: 2
+        )
+      end
+
+      # The SARIF 2.1.0 log for the comparison result.
+      def render_sarif(result, file2)
+        findings = Canon::Cli::SarifReport.findings_for(result, uri: file2)
+        Canon::Cli::SarifReport.new(findings).render
+      end
+
+      def output_format
+        (@options[:output_format] || "text").to_s
+      end
+
+      def validate_output_format!
+        return if OUTPUT_FORMATS.include?(output_format)
+
+        error!("Unknown output format '#{output_format}'. " \
+               "Use text, json, unified or sarif")
+      end
+
+      # The process exit status for the comparison result: 0 equivalent,
+      # 1 differences (unless --no-exit-code).
+      def exit_status(result)
+        return Canon::Cli::ExitCodes::SUCCESS if result.equivalent?
+        return Canon::Cli::ExitCodes::SUCCESS unless exit_code_enabled?
+
+        Canon::Cli::ExitCodes::DIFFERENCES
+      end
+
+      def exit_code_enabled?
+        @options[:exit_code].nil? || @options[:exit_code]
+      end
+
       # Build comparison options from CLI options
       def build_comparison_options
-        opts = build_profile_and_preprocessing_options
-        match_opts = build_match_dimension_options
-
-        opts[:match] = match_opts unless match_opts.empty?
-        opts[:ignore_attr_order] = @options.fetch(:ignore_attr_order, true)
-        # Always request verbose comparison to get ComparisonResult with differences
-        # The CLI --verbose flag only affects output formatting, not comparison detail
-        opts[:verbose] = true
-
-        add_algorithm_option(opts)
-        add_show_diffs_option(opts)
-
-        opts
-      end
-
-      # Build profile and preprocessing options
-      def build_profile_and_preprocessing_options
-        opts = {}
-        if @options[:match_profile]
-          opts[:match_profile] =
-            @options[:match_profile].to_sym
-        end
-        if @options[:preprocessing]
-          opts[:preprocessing] =
-            @options[:preprocessing].to_sym
-        end
-        opts
-      end
-
-      # Build match dimension options
-      def build_match_dimension_options
-        dimensions = %i[
-          text_content structural_whitespace attribute_whitespace
-          attribute_order attribute_values comments key_order
-          whitespace_type
-        ]
-
-        dimensions.each_with_object({}) do |dim, opts|
-          opts[dim] = @options[dim].to_sym if @options[dim]
-        end
-      end
-
-      # Add show_diffs option to comparison options
-      # @param opts [Hash] Options hash to modify
-      def add_show_diffs_option(opts)
-        return unless @options[:show_diffs]
-
-        opts[:show_diffs] = @options[:show_diffs].to_sym
-      end
-
-      # Add diff_algorithm option to comparison options
-      # @param opts [Hash] Options hash to modify
-      def add_algorithm_option(opts)
-        opts[:diff_algorithm] = determine_algorithm
+        Canon::Cli::ComparisonOptions.build(@options)
       end
 
       # Determine diff mode based on format and options
@@ -264,28 +316,7 @@ module Canon
 
       # Determine diff algorithm based on options
       def determine_algorithm
-        algo = @options[:diff_algorithm] || "dom"
-        algo.to_sym
-      end
-
-      # Parse document content based on its format
-      def parse_document_content(content, format)
-        case format
-        when :xml
-          # Return string for Canon::Comparison to parse
-          content
-        when :html
-          # Return string for Canon::Comparison to parse
-          content
-        when :json
-          # Parse JSON to Ruby object
-          Canon::JsonParsing.parse(content)
-        when :yaml
-          # Parse YAML to Ruby object
-          Canon::YamlParsing.safe_load(content)
-        else
-          abort "Error: Unsupported format '#{format}'"
-        end
+        Canon::Cli::ComparisonOptions.algorithm(@options)
       end
 
       # Prepare formatted content for by-line diff
@@ -293,17 +324,15 @@ module Canon
         return [content1, content2] unless mode == :by_line
 
         case format
-        when :xml
-          formatted1 = Canon::PrettyPrinter::Xml.new(indent: 2).format(content1)
-          formatted2 = Canon::PrettyPrinter::Xml.new(indent: 2).format(content2)
-          [formatted1, formatted2]
-        when :html
-          formatted1 = Canon::PrettyPrinter::Html.new(indent: 2).format(content1)
-          formatted2 = Canon::PrettyPrinter::Html.new(indent: 2).format(content2)
-          [formatted1, formatted2]
+        when :xml, :html
+          [render_display(content1, format), render_display(content2, format)]
         else
           [content1, content2]
         end
+      end
+
+      def render_display(content, format)
+        Canon::Cli::DocumentFormat.render(content, format, indent: 2)
       end
 
       # Detect format from file extension
@@ -319,8 +348,8 @@ module Canon
         when ".yaml", ".yml"
           :yaml
         else
-          abort "Error: Cannot detect format from extension '#{ext}'. " \
-                "Please specify --format (xml, html, json, or yaml)"
+          error!("Cannot detect format from extension '#{ext}'. " \
+                 "Please specify --format (xml, html, json, or yaml)")
         end
       end
 
@@ -330,33 +359,7 @@ module Canon
       # @param format [Symbol] File format
       # @raise [Canon::SizeLimitExceededError] if file exceeds limit
       def check_file_size(filename, format)
-        file_size = File.size(filename)
-        max_size = get_max_file_size(format)
-
-        return unless max_size&.positive?
-        return if file_size <= max_size
-
-        raise Canon::SizeLimitExceededError.new(:file_size, file_size, max_size)
-      end
-
-      # Get max file size limit for format
-      #
-      # @param format [Symbol] File format
-      # @return [Integer, nil] Max file size in bytes
-      def get_max_file_size(format)
-        config = Canon::Config.instance
-        case format
-        when :xml
-          config.xml.diff.max_file_size
-        when :html
-          config.html.diff.max_file_size
-        when :json
-          config.json.diff.max_file_size
-        when :yaml
-          config.yaml.diff.max_file_size
-        else
-          5_242_880 # Default 5MB
-        end
+        Canon::Cli::DocumentFormat.check_size!(filename, format)
       end
 
       # Resolve color option with auto-detection

@@ -18,7 +18,7 @@ RSpec.describe Canon::Commands::MergeCommand do
   end
 
   # Runs the command capturing stdout, stderr and the exit status
-  # (`exit(1)` on conflicts and `abort` on errors raise SystemExit).
+  # (`exit(1)` on conflicts and `exit(2)` on errors raise SystemExit).
   def invoke(options)
     stdout = StringIO.new
     stderr = StringIO.new
@@ -187,7 +187,7 @@ RSpec.describe Canon::Commands::MergeCommand do
     it "aborts on a missing required option" do
       files = base_files('{"a":1}', '{"a":2}', '{"a":3}')
       stdout, stderr, status = invoke(base: files[:base], ours: files[:ours])
-      expect(status).to eq(1)
+      expect(status).to eq(2)
       expect(stdout).to eq("")
       expect(stderr).to include("Missing required option --theirs")
     end
@@ -195,14 +195,14 @@ RSpec.describe Canon::Commands::MergeCommand do
     it "aborts on an unsupported merge format" do
       files = base_files('{"a":1}', '{"a":2}', '{"a":3}')
       _stdout, stderr, status = invoke(files.merge(format: "toml"))
-      expect(status).to eq(1)
+      expect(status).to eq(2)
       expect(stderr).to include("Unsupported merge format: toml")
     end
 
     it "aborts when the format cannot be detected" do
       files = base_files("a", "b", "c", ".txt")
       _stdout, stderr, status = invoke(files)
-      expect(status).to eq(1)
+      expect(status).to eq(2)
       expect(stderr).to include("Cannot detect format")
     end
 
@@ -210,14 +210,14 @@ RSpec.describe Canon::Commands::MergeCommand do
       files = base_files('{"a":1}', '{"a":2}', '{"a":3}')
       options = files.merge(theirs: File.join(temp_dir, "missing.json"))
       _stdout, stderr, status = invoke(options)
-      expect(status).to eq(1)
+      expect(status).to eq(2)
       expect(stderr).to include("No such file or directory")
     end
 
     it "aborts on malformed input" do
       files = base_files("{", "{}", "{}")
       _stdout, stderr, status = invoke(files)
-      expect(status).to eq(1)
+      expect(status).to eq(2)
       expect(stderr).to include("Error:")
     end
 
@@ -226,7 +226,7 @@ RSpec.describe Canon::Commands::MergeCommand do
       _stdout, stderr, status = invoke(
         files.merge(conflict_style: "markers", marker_size: 0),
       )
-      expect(status).to eq(1)
+      expect(status).to eq(2)
       expect(stderr).to include("Invalid marker size")
     end
   end

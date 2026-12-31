@@ -399,6 +399,228 @@ RSpec.describe Canon::Cli do
     end
   end
 
+  describe "format --check / --in-place" do
+    it "exits 1 when the file is not in canonical form" do
+      with_temp_file("<root><a>1</a></root>", ".xml") do |input|
+        stdout, _stderr, status = run_cli(["format", input, "--check"])
+        expect(status).to eq(1)
+        expect(stdout).to eq("Not in canonical form: #{input}\n")
+      end
+    end
+
+    it "exits 0 when the file is canonical" do
+      with_temp_file(Canon.format("<root><a>1</a></root>", :xml), ".xml") do |input|
+        stdout, _stderr, status = run_cli(["format", input, "--check"])
+        expect(status).to eq(0)
+        expect(stdout).to eq("")
+      end
+    end
+
+    it "rewrites the file with --in-place and passes a later --check" do
+      with_temp_file("<root><a>1</a></root>", ".xml") do |input|
+        _stdout, _stderr, status = run_cli(["format", input, "--in-place"])
+        expect(status).to eq(0)
+        expect(File.read(input)).to eq(Canon.format("<root><a>1</a></root>", :xml))
+        expect(run_cli(["format", input, "--check"])[2]).to eq(0)
+      end
+    end
+
+    it "checks a directory recursively with --recursive" do
+      Dir.mktmpdir do |dir|
+        File.write(File.join(dir, "a.xml"), "<root><a>1</a></root>")
+        stdout, _stderr, status = run_cli(["format", "--check", "--recursive", dir])
+        expect(status).to eq(1)
+        expect(stdout).to eq("Not in canonical form: a.xml\n")
+      end
+    end
+
+    it "exits 2 on a missing file" do
+      _stdout, stderr, status = run_cli(["format", "/no/such/file.xml", "--check"])
+      expect(status).to eq(2)
+      expect(stderr).to include("not found")
+    end
+  end
+
+  describe "diff output formats and exit codes" do
+    it "emits a diff-v1 JSON report with --output-format json" do
+      with_temp_file("<root><a>1</a></root>", ".xml") do |file1|
+        with_temp_file("<root><a>2</a></root>", ".xml") do |file2|
+          stdout, _stderr, status = run_cli(
+            ["diff", file1, file2, "--output-format", "json"],
+          )
+          expect(status).to eq(1)
+          report = Canon::JsonParsing.parse(stdout)
+          expect(report["schema_version"]).to eq(1)
+          expect(report["equivalent"]).to be(false)
+          expect(report["differences"].first["dimension"]).to eq("text_content")
+        end
+      end
+    end
+
+    it "emits SARIF 2.1.0 with --output-format sarif" do
+      with_temp_file("<root><a>1</a></root>", ".xml") do |file1|
+        with_temp_file("<root><a>2</a></root>", ".xml") do |file2|
+          stdout, _stderr, _status = run_cli(
+            ["diff", file1, file2, "--output-format", "sarif"],
+          )
+          log = Canon::JsonParsing.parse(stdout)
+          expect(log["version"]).to eq("2.1.0")
+          expect(log["runs"].first["results"].size).to eq(1)
+        end
+      end
+    end
+
+    it "emits a unified diff with --output-format unified" do
+      with_temp_file("<root><a>1</a></root>", ".xml") do |file1|
+        with_temp_file("<root><a>2</a></root>", ".xml") do |file2|
+          stdout, _stderr, status = run_cli(
+            ["diff", file1, file2, "--output-format", "unified"],
+          )
+          expect(status).to eq(1)
+          expect(stdout).to start_with("--- #{file1}\n+++ #{file2}\n@@ ")
+        end
+      end
+    end
+
+    it "exits 0 on differences with --no-exit-code" do
+      with_temp_file("<root><a>1</a></root>", ".xml") do |file1|
+        with_temp_file("<root><a>2</a></root>", ".xml") do |file2|
+          _stdout, _stderr, status = run_cli(
+            ["diff", file1, file2, "--no-exit-code"],
+          )
+          expect(status).to eq(0)
+        end
+      end
+    end
+
+    it "compares two directory trees with --recursive" do
+      Dir.mktmpdir do |dir|
+        left = File.join(dir, "left")
+        right = File.join(dir, "right")
+        Dir.mkdir(left)
+        Dir.mkdir(right)
+        File.write(File.join(left, "a.json"), '{"a":1}')
+        File.write(File.join(right, "a.json"), '{"a":2}')
+        stdout, _stderr, status = run_cli(["diff", "--recursive", left, right])
+        expect(status).to eq(1)
+        expect(stdout).to include("different     a.json")
+      end
+    end
+
+    it "exits 2 on a missing file" do
+      with_temp_file("<root/>", ".xml") do |file2|
+        _stdout, stderr, status = run_cli(["diff", "/no/such.xml", file2])
+        expect(status).to eq(2)
+        expect(stderr).to start_with("Error: ")
+      end
+    end
+
+    it "exits 2 on an unknown option" do
+      with_temp_file("<root/>", ".xml") do |file1|
+        with_temp_file("<root/>", ".xml") do |file2|
+          _stdout, _stderr, status = run_cli(
+            ["diff", file1, file2, "--bogus-option"],
+          )
+          expect(status).to eq(2)
+        end
+      end
+    end
+
+    it "exits 2 on an unknown command" do
+      _stdout, _stderr, status = run_cli(["bogus-command"])
+      expect(status).to eq(2)
+    end
+  end
+
+  describe "digest --check" do
+    it "exits 0 when the digest matches and 1 when it differs" do
+      with_temp_file('{"a":1}', ".json") do |input|
+        digest = Canon.digest_json('{"a":1}')
+        stdout, stderr, status = run_cli(["digest", input, "--check", digest])
+        expect(status).to eq(0)
+        expect(stdout).to eq("")
+        expect(stderr).to eq("")
+
+        _stdout, stderr, status = run_cli(["digest", input, "--check", "0000"])
+        expect(status).to eq(1)
+        expect(stderr).to include("Digest mismatch")
+      end
+    end
+  end
+
+  describe "version command" do
+    it "prints the canon version for version, --version and -V" do
+      ["version", "--version", "-V"].each do |flag|
+        stdout, _stderr, status = run_cli([flag])
+        expect(status).to eq(0)
+        expect(stdout.lines.first.chomp).to eq("canon #{Canon::VERSION}")
+      end
+    end
+
+    it "reports engine versions" do
+      stdout, _stderr, _status = run_cli(["version"])
+      expect(stdout).to include("moxml ")
+      expect(stdout).to include("leptris ")
+      expect(stdout).to include("yeptris ")
+    end
+
+    it "emits JSON with version --json" do
+      stdout, _stderr, status = run_cli(["version", "--json"])
+      expect(status).to eq(0)
+      parsed = Canon::JsonParsing.parse(stdout)
+      expect(parsed["canon"]).to eq(Canon::VERSION)
+      expect(parsed["engines"]).to include("moxml")
+    end
+  end
+
+  describe "help and option surface" do
+    it "lists every command in help" do
+      stdout, _stderr, status = run_cli(["help"])
+      expect(status).to eq(0)
+      %w[format diff patch apply digest merge version].each do |command|
+        expect(stdout).to match(/^\s+\S+\s+#{command}\b/)
+      end
+    end
+
+    it "documents the format --check flags" do
+      stdout, _stderr, _status = run_cli(["help", "format"])
+      %w[--check --in-place --stdout --recursive --ignore --quiet].each do |flag|
+        expect(stdout).to include(flag)
+      end
+    end
+
+    it "documents the diff output-format and recursive flags" do
+      stdout, _stderr, _status = run_cli(["help", "diff"])
+      %w[--exit-code --output-format --recursive --ignore].each do |flag|
+        expect(stdout).to include(flag)
+      end
+      expect(stdout).to include("SARIF 2.1.0")
+      expect(stdout).to include("diff-v1")
+    end
+
+    it "documents digest --check" do
+      stdout, _stderr, _status = run_cli(["help", "digest"])
+      expect(stdout).to include("--check")
+    end
+
+    it "documents version --json" do
+      stdout, _stderr, _status = run_cli(["help", "version"])
+      expect(stdout).to include("--json")
+      expect(stdout).to include("--version")
+    end
+
+    it "exposes the new options on the command definitions" do
+      format_opts = described_class.commands["format"].options.keys
+      expect(format_opts).to include(:check, :in_place, :stdout,
+                                     :recursive, :ignore, :quiet)
+      diff_opts = described_class.commands["diff"].options.keys
+      expect(diff_opts).to include(:exit_code, :output_format, :recursive,
+                                   :ignore)
+      expect(described_class.commands["digest"].options.keys).to include(:check)
+      expect(described_class.commands["version"].options.keys).to include(:json)
+    end
+  end
+
   private
 
   def run_cli(args)

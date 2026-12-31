@@ -4,31 +4,36 @@ require "openssl"
 
 module Canon
   module Commands
-    # Command for canonical digests (moxml/canon#451):
+    # Command for canonical digests (moxml/canon#451, #453):
     # `canon digest FILE` hashes one file through the streaming digest
     # lane; `canon digest --tree DIR` (or a directory argument) hashes a
     # directory tree deterministically. `--json` emits a machine-readable
-    # object (the tree's file manifest in tree mode).
+    # object (the tree's file manifest in tree mode). `--check EXPECTED`
+    # compares the computed digest with EXPECTED and exits 0 on a match,
+    # 1 on a mismatch (2 on error).
     class DigestCommand
+      include Canon::Cli::Failure
+
       def initialize(options = {})
         @options = options
       end
 
       def run(file = nil)
+        validate_check_option!
         if @options[:tree]
-          abort "Error: Specify either FILE or --tree DIR, not both" if file
+          error!("Specify either FILE or --tree DIR, not both") if file
           digest_tree(@options[:tree])
         elsif file.nil?
-          abort "Error: Specify FILE or --tree DIR"
+          error!("Specify FILE or --tree DIR")
         elsif File.directory?(file)
           digest_tree(file)
         else
           digest_file(file)
         end
       rescue Errno::ENOENT => e
-        abort "Error: #{e.message}"
+        error!(e.message)
       rescue Canon::Error => e
-        abort "Error: #{e.message}"
+        error!(e.message)
       end
 
       private
@@ -37,18 +42,11 @@ module Canon
         format = detect_format(path)
         algorithm = algorithm_option
         digest = Canon::Digest.digest_file(path, format, algorithm: algorithm)
-        if @options[:json]
-          puts Canon::JsonParsing.pretty_generate(
-            {
-              path: path,
-              format: format.to_s,
-              algorithm: algorithm,
-              digest: digest,
-            },
-          )
-        else
-          puts digest
-        end
+        report(
+          digest,
+          { path: path, format: format.to_s, algorithm: algorithm,
+            digest: digest },
+        )
       end
 
       def digest_tree(dir)
@@ -60,7 +58,60 @@ module Canon
           ignore: ignore_patterns,
           manifest: @options[:json] ? true : false,
         )
-        puts(@options[:json] ? Canon::JsonParsing.pretty_generate(result) : result)
+        if @options[:json]
+          report(
+            result[:digest],
+            { digest: result[:digest], algorithm: algorithm,
+              files: result[:files] },
+          )
+        else
+          report(result, { digest: result, algorithm: algorithm })
+        end
+      end
+
+      # Emit the digest (or the JSON report) and apply --check.
+      #
+      # @param digest [String] the computed hex digest
+      # @param payload [Hash] the JSON report fields
+      def report(digest, payload)
+        return emit(digest, payload) unless check_option?
+
+        match = digest_matches?(digest)
+        if @options[:json]
+          puts Canon::JsonParsing.pretty_generate(
+            payload.merge(expected: expected_digest, match: match),
+          )
+        elsif !match
+          warn "Digest mismatch: expected #{expected_digest}, got #{digest}"
+        end
+        exit Canon::Cli::ExitCodes::DIFFERENCES unless match
+      end
+
+      def emit(digest, payload)
+        if @options[:json]
+          puts Canon::JsonParsing.pretty_generate(payload)
+        else
+          puts digest
+        end
+      end
+
+      def validate_check_option!
+        return unless @options.key?(:check) && !@options[:check].nil?
+        return unless expected_digest.empty?
+
+        error!("--check requires an expected digest")
+      end
+
+      def check_option?
+        @options.key?(:check) && !@options[:check].nil?
+      end
+
+      def expected_digest
+        @options[:check].to_s.strip
+      end
+
+      def digest_matches?(digest)
+        digest.downcase == expected_digest.downcase
       end
 
       def algorithm_option
@@ -69,7 +120,7 @@ module Canon
         begin
           OpenSSL::Digest.new(algorithm.to_s)
         rescue StandardError
-          abort "Error: Unsupported digest algorithm: #{algorithm}"
+          error!("Unsupported digest algorithm: #{algorithm}")
         end
         algorithm.to_s
       end
@@ -103,8 +154,8 @@ module Canon
         when ".yaml", ".yml"
           :yaml
         else
-          abort "Error: Cannot detect format from extension '#{ext}'. " \
-                "Please specify --format (xml, json, yaml, or html)"
+          error!("Cannot detect format from extension '#{ext}'. " \
+                 "Please specify --format (xml, json, yaml, or html)")
         end
       end
     end

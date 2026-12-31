@@ -5,9 +5,38 @@ require "thor"
 module Canon
   # Command-line interface for Canon
   class Cli < Thor
+    autoload :ComparisonOptions, "canon/cli/comparison_options"
+    autoload :DiffDocument, "canon/cli/diff_document"
+    autoload :DiffJson, "canon/cli/diff_json"
+    autoload :DocumentFormat, "canon/cli/document_format"
+    autoload :ExitCodes, "canon/cli/exit_codes"
+    autoload :Failure, "canon/cli/failure"
+    autoload :RecursiveDiff, "canon/cli/recursive_diff"
+    autoload :SarifReport, "canon/cli/sarif_report"
+    autoload :UnifiedDiff, "canon/cli/unified_diff"
+
     def self.exit_on_failure?
       true
     end
+
+    # Thor exits 1 for usage errors (unknown command, unknown option,
+    # malformed enum value); the exit-code contract reserves 1 for a
+    # command's negative result (differences, conflicts, non-canonical
+    # input) and 2 for errors — route Thor's usage errors to 2.
+    def self.start(given_args = ARGV, config = {})
+      config[:shell] ||= Thor::Base.shell.new
+      dispatch(nil, given_args.dup, nil, config)
+    rescue Thor::Error => e
+      raise if config[:debug] || ENV["THOR_DEBUG"] == "1"
+
+      config[:shell].error(e.message)
+      exit ExitCodes::ERROR
+    rescue Errno::EPIPE
+      exit ExitCodes::SUCCESS
+    end
+
+    # `canon --version` and `canon -V` are aliases for `canon version`.
+    map ["--version", "-V"] => :version
 
     desc "format FILE",
          "Canonicalize or pretty-print a file (XML, JSON, or YAML)"
@@ -21,6 +50,32 @@ module Canon
       - pretty (default): Pretty-printed with indentation
       - c14n: Canonical XML 1.1 for XML, canonical form for JSON/YAML/HTML
 
+      Check mode (--check) verifies that the input is already in the
+      selected mode's form: it exits 0 when the file is in canonical form
+      and 1 when formatting it would change it (errors exit 2). Without an
+      explicit --mode, --check verifies the canonical (c14n) form; pass
+      --mode pretty to check the pretty-printed form instead. A single
+      trailing newline at end of file is not significant to the check.
+
+      --in-place (-w) rewrites the input file with the formatted result
+      (terminated by a newline). It writes the canonical (c14n) form by
+      default — so `format --in-place` followed by `format --check`
+      round-trips — and the pretty-printed form with --mode pretty.
+      --stdout is the default output and is rejected together with
+      --check, --in-place or --output.
+
+      --recursive (-r) runs --check or --in-place over every file under a
+      directory: relative paths sorted in byte order with "/" separators,
+      symlinks skipped, hidden files included, and --ignore glob patterns
+      (repeatable, same matching as `canon digest --tree`) excluding
+      entries. Files whose extension names no supported format are
+      skipped unless --format forces a format for every file. With --check
+      each file that is not in canonical form is listed as
+      `Not in canonical form: <relative path>` (silenced by --quiet).
+
+      Exit status: 0 success / canonical, 1 not in canonical form (--check),
+      2 error.
+
       Examples:
 
         $ canon format input.xml
@@ -28,6 +83,18 @@ module Canon
         $ canon format input.json --output output.json
         $ canon format data.xml --with-comments
         $ canon format file.txt --format xml
+
+        # Verify canonical form in CI (exit 1 when formatting would change it)
+        $ canon format spec/fixture.xml --check
+
+        # Verify the pretty-printed form instead
+        $ canon format spec/fixture.xml --check --mode pretty
+
+        # Rewrite files in place
+        $ canon format spec/fixture.xml --in-place
+
+        # Check a whole directory tree, ignoring build artifacts
+        $ canon format --check --recursive fixtures/ --ignore "*.tmp"
     DESC
     method_option :format,
                   aliases: "-f",
@@ -38,8 +105,7 @@ module Canon
                   aliases: "-m",
                   type: :string,
                   enum: %w[c14n pretty],
-                  default: "pretty",
-                  desc: "Output mode: c14n (canonical) or pretty (indented)"
+                  desc: "Output mode: pretty (default) or c14n (canonical)"
     method_option :indent,
                   aliases: "-i",
                   type: :numeric,
@@ -59,6 +125,33 @@ module Canon
                   type: :boolean,
                   default: false,
                   desc: "Include comments in canonical XML output"
+    method_option :check,
+                  type: :boolean,
+                  default: false,
+                  desc: "Check that input is in canonical form (exit 1 when it is not)"
+    method_option :in_place,
+                  aliases: "-w",
+                  type: :boolean,
+                  default: false,
+                  desc: "Rewrite the input file in place"
+    method_option :stdout,
+                  type: :boolean,
+                  default: false,
+                  desc: "Write output to stdout (default; conflicts with --check, --in-place, --output)"
+    method_option :recursive,
+                  aliases: "-r",
+                  type: :boolean,
+                  default: false,
+                  desc: "Run over every file under a directory (with --check or --in-place)"
+    method_option :ignore,
+                  type: :array,
+                  repeatable: true,
+                  desc: "Glob pattern to exclude from a recursive run (repeatable)"
+    method_option :quiet,
+                  aliases: "-q",
+                  type: :boolean,
+                  default: false,
+                  desc: "Suppress per-file messages (exit status carries the result)"
     def format(file)
       Commands::FormatCommand.new(options).run(file)
     end
@@ -92,10 +185,42 @@ module Canon
       - normalize: Normalize whitespace before comparison
       - format: Pretty-print before comparison
 
+      Output formats (--output-format):
+      - text (default): the human-readable diff
+      - json: machine-readable diff-v1 JSON report (schema version 1)
+      - unified: standard unified diff of the pretty-printed documents
+      - sarif: SARIF 2.1.0 log for GitHub code scanning
+
+      Recursive mode (--recursive DIR1 DIR2) compares two directory trees
+      file by file: relative paths sorted in byte order with "/" separators,
+      symlinks skipped, hidden files included, --ignore globs excluding
+      entries (same matching as `canon digest --tree`). A path present in
+      one tree only is reported only-in-left / only-in-right; unknown
+      extensions compare as raw bytes. The report ends with the canonical
+      tree digest of each side.
+
+      Exit status: 0 equivalent, 1 differences (or missing files in
+      recursive mode; --no-exit-code exits 0 on differences), 2 error.
+
       Examples:
 
         # Basic semantic comparison (uses format defaults)
         $ canon diff file1.xml file2.xml
+
+        # Machine-readable JSON report (diff-v1)
+        $ canon diff old.xml new.xml --output-format json
+
+        # SARIF 2.1.0 for GitHub code scanning
+        $ canon diff old.xml new.xml --output-format sarif > canon.sarif
+
+        # Unified diff text of the pretty-printed documents
+        $ canon diff old.xml new.xml --output-format unified
+
+        # Compare two directory trees, ignoring build artifacts
+        $ canon diff --recursive fixtures-old/ fixtures-new/ --ignore "*.tmp"
+
+        # Exit 0 even when the documents differ (reporting mode)
+        $ canon diff a.json b.json --no-exit-code
 
         # Use semantic tree diff algorithm
         $ canon diff file1.xml file2.xml --diff-algorithm semantic
@@ -179,6 +304,24 @@ module Canon
                   type: :string,
                   desc: "External validator command for --profile diff " \
                         "(XML on stdin)"
+    method_option :exit_code,
+                  type: :boolean,
+                  default: true,
+                  desc: "Exit 1 when documents differ (--no-exit-code exits 0 on differences)"
+    method_option :output_format,
+                  type: :string,
+                  enum: %w[text json unified sarif],
+                  default: "text",
+                  desc: "Output format: text, json (diff-v1), unified, or sarif (SARIF 2.1.0)"
+    method_option :recursive,
+                  aliases: "-r",
+                  type: :boolean,
+                  default: false,
+                  desc: "Compare two directory trees file by file (DIR1 DIR2)"
+    method_option :ignore,
+                  type: :array,
+                  repeatable: true,
+                  desc: "Glob pattern to exclude from a recursive comparison (repeatable)"
     method_option :color,
                   type: :boolean,
                   desc: "Colorize diff output (auto-detected by default)"
@@ -463,6 +606,12 @@ module Canon
         $ canon digest --tree fixtures/
         $ canon digest fixtures/
         $ canon digest --tree fixtures/ --ignore "*.tmp" --json
+        $ canon digest document.xml --check <expected-digest>
+
+      With --check EXPECTED the computed digest (file or tree) is compared
+      with EXPECTED (hex, case-insensitive): the command exits 0 when they
+      match and 1 when they differ (2 on error); --json adds the
+      `expected` and `match` fields to the report.
     DESC
     method_option :format,
                   aliases: "-f",
@@ -500,6 +649,9 @@ module Canon
                   type: :string,
                   desc: "External validator command for --profile " \
                         "(XML on stdin)"
+    method_option :check,
+                  type: :string,
+                  desc: "Expected digest: exit 0 when the digest matches, 1 when it differs"
     def digest(file = nil)
       if options[:profile]
         Profiles::Einvoice::Command.new(options).digest(file)
@@ -535,8 +687,8 @@ module Canon
         blocks, one per conflict (for a git merge driver)
       - json: a JSON report { "merged", "clean", "conflicts" } for tooling
 
-      Exit status: 0 on a clean merge, 1 when conflicts remain (and on
-      errors).
+      Exit status: 0 on a clean merge, 1 when conflicts remain, 2 on
+      errors (usage errors, missing or malformed input).
 
       Examples:
 
@@ -582,6 +734,29 @@ module Canon
                   desc: "Repository pathname hint for format detection (git %P)"
     def merge
       Commands::MergeCommand.new(options).run
+    end
+
+    desc "version",
+         "Print the Canon version and the engine versions"
+    long_desc <<~DESC
+      Print the version of the canon gem and of the engines it runs on:
+      moxml, leptris, yeptris, and nokogiri when it is installed.
+
+      `canon --version` and `canon -V` are aliases for this command.
+
+      Examples:
+
+        $ canon version
+        $ canon --version
+        $ canon -V
+        $ canon version --json
+    DESC
+    method_option :json,
+                  type: :boolean,
+                  default: false,
+                  desc: "Emit the version report as JSON"
+    def version
+      Commands::VersionCommand.new(options).run
     end
   end
 end

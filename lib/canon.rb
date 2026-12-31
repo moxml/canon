@@ -16,6 +16,7 @@ module Canon
   autoload :DiffFormatter, "canon/diff_formatter"
   autoload :Digest, "canon/digest"
   autoload :Explain, "canon/explain"
+  autoload :FileTree, "canon/file_tree"
   autoload :Json, "canon/json"
   autoload :Jsonld, "canon/jsonld"
   autoload :Merge, "canon/merge"
