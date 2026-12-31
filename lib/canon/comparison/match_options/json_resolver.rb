@@ -17,6 +17,9 @@ module Canon
             text_content: :strict,
             structural_whitespace: :ignore,
             key_order: :ignore,
+            unicode_normalization: :none,
+            numeric_tolerance: 0,
+            semantic_types: false,
           },
         )
 
@@ -27,6 +30,9 @@ module Canon
             text_content: :strict,
             structural_whitespace: :strict,
             key_order: :strict,
+            unicode_normalization: :none,
+            numeric_tolerance: 0,
+            semantic_types: false,
           },
 
           spec_friendly: {
@@ -34,6 +40,9 @@ module Canon
             text_content: :strict,
             structural_whitespace: :ignore,
             key_order: :ignore,
+            unicode_normalization: :none,
+            numeric_tolerance: 0,
+            semantic_types: false,
           },
 
           content_only: {
@@ -41,6 +50,9 @@ module Canon
             text_content: :normalize,
             structural_whitespace: :ignore,
             key_order: :ignore,
+            unicode_normalization: :none,
+            numeric_tolerance: 0,
+            semantic_types: false,
           },
         )
 

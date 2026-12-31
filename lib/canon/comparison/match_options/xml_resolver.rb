@@ -28,6 +28,9 @@ module Canon
             comments: :ignore,
             whitespace_type: :strict,
             namespace_prefix: :significant,
+            unicode_normalization: :none,
+            numeric_tolerance: 0,
+            semantic_types: false,
           },
           xml: {
             preprocessing: :none,
@@ -40,6 +43,9 @@ module Canon
             comments: :strict,
             whitespace_type: :strict,
             namespace_prefix: :significant,
+            unicode_normalization: :none,
+            numeric_tolerance: 0,
+            semantic_types: false,
           },
         )
 
@@ -56,6 +62,9 @@ module Canon
             comments: :strict,
             whitespace_type: :strict,
             namespace_prefix: :significant,
+            unicode_normalization: :none,
+            numeric_tolerance: 0,
+            semantic_types: false,
           },
 
           rendered: {
@@ -69,6 +78,9 @@ module Canon
             comments: :ignore,
             whitespace_type: :strict,
             namespace_prefix: :significant,
+            unicode_normalization: :none,
+            numeric_tolerance: 0,
+            semantic_types: false,
           },
 
           html4: {
@@ -81,6 +93,9 @@ module Canon
             element_position: :ignore,
             comments: :ignore,
             whitespace_type: :strict,
+            unicode_normalization: :none,
+            numeric_tolerance: 0,
+            semantic_types: false,
           },
 
           html5: {
@@ -93,6 +108,9 @@ module Canon
             element_position: :ignore,
             comments: :ignore,
             whitespace_type: :strict,
+            unicode_normalization: :none,
+            numeric_tolerance: 0,
+            semantic_types: false,
           },
 
           spec_friendly: {
@@ -106,6 +124,9 @@ module Canon
             comments: :ignore,
             whitespace_type: :strict,
             namespace_prefix: :ignore,
+            unicode_normalization: :none,
+            numeric_tolerance: 0,
+            semantic_types: false,
           },
 
           content_only: {
@@ -119,6 +140,9 @@ module Canon
             comments: :ignore,
             whitespace_type: :strict,
             namespace_prefix: :ignore,
+            unicode_normalization: :none,
+            numeric_tolerance: 0,
+            semantic_types: false,
           },
         )
 

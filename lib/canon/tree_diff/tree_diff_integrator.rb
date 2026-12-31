@@ -45,7 +45,13 @@ module Canon
           similarity_matching: options.fetch(:similarity_matching, true),
           propagation: options.fetch(:propagation, true),
           attribute_order: options[:attribute_order] || :ignore,
+          format: format,
         }
+        # Forward the opt-in depth match options so hash matching pairs
+        # nodes whose values differ only under those rules.
+        %i[unicode_normalization numeric_tolerance semantic_types].each do |key|
+          matcher_options[key] = options[key] if options.key?(key)
+        end
         @matcher = Matchers::UniversalMatcher.new(matcher_options)
       end
 

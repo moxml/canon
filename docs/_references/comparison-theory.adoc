@@ -223,6 +223,13 @@ TYPE differences (space vs tab) are significant. It awaits registry
 promotion; until then it is documented here as a resolver-level
 option.
 
+All shipped profiles also resolve the three opt-in depth options at
+their inert defaults: `unicode_normalization=none`,
+`numeric_tolerance=0`, `semantic_types=false`. They are
+comparison-only rules (Unicode normalization, numeric tolerance,
+semantic type equivalence) that never alter canonical forms or
+digests; see the match-options feature pages for their semantics.
+
 Profile algebra properties:
 
 * *Totality*: a resolved profile assigns every format dimension

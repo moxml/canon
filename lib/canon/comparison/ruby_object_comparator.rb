@@ -17,6 +17,26 @@ module Canon
       # @param path [String] Current path in the object structure
       # @return [Symbol] Comparison result constant
       def self.compare_objects(obj1, obj2, opts, differences, path)
+        # Opt-in depth rules (Unicode normalization, numeric tolerance,
+        # semantic type equivalence) run before the type-mismatch check:
+        # integers and floats are different Ruby classes but may compare
+        # numerically equivalent.
+        match_opts = opts[:match_opts]
+        if match_opts &&
+            MatchOptions::ValueRules.depth_options_active?(match_opts)
+          scalar = MatchOptions::ValueRules.scalar_equivalence(
+            obj1, obj2, match_opts
+          )
+          case scalar
+          when :equivalent
+            return Comparison::EQUIVALENT
+          when :different
+            add_difference(path, obj1, obj2, Comparison::UNEQUAL_PRIMITIVES,
+                           opts, differences)
+            return Comparison::UNEQUAL_PRIMITIVES
+          end
+        end
+
         # Check for type mismatch
         unless obj1.instance_of?(obj2.class)
           add_difference(path, obj1, obj2, Comparison::UNEQUAL_TYPES,

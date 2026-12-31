@@ -132,6 +132,9 @@ RSpec.describe Canon::Comparison::MatchOptions::Xml do
         element_position: :ignore,
         comments: :ignore,
         whitespace_type: :strict,
+        unicode_normalization: :none,
+        numeric_tolerance: 0,
+        semantic_types: false,
         namespace_prefix: :significant,
       )
     end
@@ -147,6 +150,9 @@ RSpec.describe Canon::Comparison::MatchOptions::Xml do
         element_position: :strict,
         comments: :strict,
         whitespace_type: :strict,
+        unicode_normalization: :none,
+        numeric_tolerance: 0,
+        semantic_types: false,
         namespace_prefix: :significant,
       )
     end
@@ -164,6 +170,9 @@ RSpec.describe Canon::Comparison::MatchOptions::Xml do
         element_position: :strict,
         comments: :strict,
         whitespace_type: :strict,
+        unicode_normalization: :none,
+        numeric_tolerance: 0,
+        semantic_types: false,
         namespace_prefix: :significant,
       )
     end
@@ -179,6 +188,9 @@ RSpec.describe Canon::Comparison::MatchOptions::Xml do
         element_position: :strict,
         comments: :ignore,
         whitespace_type: :strict,
+        unicode_normalization: :none,
+        numeric_tolerance: 0,
+        semantic_types: false,
         namespace_prefix: :significant,
       )
     end
@@ -194,6 +206,9 @@ RSpec.describe Canon::Comparison::MatchOptions::Xml do
         element_position: :ignore,
         comments: :ignore,
         whitespace_type: :strict,
+        unicode_normalization: :none,
+        numeric_tolerance: 0,
+        semantic_types: false,
         namespace_prefix: :ignore,
       )
     end
@@ -209,6 +224,9 @@ RSpec.describe Canon::Comparison::MatchOptions::Xml do
         element_position: :ignore,
         comments: :ignore,
         whitespace_type: :strict,
+        unicode_normalization: :none,
+        numeric_tolerance: 0,
+        semantic_types: false,
         namespace_prefix: :ignore,
       )
     end
@@ -229,6 +247,9 @@ RSpec.describe Canon::Comparison::MatchOptions::Xml do
           element_position: :ignore,
           comments: :ignore,
           whitespace_type: :strict,
+          unicode_normalization: :none,
+          numeric_tolerance: 0,
+          semantic_types: false,
           namespace_prefix: :significant,
         )
       end
@@ -246,6 +267,9 @@ RSpec.describe Canon::Comparison::MatchOptions::Xml do
           element_position: :strict,
           comments: :strict,
           whitespace_type: :strict,
+          unicode_normalization: :none,
+          numeric_tolerance: 0,
+          semantic_types: false,
           namespace_prefix: :significant,
         )
       end
@@ -263,6 +287,9 @@ RSpec.describe Canon::Comparison::MatchOptions::Xml do
           element_position: :strict,
           comments: :strict,
           whitespace_type: :strict,
+          unicode_normalization: :none,
+          numeric_tolerance: 0,
+          semantic_types: false,
           namespace_prefix: :significant,
         )
       end
@@ -286,6 +313,9 @@ RSpec.describe Canon::Comparison::MatchOptions::Xml do
           element_position: :ignore,
           comments: :ignore,
           whitespace_type: :strict,
+          unicode_normalization: :none,
+          numeric_tolerance: 0,
+          semantic_types: false,
           namespace_prefix: :ignore,
         )
       end
@@ -320,6 +350,9 @@ RSpec.describe Canon::Comparison::MatchOptions::Xml do
           element_position: :strict,
           comments: :ignore,
           whitespace_type: :strict,
+          unicode_normalization: :none,
+          numeric_tolerance: 0,
+          semantic_types: false,
           namespace_prefix: :significant,
         )
       end
@@ -425,6 +458,9 @@ RSpec.describe Canon::Comparison::MatchOptions::Xml do
         element_position: :strict,
         comments: :ignore,
         whitespace_type: :strict,
+        unicode_normalization: :none,
+        numeric_tolerance: 0,
+        semantic_types: false,
         namespace_prefix: :significant,
       )
     end
@@ -468,6 +504,9 @@ RSpec.describe Canon::Comparison::MatchOptions::Json do
         text_content: :strict,
         structural_whitespace: :ignore,
         key_order: :ignore,
+        unicode_normalization: :none,
+        numeric_tolerance: 0,
+        semantic_types: false,
       )
     end
   end
@@ -499,6 +538,9 @@ RSpec.describe Canon::Comparison::MatchOptions::Yaml do
         structural_whitespace: :ignore,
         key_order: :ignore,
         comments: :ignore,
+        unicode_normalization: :none,
+        numeric_tolerance: 0,
+        semantic_types: false,
       )
     end
   end

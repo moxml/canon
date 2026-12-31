@@ -152,16 +152,21 @@ differences)
         # @return [Symbol] Comparison result
         def self.compare_attribute_values(node1, node2, attrs1, attrs2, opts,
 differences)
+          match_opts = opts[:match_opts]
           attrs1.each do |name, value|
-            unless attrs2[name] == value
-              add_attribute_difference(n1: node1, n2: node2,
-                                       diff1: Comparison::UNEQUAL_ATTRIBUTES,
-                                       diff2: Comparison::UNEQUAL_ATTRIBUTES,
-                                       dimension: :attribute_values,
-                                       opts: opts,
-                                       differences: differences)
-              return Comparison::UNEQUAL_ATTRIBUTES
-            end
+            other = attrs2[name]
+            next if other == value
+            next if MatchOptions::ValueRules.attribute_values_equivalent?(
+              value, other, match_opts
+            )
+
+            add_attribute_difference(n1: node1, n2: node2,
+                                     diff1: Comparison::UNEQUAL_ATTRIBUTES,
+                                     diff2: Comparison::UNEQUAL_ATTRIBUTES,
+                                     dimension: :attribute_values,
+                                     opts: opts,
+                                     differences: differences)
+            return Comparison::UNEQUAL_ATTRIBUTES
           end
 
           Comparison::EQUIVALENT
