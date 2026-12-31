@@ -121,5 +121,39 @@ RSpec.describe Canon::Xml::WhitespacePolicy do
       root = element_after_prune("<r>\n</r>")
       expect(child_types(root)).to eq([:text])
     end
+
+    it "drops a later blank run when text is not the first child (libxml2 areBlanks)" do
+      root = element_after_prune("<a><b/>x<c/>\n</a>")
+      expect(child_types(root)).to eq(%i[element text element])
+    end
+
+    it "keeps later blank runs when the element's first kept child is text" do
+      root = element_after_prune("<a>x<b/>\n<c/>\n</a>")
+      expect(child_types(root)).to eq(%i[text element text element text])
+    end
+
+    it "keeps a blank run whose preceding kept sibling is text" do
+      root = element_after_prune("<a><b/>x\n</a>")
+      expect(child_types(root)).to eq(%i[element text])
+    end
+
+    it "keeps later blank runs under xml:space=\"preserve\" even after mid-content text" do
+      root = element_after_prune(%(<a xml:space="preserve"><b/>x<c/>\n</a>))
+      expect(child_types(root)).to eq(%i[element text element text])
+    end
+
+    it "does not treat comments, PIs or CDATA as text for the blank-run checks" do
+      root = element_after_prune("<a><!--c-->\n</a>")
+      expect(child_types(root)).to eq([:comment])
+
+      root = element_after_prune("<a><b/><![CDATA[x]]>\n</a>")
+      kinds = root.children.map do |c|
+        c.node_type == :text && c.cdata? ? :cdata : c.node_type
+      end
+      expect(kinds).to eq(%i[element cdata])
+
+      root = element_after_prune("<a><b/>x<!--c-->\n</a>")
+      expect(child_types(root)).to eq(%i[element text comment])
+    end
   end
 end

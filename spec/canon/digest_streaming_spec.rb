@@ -240,13 +240,24 @@ RSpec.describe Canon::Digest do
 
     it "classifies whitespace-only text per element like the in-memory lanes" do
       # Inter-element blanks drop; a whitespace-only leaf keeps its run
-      # (libxml2 XML_PARSE_NOBLANKS / libleptris DROP_WS_TEXT).
+      # (libxml2 XML_PARSE_NOBLANKS areBlanks).
       expect(c14n_bytes("<r>  <x> </x>  </r>")).to eq("<r><x> </x></r>")
       expect(c14n_bytes("<r>  x  </r>")).to eq("<r>  x  </r>")
       # CDATA is literal content: kept even when whitespace-only; the
       # surrounding blank runs are not adjacent to a text child.
       expect(c14n_bytes("<r> <![CDATA[ ]]> </r>")).to eq("<r> </r>")
       expect(c14n_bytes("<r><![CDATA[a<b]]>t</r>")).to eq("<r>a&lt;bt</r>")
+      # areBlanks mixed-content checks: a later run survives when the
+      # element's first kept child is text or its preceding kept
+      # sibling is text; text between elements that is neither does
+      # not keep it (leptris/leptris#2605 for the native lane).
+      expect(c14n_bytes("<a><b/>x<c/>\n</a>")).to eq("<a><b></b>x<c></c></a>")
+      expect(c14n_bytes("<a>x<b/>\n<c/>\n</a>"))
+        .to eq("<a>x<b></b>\n<c></c>\n</a>")
+      expect(c14n_bytes("<a><b/>x\n</a>")).to eq("<a><b></b>x\n</a>")
+      expect(c14n_bytes("<a><b/>x<!--c-->\n</a>")).to eq("<a><b></b>x</a>")
+      expect(c14n_bytes("<a><b/><![CDATA[x]]>\n</a>"))
+        .to eq("<a><b></b>x</a>")
     end
 
     it "keeps blank runs under xml:space=\"preserve\" until \"default\"" do

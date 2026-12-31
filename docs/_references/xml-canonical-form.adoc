@@ -19,10 +19,12 @@ true` and every subset request. The native parse runs `noblanks: true`
 and the Ruby and streaming lanes apply the same per-element blank-run
 classification as the native parse (libxml2 `XML_PARSE_NOBLANKS` /
 libleptris `DROP_WS_TEXT`): a whitespace-only text node is dropped
-only as indentation between elements, and survives when an earlier
-sibling text node exists (mixed content), when the element's sole
-child is that blank run (a whitespace-only leaf such as
-`<spec>\n</spec>`), or while the element is under an inherited
+only as indentation between elements, and survives when it is the
+element's sole child (a whitespace-only leaf such as
+`<spec>\n</spec>`), when its immediately preceding kept sibling is a
+text node, when the element's first kept child is a text node
+(libxml2 `areBlanks`' last-child-text / first-child-text mixed-content
+checks), or while the element is under an inherited
 `xml:space="preserve"` (inherited from an ancestor until a descendant
 sets `xml:space="default"`; any other value leaves the inherited state
 unchanged). Two documents differing only in inter-element
