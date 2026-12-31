@@ -59,6 +59,7 @@ The public surface behind every shipped cell is listed under
 | XML and HTML three-way merge (`merge_3way_markup`) | planned (moxml/canon#478) | in review (moxml/canon-rs#44) | planned (moxml/canon#478) | planned (moxml/canon#478)
 | Deterministic CBOR (RFC 8949 4.2.1) (`cbor`) | shipped | shipped | in review (moxml/canon-py#12) | shipped
 | RDFC-1.0 (RDF Dataset Canonicalization) (`rdfc`) | shipped | shipped | in review (moxml/canon-py#12) | shipped
+| Multi-document streams (`multidoc`) | planned (moxml/canon#447) | in review (moxml/canon-rs#45) | planned (moxml/canon#447) | planned (moxml/canon#447)
 | XMLDSig canonicalization toolkit (`xmldsig`) | in review (moxml/canon#488) | — | — | —
 | Word-level redline report (`redline`) | in review (moxml/canon#489) | — | — | —
 | Native engine binding (`native_engine`) | shipped | — | — | —
@@ -263,6 +264,20 @@ RDFC-1.0 canonical N-Quads, digest, equivalence and diff
 | Rust canon-rs | shipped | `rdfc_canonical_digest`, `rdfc_canonicalize`, `rdfc_diff`, `rdfc_equivalent` | —
 | Python canon-py | in review (moxml/canon-py#12) | `rdfc_canonical_digest`, `rdfc_canonicalize`, `rdfc_diff`, `rdfc_equivalent` | —
 | TypeScript canon-ts | shipped | `rdfcCanonicalDigest`, `rdfcCanonicalize`, `rdfcDiff`, `rdfcEquivalent` | —
+|===
+
+=== Multi-document streams (`multidoc`)
+
+YAML multi-document and JSON Lines canonical form, digests and equivalence
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Ruby canon | planned (moxml/canon#447) | — | —
+| Rust canon-rs | in review (moxml/canon-rs#45) | `JsonlOptions`, `jsonl_canonical_digest`, `jsonl_canonical_digest_with`, `jsonl_canonical_form`, `jsonl_canonical_form_with`, `jsonl_digests`, `jsonl_equivalent`, `yaml_multidoc_canonical_digest`, `yaml_multidoc_canonical_form`, `yaml_multidoc_digests`, `yaml_multidoc_equivalent` | canon-rs PR #45 (moxml/canon-rs#42); the wasm face refuses YAML
+| Python canon-py | planned (moxml/canon#447) | — | —
+| TypeScript canon-ts | planned (moxml/canon#447) | — | —
 |===
 
 === XMLDSig canonicalization toolkit (`xmldsig`)
