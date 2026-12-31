@@ -482,6 +482,13 @@ module Canon
           matches_per_behavior = MatchOptions.match_text?(text1, text2,
                                                           behavior,
                                                           whitespace_type: whitespace_type)
+          if !matches_per_behavior &&
+              MatchOptions::ValueRules.depth_text_match?(
+                text1, text2, match_opts,
+                behavior: behavior, whitespace_type: whitespace_type
+              )
+            matches_per_behavior = true
+          end
 
           # Determine the correct dimension for this difference
           # - If text_content is :strict, ALL differences use :text_content dimension

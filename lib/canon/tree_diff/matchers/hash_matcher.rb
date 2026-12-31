@@ -62,10 +62,17 @@ module Canon
         private
 
         def build_signature_map
+          @depth_signature_map = depth_options_active? ? {} : nil
           collect_nodes(tree1).each do |node|
             sig = Core::NodeSignature.for(node)
             @signature_map[sig] ||= []
             @signature_map[sig] << node
+
+            next unless @depth_signature_map && depth_candidate_node?(node)
+
+            key = depth_signature_key(node)
+            @depth_signature_map[key] ||= []
+            @depth_signature_map[key] << node
           end
         end
 
@@ -83,6 +90,9 @@ module Canon
           sig2 = Core::NodeSignature.for(node2)
           candidates = (@signature_map[sig2] || []).reject do |n|
             @matched_tree1.include?(n)
+          end
+          if @depth_signature_map && depth_candidate_node?(node2)
+            candidates += depth_candidates(node2, candidates)
           end
           return if candidates.empty?
 
@@ -159,6 +169,13 @@ module Canon
           return true if (text1.nil? || text1.empty?) && (text2.nil? || text2.empty?)
           return false if (text1.nil? || text1.empty?) || (text2.nil? || text2.empty?)
 
+          # NaN compares unequal even to an identical "NaN" spelling.
+          if Canon::Comparison::MatchOptions::ValueRules.typed_nan_pair?(
+            node1, node2, @match_options
+          )
+            return false
+          end
+
           # Identical raw text is equivalent under every mode — skips
           # the gsub normalization for the overwhelmingly common
           # matched-leaf case.
@@ -170,13 +187,59 @@ module Canon
 
           text_content_mode = @match_options[:text_content] || :normalize
 
-          case text_content_mode
-          when :strict
-            text1 == text2
-          when :normalize, :normalized
-            norm1 == norm2
+          equivalent = case text_content_mode
+                       when :strict
+                         text1 == text2
+                       when :normalize, :normalized
+                         norm1 == norm2
+                       else
+                         norm1 == norm2
+                       end
+          return true if equivalent
+
+          Canon::Comparison::MatchOptions::ValueRules.tree_value_equivalent?(
+            node1, node2, @match_options
+          )
+        end
+
+        # Whether any opt-in depth match option is active.
+        def depth_options_active?
+          if @depth_options_active.nil?
+            @depth_options_active =
+              Canon::Comparison::MatchOptions::ValueRules.depth_options_active?(@match_options)
+          end
+          @depth_options_active
+        end
+
+        # Whether this node can be paired through depth-equivalent values
+        # when its exact signature has no match (e.g. a JSON root scalar
+        # whose type attribute differs between integer and float).
+        def depth_candidate_node?(node)
+          if Canon::Comparison::MatchOptions::ValueRules.typed_format?(@match_options[:format])
+            node.label == "value" && node.attributes.key?("type")
           else
-            norm1 == norm2
+            node.value.is_a?(String) && !node.value.empty?
+          end
+        end
+
+        # Matching key for depth candidates: the loose signature (label
+        # path without attributes) plus the JSON/YAML object key, so
+        # distinct keys do not cross-match.
+        def depth_signature_key(node)
+          loose = Core::NodeSignature.for(
+            node, include_attributes: false
+          ).signature_string
+          key = if Canon::Comparison::MatchOptions::ValueRules.typed_format?(@match_options[:format])
+                  node.attributes["key"]
+                end
+          [loose, key]
+        end
+
+        # Unmatched depth-candidate nodes for node2, excluding nodes
+        # already present in the exact-signature candidates.
+        def depth_candidates(node2, existing)
+          (@depth_signature_map[depth_signature_key(node2)] || []).reject do |n|
+            @matched_tree1.include?(n) || existing.include?(n)
           end
         end
 

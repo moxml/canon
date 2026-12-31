@@ -208,7 +208,9 @@ module Canon
           # Check if attribute values differ (ignoring order).
           # Identical raw hashes (order included) are trivially equal
           # after sorting — the overwhelmingly common matched case.
-          if attrs1 != attrs2 && attrs1.sort.to_h != attrs2.sort.to_h
+          if attrs1 != attrs2 && attrs1.sort.to_h != attrs2.sort.to_h &&
+              !Canon::Comparison::MatchOptions::ValueRules
+                  .tree_attributes_equivalent?(attrs1, attrs2, @match_options)
             # Actual attribute value differences
             changes[:attributes] = {
               old: attrs1,
@@ -247,11 +249,22 @@ module Canon
           return true if (text1.nil? || text1.empty?) && (text2.nil? || text2.empty?)
           return false if (text1.nil? || text1.empty?) || (text2.nil? || text2.empty?)
 
+          # NaN compares unequal even to an identical "NaN" spelling.
+          if Canon::Comparison::MatchOptions::ValueRules.typed_nan_pair?(
+            node1, node2, @match_options
+          )
+            return false
+          end
+
           # Check if node is in a whitespace-sensitive context
           is_ws_sensitive = whitespace_sensitive?(node1) || whitespace_sensitive?(node2)
           if is_ws_sensitive
             # For whitespace-sensitive elements, use strict comparison
-            return text1 == text2
+            return true if text1 == text2
+
+            return Canon::Comparison::MatchOptions::ValueRules
+                .tree_value_equivalent?(node1, node2, @match_options,
+                                        behavior: :strict)
           end
 
           # For non-whitespace-sensitive elements, apply normalization
@@ -265,17 +278,22 @@ module Canon
           # Apply normalization based on match_options
           text_content_mode = @match_options[:text_content] || :normalize
 
-          case text_content_mode
-          when :strict
-            # Strict mode: must match exactly
-            text1 == text2
-          when :normalize, :normalized
-            # Normalize mode: normalize whitespace before comparing
-            norm1 == norm2
-          else
-            # Default to normalize behavior
-            norm1 == norm2
-          end
+          equivalent = case text_content_mode
+                       when :strict
+                         # Strict mode: must match exactly
+                         text1 == text2
+                       when :normalize, :normalized
+                         # Normalize mode: normalize whitespace before comparing
+                         norm1 == norm2
+                       else
+                         # Default to normalize behavior
+                         norm1 == norm2
+                       end
+          return true if equivalent
+
+          Canon::Comparison::MatchOptions::ValueRules.tree_value_equivalent?(
+            node1, node2, @match_options
+          )
         end
 
         # Normalize text for comparison

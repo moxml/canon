@@ -138,7 +138,12 @@ module Canon
               pretty_printed_expected
               pretty_printed_received
               whitespace_type
+              unicode_normalization
+              numeric_tolerance
+              semantic_types
             ]
+
+            ValueRules.validate_depth_options!(match_options)
 
             match_options.each do |dimension, behavior|
               next if special_options.include?(dimension)

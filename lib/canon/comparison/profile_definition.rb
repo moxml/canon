@@ -116,6 +116,41 @@ module Canon
         @settings[:preprocessing] = mode
       end
 
+      # Set Unicode normalization form applied to compared text
+      #
+      # @param form [Symbol] :none, :nfc, :nfd, :nfkc, or :nfkd
+      # @raise [ProfileError] if form is invalid
+      def unicode_normalization(form)
+        MatchOptions::ValueRules.validate_unicode_normalization!(form)
+        @settings[:unicode_normalization] = form
+      rescue Canon::Error => e
+        raise ProfileError, e.message
+      end
+
+      # Set numeric tolerance for compared numeric text/values
+      #
+      # @param value [Numeric, Hash] Non-negative Numeric (absolute) or
+      #   Hash with :absolute / :relative components
+      # @raise [ProfileError] if value is invalid
+      def numeric_tolerance(value)
+        MatchOptions::ValueRules.validate_numeric_tolerance!(value)
+        @settings[:numeric_tolerance] = value
+      rescue Canon::Error => e
+        raise ProfileError, e.message
+      end
+
+      # Enable/disable semantic type equivalence
+      #
+      # @param enabled [Boolean] Whether semantically equivalent numeric
+      #   scalar representations compare equal (default: true)
+      # @raise [ProfileError] if value is not a Boolean
+      def semantic_types(enabled: true)
+        MatchOptions::ValueRules.validate_semantic_types!(enabled)
+        @settings[:semantic_types] = enabled
+      rescue Canon::Error => e
+        raise ProfileError, e.message
+      end
+
       # Enable/disable semantic diff
       #
       # @param enabled [Boolean] Whether to enable semantic diff (default: true)

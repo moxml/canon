@@ -157,6 +157,9 @@ module Canon
       collapse_whitespace_elements
       strip_whitespace_elements
       respect_xml_space
+      unicode_normalization
+      numeric_tolerance
+      semantic_types
     ].freeze
 
     # Human-readable labels for the integer comparison-result constants
@@ -584,11 +587,16 @@ module Canon
       # @param format [Symbol] Format type for validation context
       # @raise [Canon::Error] if profile contains invalid dimensions or behaviors
       def validate_custom_profile!(profile, format)
+        MatchOptions::ValueRules.validate_depth_options!(profile)
+
         profile.each do |dimension, behavior|
           # Skip preprocessing and special options
           next if dimension == :preprocessing
           next if dimension == :semantic_diff
           next if dimension == :similarity_threshold
+          next if dimension == :unicode_normalization
+          next if dimension == :numeric_tolerance
+          next if dimension == :semantic_types
 
           # Validate dimension is known
           valid_dimensions = valid_dimensions_for_format(format)
@@ -716,6 +724,18 @@ module Canon
         # Merge global config-sourced profile and options into opts.
         resolved = Pipeline.resolve_config(comparison_format, resolved)
 
+        # Handle the unified :profile parameter (Symbol preset or Hash
+        # custom profile) for DOM comparison, matching semantic_diff.
+        if resolved.key?(:profile)
+          processed = process_profile_parameter(
+            resolved.merge(format: resolved[:format] || comparison_format),
+          )
+          resolved = resolved.merge(
+            match_profile: processed[:match_profile],
+            match: processed[:match],
+          )
+        end
+
         case comparison_format
         when :xml
           XmlComparator.equivalent?(obj1, obj2, resolved)
@@ -761,7 +781,7 @@ module Canon
         diffs = []
         arr1.zip(arr2).each_with_index do |(element_before, element_after), i|
           eq = if scalar_leaf?(element_before) && scalar_leaf?(element_after)
-                 element_before == element_after
+                 scalar_leaf_equivalent?(element_before, element_after, opts)
                else
                  equivalent?(element_before, element_after, scalar_opts)
                end
@@ -792,7 +812,7 @@ module Canon
         hash1.each do |key, value_before|
           value_after = hash2[key]
           eq = if scalar_leaf?(value_before) && scalar_leaf?(value_after)
-                 value_before == value_after
+                 scalar_leaf_equivalent?(value_before, value_after, opts)
                else
                  equivalent?(value_before, value_after, scalar_opts)
                end
@@ -803,6 +823,35 @@ module Canon
           diffs << leaf_diff(key.to_s, value_before, value_after)
         end
         verbose ? diffs : diffs.empty?
+      end
+
+      # Compare two scalar elements under the opt-in depth match options
+      # when they are explicitly supplied. Without depth options, scalar
+      # elements compare literally (extracted values, not documents).
+      def scalar_leaf_equivalent?(before, after, opts)
+        match_opts = depth_match_options(opts)
+        return before == after unless match_opts
+
+        case MatchOptions::ValueRules.scalar_equivalence(
+          before, after, match_opts
+        )
+        when :equivalent then true
+        when :different then false
+        else before == after
+        end
+      end
+
+      # Resolve match options only when opts explicitly carries a depth
+      # option; returns nil otherwise so default comparison is untouched.
+      def depth_match_options(opts)
+        candidates = [opts[:match], opts[:global_options], opts[:profile]]
+        active = candidates.any? do |hash|
+          hash.is_a?(Hash) &&
+            MatchOptions::ValueRules.depth_options_active?(hash)
+        end
+        return nil unless active
+
+        resolve_match_options(opts[:format] || :json, opts)
       end
 
       def normalize_comparison_format(format1, format2)

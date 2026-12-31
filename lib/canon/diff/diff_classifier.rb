@@ -69,6 +69,18 @@ module Canon
           return diff_node
         end
 
+        # THIRD: Depth match options (Unicode normalization, numeric
+        # tolerance, semantic type equivalence). When the resolved match
+        # options deem the two texts equivalent under those opt-in rules,
+        # the difference must be informative so verbose and non-verbose
+        # equivalence agree (the comparator returned EQUIVALENT).
+        if diff_node.dimension == :text_content &&
+            depth_equivalent?(diff_node)
+          diff_node.formatting = true
+          diff_node.normative = false
+          return diff_node
+        end
+
         # :whitespace_adjacency is a report-only re-label of an
         # asymmetric whitespace mismatch emitted by ChildRealignment's
         # two-cursor walk.  Equivalence behaviour is unchanged — the
@@ -161,6 +173,46 @@ module Canon
         # If normalized texts are equivalent but originals are different,
         # it's a formatting-only difference
         normalized1 == normalized2 && text1 != text2
+      end
+
+      # Check if a text_content DiffNode is equivalent under the opt-in
+      # depth match options (Unicode normalization, numeric tolerance,
+      # semantic type numeric equality). Requires the depth options to
+      # be active so default comparisons never reach this rule.
+      #
+      # @param diff_node [DiffNode] The diff node to check
+      # @return [Boolean] true if the depth rules make the texts equivalent
+      def depth_equivalent?(diff_node)
+        options = match_options_hash
+        return false unless options &&
+          Canon::Comparison::MatchOptions::ValueRules.depth_options_active?(options)
+
+        text1 = extract_text_content(diff_node.node1)
+        text2 = extract_text_content(diff_node.node2)
+        return false if text1.nil? || text2.nil?
+
+        # Whitespace-sensitive elements compare strictly, matching
+        # XmlComparator.compare_text_nodes.
+        behavior = if inside_preserve_element?(diff_node)
+                     :strict
+                   else
+                     profile.behavior_for(:text_content)
+                   end
+
+        Canon::Comparison::MatchOptions::ValueRules.depth_text_match?(
+          text1, text2, options,
+          behavior: behavior,
+          whitespace_type: options[:whitespace_type] || :strict
+        )
+      end
+
+      # The resolved match options hash behind +@match_options+.
+      def match_options_hash
+        if @match_options.is_a?(Canon::Comparison::ResolvedMatchOptions)
+          @match_options.options
+        elsif @match_options.is_a?(Hash)
+          @match_options
+        end
       end
 
       # Check if the text node is inside a whitespace-sensitive element

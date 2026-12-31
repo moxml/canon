@@ -530,6 +530,351 @@ xml4 = '<root xmlns:a="http://other.com"><a:item>value</a:item></root>'
 ----
 ====
 
+== Depth options: Unicode, numeric tolerance, semantic types
+
+Three opt-in options refine value comparison beyond the dimension behaviors:
+`unicode_normalization`, `numeric_tolerance`, and `semantic_types`.
+
+They are **comparison-only**: they never alter canonical forms, digests, or
+serialization. All three resolve to inert defaults in every shipped profile
+and for every format, so existing comparisons are unchanged unless an option
+is explicitly enabled.
+
+[cols="1,1,2,2"]
+|===
+|Option |Default |Values |Applies to
+
+|`unicode_normalization`
+|`:none`
+|`:none`, `:nfc`, `:nfd`, `:nfkc`, `:nfkd`
+|XML/HTML text content; JSON/YAML string values
+
+|`numeric_tolerance`
+|`0`
+|non-negative Numeric (absolute), or `{ absolute: ..., relative: ... }`
+|XML/HTML text content and attribute values; JSON/YAML numbers
+
+|`semantic_types`
+|`false`
+|`true`, `false`
+|XML/HTML numeric-looking text content and attribute values; JSON/YAML numbers
+|===
+
+The options are resolved by the same precedence as dimensions (explicit
+`match:` > profile > global options > format defaults) and can be supplied
+in `match:` hashes, custom profile hashes (`profile: { ... }`), and
+configuration profile YAML `match:` sections.
+
+[example]
+====
+[source,ruby]
+----
+# Per-call match options
+Canon::Comparison.equivalent?(doc1, doc2,
+  match: {
+    unicode_normalization: :nfc,
+    numeric_tolerance: 1e-9,
+    semantic_types: true
+  }
+)
+
+# Preset profile + depth override
+Canon::Comparison.equivalent?(doc1, doc2,
+  match_profile: :strict,
+  match: { unicode_normalization: :nfc }
+)
+
+# Custom profile hash
+Canon::Comparison.equivalent?(doc1, doc2,
+  profile: { text_content: :normalize,
+             unicode_normalization: :nfkc }
+)
+----
+====
+
+Invalid values raise `Canon::Error` with the valid range in the message.
+
+=== unicode_normalization
+
+**Applies to**: XML/HTML text nodes and JSON/YAML string values (DOM and
+semantic algorithms).
+
+**Purpose**: Normalize compared text with Unicode normalization
+(`String#unicode_normalize`) before comparison. XML C14N never normalizes
+Unicode, which is why this is an opt-in comparison option rather than a
+canonical-form rule.
+
+**Values**:
+
+`:none`:: (default) byte-exact comparison — today's semantics.
+
+`:nfc`:: Canonical composition (`café` composed form).
+
+`:nfd`:: Canonical decomposition (`cafe` + combining acute accent).
+
+`:nfkc`:: Compatibility composition (also folds fullwidth characters and
+ligatures, e.g. `１２` → `12`).
+
+`:nfkd`:: Compatibility decomposition.
+
+**Details**:
+
+* Applied before `text_content: :normalize` whitespace collapsing.
+* Applies inside whitespace-preserving elements such as HTML `<pre>`.
+* Does **not** normalize XML/HTML attribute values or JSON/YAML mapping keys.
+* Differences that vanish under the selected form are classified as
+  non-normative (formatting-only) in verbose XML/HTML diffs; verbose
+  JSON/YAML diffs contain no entry, and the semantic algorithm produces no
+  operations.
+
+.Using unicode_normalization: :nfc
+[example]
+====
+[source,ruby]
+----
+composed   = "caf\u00E9"      # café (NFC)
+decomposed = "cafe\u0301"     # café (NFD)
+
+Canon::Comparison.equivalent?(
+  "<a>#{composed}</a>", "<a>#{decomposed}</a>"
+)
+# => false (default :none)
+
+Canon::Comparison.equivalent?(
+  "<a>#{composed}</a>", "<a>#{decomposed}</a>",
+  match: { unicode_normalization: :nfc }
+)
+# => true
+
+# Compatibility folding (:nfkc) folds fullwidth digits
+Canon::Comparison.equivalent?(
+  "<a>１２</a>", "<a>12</a>",
+  match: { unicode_normalization: :nfkc }
+)
+# => true
+
+# JSON string values are normalized as well
+Canon::Comparison.equivalent?(
+  %({"name": "caf\u00E9"}), %({"name": "cafe\u0301"}),
+  format: :json, match: { unicode_normalization: :nfc }
+)
+# => true
+----
+====
+
+=== numeric_tolerance
+
+**Applies to**: XML/HTML text content and attribute values, and JSON/YAML
+numbers (DOM and semantic algorithms).
+
+**Purpose**: Compare numeric values numerically with a tolerance instead of
+by string equality. Default `0` disables numeric comparison — values compare
+exactly as before.
+
+**Values**:
+
+* `0` (default) — numeric tolerance disabled.
+* A non-negative Numeric (e.g. `1e-9`) — absolute tolerance.
+* `{ absolute: x, relative: y }` — either or both components; absent
+  components are `0`. When any component is greater than `0`, numeric
+  comparison is active.
+
+**Formula**: the tolerance check is symmetric:
+
+[source]
+----
+|a - b| <= absolute + relative * max(|a|, |b|)
+----
+
+The arithmetic is exact (Rational), so huge integers do not collapse through
+float precision (e.g. `9007199254740993` and `9007199254740992` differ by
+`1`, not `0`).
+
+**Numeric-looking text** (XML/HTML text content and attribute values) must
+be a bare ASCII decimal literal:
+
+[source]
+----
+[+-]?(digits[.digits] | .digits)([eE][+-]?digits)?
+----
+
+* Leading zeros are accepted: `01` compares equal to `1`.
+* Negative zero equals zero: `-0` equals `0`.
+* Surrounding whitespace is not part of the literal. Under
+  `text_content: :strict`, `" 1.0 "` is not numeric; under
+  `text_content: :normalize`, whitespace is collapsed first and `1.0`
+  becomes numeric.
+* Locale digits (Arabic-Indic `١٢٣`, fullwidth `１２３`) are not numeric
+  literals. Use `unicode_normalization: :nfkc` first to fold fullwidth
+  digits to ASCII.
+* Exponents with magnitude greater than 1000 or literals longer than 4096
+  characters fall back to string comparison.
+* Non-numeric text is unaffected.
+
+**Typed formats** (JSON/YAML):
+
+* Numbers are compared numerically, including integer/float pairs
+  (`1` vs `1.0000000001`).
+* Strings are never coerced into numbers: `{"a":"1.0"}` vs
+  `{"a":"1.0000000001"}` remains different.
+* When numeric comparison runs, `NaN` is never equivalent to anything,
+  including `NaN` to `NaN`. (Byte-identical inputs still short-circuit
+  through Canon's existing identical-input fast path.)
+* `+Infinity`/`-Infinity` are equivalent only to the same sign; an infinity
+  never equals a finite number.
+
+**Verbose output**: a difference within tolerance is non-normative
+(formatting-only) in XML/HTML diffs; JSON/YAML verbose differences omit
+values that compare equal numerically. In the semantic algorithm, no update
+operation is emitted for values within tolerance.
+
+.Using numeric_tolerance
+[example]
+====
+[source,ruby]
+----
+# Default: string equality
+Canon::Comparison.equivalent?("<a>1.0000000001</a>", "<a>1.0</a>")
+# => false
+
+# Absolute tolerance
+Canon::Comparison.equivalent?("<a>1.0000000001</a>", "<a>1.0</a>",
+  match: { numeric_tolerance: 1e-9 })
+# => true
+
+# Relative tolerance: |1000000.5 - 1000000| <= 1e-6 * 1000000.5
+Canon::Comparison.equivalent?("<a>1000000.5</a>", "<a>1000000</a>",
+  match: { numeric_tolerance: { absolute: 0, relative: 1e-6 } })
+# => true
+
+# XML attribute values participate at the attribute_values dimension
+Canon::Comparison.equivalent?('<a x="1.0"/>', '<a x="1.0000000001"/>',
+  match: { numeric_tolerance: 1e-9 })
+# => true
+
+# JSON numbers compare numerically; JSON strings do not
+Canon::Comparison.equivalent?(%({"n":1.0}), %({"n":1.0000000001}),
+  format: :json, match: { numeric_tolerance: 1e-9 })
+# => true
+
+Canon::Comparison.equivalent?(%({"s":"1.0"}), %({"s":"1.0000000001"}),
+  format: :json, match: { numeric_tolerance: 1e-9 })
+# => false
+----
+====
+
+=== semantic_types
+
+**Applies to**: XML/HTML numeric-looking text content and attribute values,
+and JSON/YAML numbers (DOM and semantic algorithms). Default `false`.
+
+**Purpose**: Treat canonically equivalent scalar representations as equal
+without enabling a tolerance (exact mathematical equality). The table is
+deliberately conservative:
+
+[cols="2,1,2"]
+|===
+|Comparison |Equivalent? |Notes
+
+|JSON/YAML `1`, `1.0`, `1e0` |yes
+|same exact numeric value; integer and float are one numeric class
+
+|JSON/YAML `9007199254740992` vs `9007199254740992.0` |yes
+|exact equality; compared with Rational arithmetic
+
+|JSON/YAML `9007199254740993` vs `9007199254740992.0` |no
+|huge integers stay exact — no float collapse
+
+|JSON/YAML `-0.0` vs `0` |yes
+|numerically equal
+
+|XML/HTML text `1`, `1.0`, `1e0` |yes
+|numeric spellings with equal value (untyped text is interpreted as a
+decimal literal only here)
+
+|XML/HTML text `true` vs `1` |no
+|XML/HTML text is untyped; only numeric literals receive numeric equality
+
+|XML/HTML text `true` vs `TRUE` |no
+|no case folding
+
+|JSON/YAML `1` vs `"1"` |no
+|numbers and strings are distinct types
+
+|JSON/YAML `true` vs `"true"` |no
+|booleans and strings are distinct types
+
+|JSON/YAML `null` vs `"null"` |no
+|null and strings are distinct types
+
+|JSON/YAML `"1"` vs `"1.0"` |no
+|strings compare as strings (with `unicode_normalization` applied)
+
+|YAML `1` vs `"1"` |no
+|documented YAML type distinctness
+
+|`NaN` vs `NaN` |no
+|not numerically equal (byte-identical inputs still short-circuit)
+
+|`+Infinity` vs `+Infinity` |yes
+|same-sign infinity; `+Infinity` vs `-Infinity` is no
+|===
+
+**Combining with other options**: when `semantic_types` and
+`numeric_tolerance` are both active, numeric values compare with the
+tolerance; `unicode_normalization` applies to strings independently.
+
+.Using semantic_types
+[example]
+====
+[source,ruby]
+----
+Canon::Comparison.equivalent?("1", "1.0", format: :json)
+# => false (top-level JSON scalars are type-strict by default)
+
+Canon::Comparison.equivalent?("1", "1.0", format: :json,
+  match: { semantic_types: true })
+# => true
+
+Canon::Comparison.equivalent?("1", "1e0", format: :json,
+  diff_algorithm: :semantic, match: { semantic_types: true })
+# => true
+
+# YAML 1 vs "1" stays distinct even with semantic_types: true
+Canon::Comparison.equivalent?("a: 1", 'a: "1"', format: :yaml,
+  match: { semantic_types: true })
+# => false
+
+# XML text numeric spellings
+Canon::Comparison.equivalent?("<a>1</a>", "<a>1.00</a>",
+  match: { semantic_types: true })
+# => true
+----
+====
+
+=== Combining depth options
+
+The options compose. For example, NFC normalization, numeric tolerance, and
+semantic types can be applied together to XML, JSON, and YAML documents in
+both algorithms:
+
+[example]
+====
+[source,ruby]
+----
+Canon::Comparison.equivalent?(
+  "<r><a>caf\u00E9</a><b>1.0000000001</b></r>",
+  "<r><a>cafe\u0301</a><b>1.0</b></r>",
+  match: {
+    unicode_normalization: :nfc,
+    numeric_tolerance: 1e-9,
+    semantic_types: true
+  }
+)
+# => true
+----
+====
+
 == Match profiles overview
 
 Profiles are predefined combinations of dimension settings for common scenarios.
@@ -639,6 +984,31 @@ Each format has sensible defaults based on typical usage:
 |—
 |—
 |—
+|===
+
+The three opt-in depth options resolve to inert defaults for every format:
+
+[cols="1,1,1,1,1"]
+|===
+|Option |XML |HTML |JSON |YAML
+
+|`unicode_normalization`
+|`:none`
+|`:none`
+|`:none`
+|`:none`
+
+|`numeric_tolerance`
+|`0`
+|`0`
+|`0`
+|`0`
+
+|`semantic_types`
+|`false`
+|`false`
+|`false`
+|`false`
 |===
 
 == Configuration precedence
