@@ -1,0 +1,576 @@
+= E-invoicing with Canon: EN 16931, UBL 2.1, CII and Factur-X
+:toc:
+:toclevels: 3
+
+This document specifies canon's e-invoicing profile as shipped by
+`Canon::Profiles::Einvoice` (moxml/canon#479). It is reviewed against
+the implementation by `spec/canon/docs/einvoicing_spec.rb` (the W6.3
+review-gate pattern); the synthetic fixtures carry provenance in
+`spec/fixtures/einvoice/README.adoc`, and the suite runs in
+`spec/canon/profiles/einvoice_spec.rb`,
+`spec/canon/profiles/einvoice/comparison_spec.rb`,
+`spec/canon/profiles/einvoice/validation_spec.rb`,
+`spec/canon/profiles/einvoice/batch_spec.rb` and
+`spec/canon/profiles/einvoice_cli_spec.rb`.
+
+== 1. Scope and non-goals
+
+EN 16931 e-invoices travel in two XML syntaxes: OASIS UBL 2.1
+(Invoice and CreditNote) and UN/CEFACT CII (CrossIndustryInvoice
+D16B), with national and community flavours layered on top
+(XRechnung, Peppol BIS Billing 3.0, Factur-X/ZUGFeRD 2.x hybrid
+PDF/XML). Canon provides three deterministic surfaces over those
+documents:
+
+* *Canonical form and digest* — byte-deterministic canonical XML and
+  its OpenSSL hex digest, stable across formatting, namespace-prefix,
+  attribute-order and unused-namespace-declaration edits.
+* *Faceted semantic comparison* — line items aligned by line ID,
+  supplier/customer parties aligned by role and identity, monetary
+  totals compared with exact decimal arithmetic and an optional
+  tolerance, reported as structured differences.
+* *Validation hooks* — ingestion of external Schematron (SVRL) and
+  XSD results, pluggable validator callables over the parsed document,
+  and an optional external validator command.
+
+Canon deliberately does **not** bundle XSD or Schematron rule files,
+does not implement EN 16931 business rules, and does not extract the
+XML part from a Factur-X PDF container. The XML document is the unit
+the profile handles: a Factur-X invoice XML is a CII document with a
+Factur-X guideline URN and is handled by the `:cii` profile (with the
+`facturx?` / `facturx_level` helpers).
+
+Everything in this page is an engineering contract for canonical
+bytes, comparison reports and validation-result ingestion; it is not
+legal or tax advice. Verify migration dates and obligations against
+the official CEN and EU publications.
+
+== 2. Entry points
+
+The facade is `Canon::Profiles::Einvoice`:
+`Canon::Profiles::Einvoice.canonical_form`,
+`Canon::Profiles::Einvoice.digest`,
+`Canon::Profiles::Einvoice.compare`,
+`Canon::Profiles::Einvoice.equivalent?`,
+`Canon::Profiles::Einvoice.detect_profile`,
+`Canon::Profiles::Einvoice.metadata`,
+`Canon::Profiles::Einvoice.validate`,
+`Canon::Profiles::Einvoice.digest_tree`,
+`Canon::Profiles::Einvoice.document`,
+`Canon::Profiles::Einvoice.facturx_level`,
+`Canon::Profiles::Einvoice.facturx_guideline?`,
+`Canon::Profiles::Einvoice.normalize_profile` and
+`Canon::Profiles::Einvoice.syntax_for`.
+
+Errors are nested under `Canon::Profiles::Einvoice` and inherit from
+`Canon::Profiles::Einvoice::Error` (a `Canon::Error`):
+`UnsupportedDocumentError`, `UnsupportedProfileError`,
+`ProfileMismatchError`, `InvalidToleranceError`,
+`InvalidValidationResultError`, `InvalidPrefixError` and
+`BatchError`. Malformed XML raises `Canon::ValidationError` from the
+canonicalization, digest and comparison APIs; `validate` reports it
+as an `:xml` issue instead (section 6).
+
+`DEFAULT_ALGORITHM` is `"sha256"` (the `Canon::Digest` default).
+
+== 3. Profiles and detection
+
+[cols="1,3,1"]
+|===
+| Profile | Root element | Syntax
+
+| `:ubl_invoice`
+| `{urn:oasis:names:specification:ubl:schema:xsd:Invoice-2}Invoice`
+| `:ubl`
+
+| `:ubl_credit_note`
+| `{urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2}CreditNote`
+| `:ubl`
+
+| `:cii`
+| `{urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100}CrossIndustryInvoice`
+| `:cii`
+|===
+
+`detect_profile` resolves the concrete profile from the root element's
+namespace URI and local name, and returns `nil` for a well-formed XML
+document that is not a UBL 2.1 Invoice/CreditNote or a UN/CEFACT CII
+`CrossIndustryInvoice`. A `profile:` argument accepts `:auto` (the
+default), `:ubl` (either UBL document type), `:ubl_invoice`,
+`:ubl_credit_note`, `:cii`, and `:facturx` (an alias for `:cii`);
+selectors are case-insensitive and accept hyphens
+(`"ubl-invoice"`, `"UBL_Credit_Note"`). An unknown selector raises
+`UnsupportedProfileError`; a document that does not match the
+requested profile raises `ProfileMismatchError`; a well-formed
+non-invoice document raises `UnsupportedDocumentError`.
+
+Factur-X (ZUGFeRD 2.x) XML is CII syntax. `facturx?` is true when
+the guideline identifier (`cbc:CustomizationID` / CII guideline
+`ram:ID`) starts with `urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:`
+and `facturx_level` returns the conformance level — one of
+`minimum`, `basicwl`, `basic`, `en16931`, `extended` — or `nil`.
+
+== 4. Canonical form and digest
+
+`Canon::Profiles::Einvoice.canonical_form(input, profile: :auto, with_comments: false, prefixes: nil)`
+returns the deterministic UTF-8 canonical bytes. `digest(input, profile: :auto, algorithm: DEFAULT_ALGORITHM, with_comments: false, prefixes: nil)`
+returns the lowercase OpenSSL hex digest of those bytes (any OpenSSL
+digest name is accepted; an unknown algorithm raises
+`Canon::Profiles::Einvoice::Error` with `Unsupported digest algorithm`).
+
+The canonical form contract:
+
+. *Canonical XML 1.1 bytes.* The returned string is the output of
+  `Canon::Xml::C14n.canonicalize` over the prefix-normalized tree:
+  attributes sort by namespace URI then local name, character escaping
+  and namespace rendering follow W3C Canonical XML 1.1.
+. *Namespace-prefix normalization.* Prefixes are assigned by
+  namespace URI from the `Canon::Profiles::Einvoice::PREFIXES`
+  registry — `cbc`, `cac`, `ext`, `sig`, `sac`, `sbc`, `ram`, `qdt`,
+  `udt`, `xsi` — plus the caller's `prefixes:` overrides (URI => prefix).
+  The root element's namespace becomes the default namespace. Any other
+  namespace not in the registry receives `ns1`, `ns2`, ... in
+  namespace-URI sort order, skipping prefixes already taken. Unused
+  namespace declarations are dropped, and all declarations are hoisted
+  to the root element.
+. *Comments stripped by default.* `with_comments: false` is the
+  default; `with_comments: true` preserves comments and includes them
+  in the digest.
+. *Formatting-insensitive.* Ignorable blank runs (indentation between
+  elements, line endings, XML declaration changes) are pruned by the
+  C14N data model; an attribute-order or namespace-declaration-order
+  change never alters the bytes. Whitespace inside text content stays
+  significant, as Canonical XML prescribes: `<cbc:ID> A </cbc:ID>` and
+  `<cbc:ID>A</cbc:ID>` have different canonical digests.
+
+Prefix-only, declaration-placement-only, attribute-order-only and
+formatting-only edits produce identical canonical bytes and digests.
+The digest of a canonical form equals the digest of the source
+(`digest(canonical_form(x)) == digest(x)`). Because the bytes are a
+pure function of the Canonical XML 1.1 engine, the prefix registry and
+the rules above, every runtime implementing this same contract
+produces identical bytes and digests; the Ruby implementation is the
+reference.
+
+`prefixes:` must be a Hash of namespace URI => prefix; every URI must
+be non-empty without whitespace/quotes/angle brackets, every prefix
+must be an XML NCName not starting with `xml`, and prefixes must be
+unique — violations raise `InvalidPrefixError`.
+
+`metadata(input)` returns a symbol-keyed summary: `profile`, `syntax`,
+`number`, `type_code`, `issue_date`, `currency`, `customization_id`,
+`profile_id`, `facturx`, `facturx_level`.
+
+=== 4.1 Recursive invoice-batch digest
+
+`Canon::Profiles::Einvoice.digest_tree(path, profile: :auto, algorithm: DEFAULT_ALGORITHM, ignore: [], manifest: false)`
+digests a directory tree of invoices (see `Canon::Profiles::Einvoice::Batch`):
+
+* Only regular files with the `.xml` extension (case-insensitive)
+  participate; other files are skipped. Symlinks are never followed;
+  hidden files and directories are included.
+* Relative paths use `/` separators and sort in byte order. Ignore
+  patterns follow the `Canon::Digest::Tree` rules: a pattern containing
+  `/` matches the relative path as a `File.fnmatch` glob; a pattern
+  without `/` matches any entry's basename at any depth; a matched
+  directory is pruned.
+* Each XML file is digested through the profile canonical form. With
+  `profile: :auto` (or the `:ubl` umbrella) each file's concrete
+  profile is detected; an explicit concrete profile requires every
+  file to match.
+* The overall digest is the OpenSSL hash of the RFC 8785 canonical
+  JSON array of `[relative_path, concrete_profile, file_digest]`
+  triples sorted by relative path.
+* `manifest: true` returns
+  `{ digest:, algorithm:, files: [{ path:, profile:, digest: }] }`.
+* A malformed or non-invoice file raises `BatchError` with the
+  relative path prefixed to the message.
+
+== 5. Faceted semantic comparison
+
+`Canon::Profiles::Einvoice.compare(first, second, profile: :auto, tolerance: 0)`
+returns a `Canon::Profiles::Einvoice::DiffResult`;
+`equivalent?(first, second, profile: :auto, tolerance: 0)` returns
+`DiffResult#equivalent?`. Both inputs may be XML strings or parsed
+`Canon::Profiles::Einvoice::Document` objects. Both documents must
+resolve to the same concrete profile (`:ubl_invoice`,
+`:ubl_credit_note` or `:cii`); a cross-profile or cross-syntax pair
+raises `ProfileMismatchError`, and malformed XML raises
+`Canon::ValidationError`.
+
+Every lookup is by namespace URI and local name: prefixes, sibling
+order, formatting and declaration placement never reach the semantic
+layer. Extracted scalar values are trimmed; an absent or empty element
+normalizes to `nil`.
+
+=== 5.1 Extracted facets
+
+Header fields (`HEADER_FIELDS`, in report order):
+`number`, `type_code`, `issue_date`, `due_date`, `currency`,
+`tax_currency`, `buyer_reference`, `customization_id`, `profile_id`,
+`notes`.
+
+[cols="1,2,2"]
+|===
+| Field | UBL 2.1 (`cbc:`/`cac:`) | CII D16B (`rsm:`/`ram:`/`udt:`)
+
+| `number` | root `cbc:ID` | `rsm:ExchangedDocument/ram:ID`
+| `type_code` | `cbc:InvoiceTypeCode` / `cbc:CreditNoteTypeCode` | `rsm:ExchangedDocument/ram:TypeCode`
+| `issue_date` | `cbc:IssueDate` | `ram:IssueDateTime/udt:DateTimeString`
+| `due_date` | `cbc:DueDate` (fallback `cbc:PaymentDueDate`) | `ram:SpecifiedTradePaymentTerms/ram:DueDateDateTime/udt:DateTimeString`
+| `currency` | `cbc:DocumentCurrencyCode` | `ram:InvoiceCurrencyCode`
+| `tax_currency` | `cbc:TaxCurrencyCode` | `ram:TaxCurrencyCode`
+| `buyer_reference` | `cbc:BuyerReference` | `ram:ApplicableHeaderTradeAgreement/ram:BuyerReference`
+| `customization_id` | `cbc:CustomizationID` | `ram:GuidelineSpecifiedDocumentContextParameter/ram:ID`
+| `profile_id` | `cbc:ProfileID` | `ram:BusinessProcessSpecifiedDocumentContextParameter/ram:ID`
+| `notes` | repeated `cbc:Note` | repeated `ram:IncludedNote/ram:Content`
+|===
+
+Party fields (`PARTY_FIELDS`, in report order):
+`endpoint_scheme`, `endpoint_id`, `name`, `id`, `legal_id`, `country`,
+`street_name`, `city_name`, `postal_zone`. UBL parties are
+`cac:AccountingSupplierParty/cac:Party` and
+`cac:AccountingCustomerParty/cac:Party`; CII parties are
+`ram:SellerTradeParty` and `ram:BuyerTradeParty` under
+`ram:ApplicableHeaderTradeAgreement`. UBL `name` prefers
+`cac:PartyLegalEntity/cbc:RegistrationName`, falling back to
+`cac:PartyName/cbc:Name`; the endpoint scheme is the `schemeID`
+attribute of `cbc:EndpointID` / `ram:URIID`.
+
+Line fields (`LINE_FIELDS`, in report order):
+`quantity`, `unit_code`, `amount`, `item_name`, `item_description`,
+`seller_item_id`, `buyer_item_id`, `standard_item_id`, `price`,
+`base_quantity`, `tax_category`, `tax_percent`. UBL lines are
+`cac:InvoiceLine` or `cac:CreditNoteLine` (with
+`cbc:InvoicedQuantity` or `cbc:CreditedQuantity`); CII lines are
+`ram:IncludedSupplyChainTradeLineItem`. The line alignment key is the
+extracted `id` (`cbc:ID` / `ram:LineID`).
+
+Totals fields (`TOTAL_FIELDS`, in report order):
+`line_extension_amount`, `tax_exclusive_amount`,
+`tax_inclusive_amount`, `allowance_total_amount`,
+`charge_total_amount`, `prepaid_amount`, `payable_amount`,
+`payable_rounding_amount`, `tax_amount`. UBL totals come from
+`cac:LegalMonetaryTotal` plus the top-level `cac:TaxTotal/cbc:TaxAmount`
+(selected by the document currency when multiple exist); CII totals
+come from `ram:SpecifiedTradeSettlementHeaderMonetarySummation` plus
+`ram:TaxTotalAmount` (same currency selection).
+
+=== 5.2 Comparison rules
+
+* *Header and party strings* compare exactly after trimming.
+  `notes` compares as an ordered array.
+* *Party alignment.* A party's identity is its `endpoint_id`, falling
+  back to its `name`. Supplier and customer align by role; when the two
+  invoices' supplier and customer identities exchanged places, the
+  parties are matched cross-role by identity and reported as a
+  `:role` field change (`"supplier"` -> `"customer"`, and the reverse).
+  `PartyChange#party_id` is the party's identity value.
+* *Line alignment by key.* Lines match by line ID. Duplicate IDs get
+  `#2`, `#3`, ... suffixes in document order; a line with no ID uses
+  `(line N)` where N is its 1-based document position. Reordering
+  lines never changes the comparison.
+* *Monetary tolerance.* `amount` and `price` on a line, and every
+  totals field, compare as exact decimals with the tolerance
+  (`|before - after| <= tolerance`). Accounting is exact decimal
+  arithmetic over Ruby `Rational` — there is no binary floating-point
+  rounding. `tolerance` accepts a Numeric, a decimal String or a
+  Rational (default `0`); `Float` values are converted through their
+  decimal string. A negative, non-numeric or non-finite tolerance
+  raises `InvalidToleranceError`.
+* *Exact numbers.* `quantity`, `base_quantity` and `tax_percent`
+  compare as exact numbers without tolerance: `"2"` equals `"2.0"`, but
+  `"2"` differs from `"2.5"` even under a large tolerance.
+* *Numbers that do not parse* (for example a currency symbol or
+  comma decimal separator) fall back to exact string comparison.
+* *Changed values* in reports are the raw extracted strings, so
+  `"140.00"` vs `"140.0"` is reported as no change (numerically equal)
+  while a genuine change reports the source text.
+
+Semantic comparison ignores formatting, namespace prefixes, attribute
+order and element order; the canonical digest ignores formatting,
+prefixes and attribute order but preserves element order and text
+whitespace. Leading/trailing whitespace in a scalar value is ignored
+by `compare` but is significant to `digest`.
+
+=== 5.3 Result shape
+
+`DiffResult` exposes:
+
+* `profile` — the compared concrete profile; `tolerance` — the
+  normalized `Rational`; `tolerance_string` — its exact decimal string
+  (`"0"`, `"0.01"`).
+* `header_changes` — `Array<FieldChange>`; `party_changes` —
+  `Array<PartyChange>`; `totals_changes` — `Array<FieldChange>`.
+* `lines_added`, `lines_removed` — `Array<Line>` snapshots (`id` plus
+  a `fields` hash keyed in `LINE_FIELDS` order); `lines_changed` —
+  `Array<LineChange>` (`id` plus `changes`).
+* `equivalent?` — true when every collection is empty.
+* `differences` — a flat `Array<Difference>` in the deterministic order
+  header, parties, lines added, lines removed, lines changed, totals.
+  A `Difference` exposes `facet` (`:header`, `:party`, `:line`,
+  `:totals`), `kind` (`:changed`, `:added`, `:removed`), `key`, `field`,
+  `before`, `after`, `line` and `message`.
+* `to_h` — a JSON-ready report:
+  `{ profile:, tolerance:, equivalent:, header: [...], parties: [...],
+  lines: { added: [...], removed: [...], changed: [...] }, totals: [...] }`.
+
+`FieldChange` carries `field`, `before` and `after`;
+`LineChange` carries `id` and `changes`; `PartyChange` carries `role`,
+`party_id` and `changes`; `Line` carries `id` and `fields`. All result
+objects value-compare (`==`, `eql?`, `hash`) and expose `to_h`.
+
+== 6. Validation hooks
+
+`Canon::Profiles::Einvoice.validate(input, profile: :auto, schematron_result: nil, xsd_result: nil, validators: [], command: nil)`
+returns a `Canon::Profiles::Einvoice::ValidationReport`. Well-formedness
+runs first (`:xml`); malformed XML becomes an `:xml` error issue
+instead of raising, and the report's `profile` is `nil`. The sources
+that ran are listed in `sources` in the fixed order `:xml`,
+`:schematron`, `:xsd`, `:custom`, `:command`.
+
+A `ValidationReport` exposes `profile`, `sources`, `issues`, `valid?`
+(true when no issue has severity `:error`; warnings and infos do not
+invalidate), `errors`, `warnings`, `infos`, `exit_code` (`0` valid,
+`1` invalid) and `to_h`
+(`{ profile:, valid:, exit_code:, sources:, issues: [...] }`).
+A `ValidationIssue` exposes `source`, `severity` (`:error`, `:warning`
+or `:info`), `message`, `location`, `line`, `column`, `test`, `code`,
+`error?`, `warning?`, `info?` and `to_h`. Severity spellings normalize
+`fatal`/`error` to `:error`, `warn`/`warning` to `:warning`,
+`info`/`information`/`informational` to `:info`; unknown spellings fall
+back to the source default.
+
+=== 6.1 Schematron (`schematron_result:`)
+
+* *SVRL XML String.* A `schematron-output` root (namespace
+  `http://purl.oclc.org/dsdl/svrl`), or a fragment containing
+  `failed-assert` / `successful-report` elements. Each assertion
+  produces an issue with `test`, `location`, `code` (`id`) and the
+  whitespace-collapsed text of its `text` child (falling back to the
+  `test` or `location` attribute). `failed-assert` defaults to `:error`,
+  `successful-report` defaults to `:info`; an explicit `role` attribute
+  overrides the severity. Malformed SVRL or non-SVRL XML raises
+  `InvalidValidationResultError`.
+* *Structured Hash/Array.* `failed_asserts` / `failed_assertions`
+  items default to `:error`; `reports` items default to `:info`;
+  `issues` / `errors` items default to `:error`; a single issue hash
+  (`message`/`text`, `severity`/`role`, `location`/`path`, `line`,
+  `column`, `test`, `code`/`id`, `source`) is accepted directly; keys
+  may be symbols or strings. A plain String is ingested as one error
+  message.
+
+=== 6.2 XSD (`xsd_result:`)
+
+Accepted shapes: `true` (valid), `false` (one generic
+`XSD validation failed` error), a Hash with `valid:` plus
+`errors:`/`issues:`/`messages:` (or a single issue hash), an Array of
+issues, or a String of xmllint-style error lines (blank lines ignored;
+a `:N:` field becomes the issue's `line`). `{"valid" => true}` is
+valid; an unsupported shape raises `InvalidValidationResultError`.
+
+=== 6.3 Validator callables (`validators:`)
+
+Each entry is a `Proc` or `Method` receiving the parsed
+`Canon::Profiles::Einvoice::Document` (which exposes `xml`, `profile`,
+`syntax`, `root`, `tree`, `facets`, `metadata`, `canonical_form` and
+`digest`) and returning `nil`, `true` or `[]` (clean), `false` (one
+`validator returned false` error), a String, a Hash (single issue hash
+or `{ issues: [...] }` / `{ errors: [...] }` / `{ valid: false }`), a
+`ValidationIssue`, or an Array of those. Issues default to `:custom`
+with severity `:error`; an issue hash may set its own `source` and
+severity. Callables are skipped when the XML does not parse; a
+non-callable entry or unsupported return value raises
+`InvalidValidationResultError`.
+
+=== 6.4 External validator command (`command:`)
+
+`command:` is an argv Array or a command-line String (split with
+`Shellwords`) executed with the invoice XML on stdin. If stdout is
+SVRL it is ingested with source `:command`; a non-zero exit status
+without SVRL produces `:error` issues from the stripped stderr/stdout
+lines (or `validator command failed with exit status N` when there is
+no output). A passing exit with non-SVRL output produces no issues. A
+command that cannot be started, is empty, or is a callable (use
+`validators:`) raises `InvalidValidationResultError`.
+
+== 7. EN 16931 2017 -> 2026 migration checklist
+
+Context (verify against official CEN and EU publications before
+relying on dates for compliance): EN 16931-1:2026 was approved by CEN
+in February 2026; EU Implementing Decision 2026/2692 sets a
+dual-version window from 1 October 2027 to 30 September 2028;
+national mandates start in January 2027 (Germany's issuance mandate
+above EUR 800k turnover, Slovakia's Peppol B2B/B2G mandate); EU ViDA
+cross-border structured e-invoicing starts on 1 July 2030. The two
+EN 16931 syntaxes remain UBL 2.1 and UN/CEFACT CII XML, with
+XRechnung, Peppol BIS Billing 3.0 and Factur-X layered on top.
+
+Use this checklist when migrating invoice pipelines and CI gates:
+
+. *Inventory syntaxes and flavours.* Run
+  `Canon::Profiles::Einvoice.metadata(xml)` (or
+  `detect_profile`) over the corpus and record `syntax`, `profile`,
+  `customization_id` (guideline URN), `profile_id` (business process)
+  and `facturx_level`. Keep UBL Invoice/CreditNote and CII artefacts
+  distinct — a cross-syntax pair is not comparable by `compare`.
+. *Pin canonical digest baselines.* Compute
+  `Canon::Profiles::Einvoice.digest(xml, profile: ...)` (or
+  `canon digest --format xml --profile ubl-invoice`) for every golden
+  invoice and fail CI when an unchanged invoice's digest moves.
+  Formatting, prefix, attribute-order and unused-namespace edits must
+  not move it.
+. *Make revisions reviewable.* Run
+  `canon diff --format xml --profile ubl-invoice old.xml new.xml`
+  (or the CII profile) and gate on the exit code. Line items are
+  aligned by line ID, so inserted or removed lines are reported as
+  added/removed rather than shifting every subsequent line. Use
+  `--tolerance 0.01` (or `tolerance:`) only where the business rule
+  allows a rounding band; keep `0` for signature-grade comparison.
+. *Run the dual-version window deliberately.* For the 1 October 2027
+  – 30 September 2028 window, generate both the 2017 and 2026 versions
+  of each invoice, digest each version against its own baseline (a
+  cross-version digest difference is expected), and inspect the
+  semantic diff for added/removed lines, changed parties and totals
+  deltas outside tolerance.
+. *Wire external validation into CI.* Run the authoritative EN 16931 /
+  XRechnung / Peppol / Factur-X Schematron and XSD validators
+  externally (canon bundles no rules), then ingest their results via
+  `validate(xml, schematron_result:, xsd_result:)`, a `validators:`
+  callable, or `command:` — or from the CLI with
+  `--schematron-result`, `--xsd-result` and `--validator-command`.
+  Fail the job on `ValidationReport#exit_code` (and on `canon diff`'s
+  exit code).
+. *Handle Factur-X hybrids.* The XML part of a Factur-X PDF is CII;
+  validate and digest the XML document, and use `facturx?` /
+  `facturx_level` (`minimum`, `basicwl`, `basic`, `en16931`,
+  `extended`) to route rules. The PDF container itself is outside the
+  profile.
+. *Archive batch digests.* Run
+  `canon digest --tree invoices/ --profile auto --json` (or
+  `Canon::Profiles::Einvoice.digest_tree`) to produce a deterministic
+  manifest of every invoice XML: relative path, detected profile and
+  file digest, plus one overall tree digest.
+. *Pin fixtures and regression gates.* Keep synthetic UBL/CII/Factur-X
+  fixtures with provenance (`spec/fixtures/einvoice/`), pin their
+  canonical digests, and keep the docs review gate
+  (`spec/canon/docs/einvoicing_spec.rb`) updated with every contract
+  change.
+. *Plan for ViDA (1 July 2030).* Cross-border structured e-invoicing
+  builds on the EN 16931 syntaxes and Peppol alignment; keep the
+  canonical digest and semantic-diff gates independent of national
+  flavour IDs so unchanged content stays provable across flavours.
+
+== 8. API examples
+
+[source,ruby]
+----
+require "canon"
+
+E = Canon::Profiles::Einvoice
+
+xml = File.read("invoice.xml")
+E.detect_profile(xml)                       # => :ubl_invoice
+E.metadata(xml)                             # => { profile:, syntax:, number:, ... }
+
+canonical = E.canonical_form(xml)           # deterministic Canonical XML 1.1 bytes
+E.digest(xml)                               # => sha256 hex of canonical
+E.digest(xml, algorithm: "sha512")
+E.canonical_form(xml, prefixes: { "urn:example:ext" => "ext" })
+
+result = E.compare(old_xml, new_xml, tolerance: "0.01")
+result.equivalent?                          # => false
+result.header_changes.map(&:to_h)
+result.lines_changed.first.changes.map(&:to_h)
+result.lines_added.map(&:to_h)
+result.lines_removed.map(&:to_h)
+result.totals_changes.map(&:to_h)
+result.to_h                                 # JSON-ready report
+E.equivalent?(old_xml, new_xml)             # => false
+
+report = E.validate(
+  xml,
+  schematron_result: File.read("result.svrl.xml"),
+  xsd_result: File.read("xsd-errors.txt"),
+  validators: [->(document) { document.facets[:header][:number] ? [] : ["no number"] }],
+  command: ["xmllint", "--noout", "--schema", "en16931.xsd", "-"],
+)
+report.valid?                               # => false
+report.errors.map(&:message)
+report.exit_code                            # => 1
+
+manifest = E.digest_tree("invoices/", profile: :auto, manifest: true)
+manifest[:digest]
+manifest[:files]
+----
+
+== 9. CLI recipes
+
+`canon digest --profile` and `canon diff --profile` select the
+e-invoicing profile; without `--profile` the existing canon commands
+are unchanged.
+
+[source,bash]
+----
+# Canonical digest of one invoice (profile: auto, ubl, ubl-invoice,
+# ubl-credit-note, cii, facturx)
+canon digest --format xml --profile ubl-invoice invoice.xml
+canon digest --format xml --profile cii --json invoice.xml
+canon digest --format xml --profile auto --algorithm sha512 invoice.xml
+
+# Recursive invoice-batch digest with a manifest
+canon digest --tree invoices/ --profile auto --json
+canon digest invoices/ --profile auto --ignore "*.draft.xml"
+
+# Faceted semantic comparison (exit 0 equivalent, 1 different)
+canon diff --format xml --profile ubl-invoice old.xml new.xml
+canon diff --format xml --profile cii old.xml new.xml --tolerance 0.01 --json
+
+# Structural validation alongside the digest / diff
+canon digest --profile ubl-invoice invoice.xml \
+  --schematron-result result.svrl.xml \
+  --xsd-result xsd-result.json
+canon digest --profile ubl-invoice invoice.xml \
+  --validator-command 'xmllint --noout --schema en16931.xsd -'
+canon diff --format xml --profile ubl-invoice old.xml new.xml \
+  --validator-command 'xmllint --noout --schema en16931.xsd -'
+----
+
+CLI options:
+
+* `--profile` — `auto`, `ubl`, `ubl-invoice`, `ubl-credit-note`,
+  `cii`, `facturx`.
+* `--tolerance` — monetary tolerance for profile diff (e.g. `0.01`).
+* `--json` — digest JSON report (`path`, `profile`, `format`,
+  `algorithm`, `digest`, plus `validation` when validation ran); tree
+  manifest; diff JSON report (`equivalent`, `profile`, `tolerance`,
+  `diff`, plus `validation` when a validator command ran).
+* `--schematron-result FILE`, `--xsd-result FILE`,
+  `--validator-command CMD` — validation hooks for digest; `--xsd-result`
+  accepts error text or a JSON result file (`{"valid": ..., "errors": [...]}`).
+  A digest run that fails validation prints the report to stderr and
+  exits `1` without printing a digest; warnings print to stderr and the
+  digest still prints. `--validator-command` runs against each input
+  document in a `diff`, reports both validation results alongside the
+  diff, and a failed validation makes the exit code `1`. Validation
+  options are not supported with `--tree`.
+* `--format` for `diff --profile` must be `xml` (or omitted); a
+  non-XML `--format` is refused.
+
+Exit codes: `0` when the documents are equivalent (and any validation
+is valid), `1` when they differ, validation is invalid, or an input or
+option error occurs.
+
+== 10. Fixtures and gate specs
+
+All fixtures under `spec/fixtures/einvoice/` are synthetic (fictional
+parties, identifiers and amounts; provenance in
+`spec/fixtures/einvoice/README.adoc`) and are valid-shaped EN 16931
+syntax examples, not XSD/Schematron-certified invoices. The canonical
+digest pins of the baseline fixtures are asserted in
+`spec/canon/profiles/einvoice_spec.rb`; formatting/prefix/attribute
+order variants are in `ubl-invoice-reformatted.xml` and
+`cii-invoice-reformatted.xml`; changed, line-swap, tolerance,
+credit-note, Factur-X, SVRL and XSD result fixtures cover the
+comparison and validation hooks. This document is gated by
+`spec/canon/docs/einvoicing_spec.rb`.

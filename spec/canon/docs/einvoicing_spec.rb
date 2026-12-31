@@ -1,0 +1,267 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require "canon/cli"
+
+# W6.3 review gate for the e-invoicing document: the law tokens asserted
+# here read the implementation's own constants and methods, so a profile
+# contract change without a doc update fails.
+RSpec.describe "e-invoicing document review" do
+  let(:doc_path) do
+    File.join(__dir__, "../../../docs/_references/e-invoicing.adoc")
+  end
+  let(:doc) { File.read(doc_path) }
+  let(:fixture_dir) { File.expand_path("../../fixtures/einvoice", __dir__) }
+  let(:einvoice) { Canon::Profiles::Einvoice }
+
+  def fixture(name)
+    File.read(File.join(fixture_dir, name))
+  end
+
+  it "exists" do
+    expect(File.exist?(doc_path)).to be(true)
+  end
+
+  it "cites the entry points, errors and default algorithm" do
+    %w[
+      Canon::Profiles::Einvoice.canonical_form
+      Canon::Profiles::Einvoice.digest
+      Canon::Profiles::Einvoice.compare
+      Canon::Profiles::Einvoice.equivalent?
+      Canon::Profiles::Einvoice.detect_profile
+      Canon::Profiles::Einvoice.metadata
+      Canon::Profiles::Einvoice.validate
+      Canon::Profiles::Einvoice.digest_tree
+      Canon::Profiles::Einvoice.document
+      Canon::Profiles::Einvoice.facturx_level
+      Canon::Profiles::Einvoice.facturx_guideline?
+      Canon::Profiles::Einvoice.normalize_profile
+      Canon::Profiles::Einvoice.syntax_for
+    ].each do |token|
+      expect(doc).to include(token)
+    end
+    %w[
+      UnsupportedDocumentError UnsupportedProfileError
+      ProfileMismatchError InvalidToleranceError
+      InvalidValidationResultError InvalidPrefixError BatchError
+    ].each do |error_name|
+      expect(doc).to include(error_name)
+      expect(einvoice.const_defined?(error_name)).to be(true)
+    end
+    expect(doc).to include("DEFAULT_ALGORITHM")
+    expect(doc).to include(einvoice::DEFAULT_ALGORITHM)
+  end
+
+  it "cites profiles, prefix registry and canonical-form laws" do
+    einvoice::PROFILES.each do |profile|
+      expect(doc).to include("`:#{profile}`")
+    end
+    %w[auto ubl ubl-invoice ubl-credit-note cii facturx].each do |selector|
+      expect(doc).to include(selector)
+    end
+    einvoice::PREFIXES.each_value do |prefix|
+      expect(doc).to include("`#{prefix}`")
+    end
+    %w[ns1 ns2 Canonical\ XML\ 1.1
+       Canon::Xml::C14n.canonicalize].each do |token|
+      expect(doc).to include(token)
+    end
+    %w[with_comments prefixes: InvalidPrefixError
+       Unsupported\ digest\ algorithm].each do |token|
+      expect(doc).to include(token)
+    end
+    expect(doc).to include(
+      "urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:",
+    )
+    einvoice::FACTURX_LEVELS.each do |level|
+      expect(doc).to include("`#{level}`")
+    end
+    expect(doc).to include("digest(canonical_form(x)) == digest(x)")
+  end
+
+  it "cites every facet field and exercises extraction on both syntaxes" do
+    {
+      "HEADER_FIELDS" => einvoice::HEADER_FIELDS,
+      "PARTY_FIELDS" => einvoice::PARTY_FIELDS,
+      "LINE_FIELDS" => einvoice::LINE_FIELDS,
+      "TOTAL_FIELDS" => einvoice::TOTAL_FIELDS,
+    }.each do |constant_name, fields|
+      expect(doc).to include(constant_name)
+      fields.each { |field| expect(doc).to include("`#{field}`") }
+    end
+    ubl = einvoice.document(fixture("ubl-invoice.xml"))
+    cii = einvoice.document(fixture("cii-invoice.xml"))
+    expect(ubl.facets[:header][:number]).to eq("INV-2027-0001")
+    expect(cii.facets[:header][:number]).to eq("CII-2027-0001")
+    expect(ubl.facets[:totals][:payable_amount]).to eq("166.60")
+    expect(cii.facets[:totals][:payable_amount]).to eq("166.60")
+    expect(ubl.facets[:lines].first[:item_name]).to eq("Widget")
+    expect(cii.facets[:lines].first[:item_name]).to eq("Widget")
+    expect(ubl.facets[:parties][:supplier][:endpoint_id])
+      .to eq("4000001123452")
+    expect(cii.facets[:parties][:supplier][:endpoint_id])
+      .to eq("4000001123452")
+  end
+
+  it "cites result classes and exercises the stated comparison laws" do
+    %w[DiffResult FieldChange PartyChange LineChange Line Difference
+       ValidationReport ValidationIssue Batch Document].each do |name|
+      expect(doc).to include(name)
+    end
+    %w[equivalent? differences to_h tolerance tolerance_string
+       party_id lines_added lines_removed lines_changed header_changes
+       party_changes totals_changes].each do |token|
+      expect(doc).to include(token)
+    end
+    %w[(line\ N) #2].each { |token| expect(doc).to include(token) }
+    expect(doc).to include("Rational")
+
+    ubl = fixture("ubl-invoice.xml")
+    reformatted = fixture("ubl-invoice-reformatted.xml")
+    changed = fixture("ubl-invoice-changed.xml")
+    tolerance = fixture("ubl-invoice-tolerance.xml")
+    expect(einvoice.compare(ubl, reformatted).equivalent?).to be(true)
+    result = einvoice.compare(ubl, changed)
+    expect(result.equivalent?).to be(false)
+    expect(result.lines_changed.first.id).to eq("1")
+    expect(result.lines_changed.first.changes.map(&:field))
+      .to eq(%i[quantity amount])
+    expect(einvoice.compare(ubl, tolerance).equivalent?).to be(false)
+    expect(einvoice.compare(ubl, tolerance, tolerance: "0.01").equivalent?)
+      .to be(true)
+    expect(result.to_h.keys)
+      .to eq(%i[profile tolerance equivalent header parties lines totals])
+    expect(result.differences.first.to_h).to include(
+      facet: :line, kind: :changed, key: "1", field: :quantity,
+      before: "2", after: "3"
+    )
+  end
+
+  it "cites validation sources and exercises the ingestion hooks" do
+    %w[
+      schematron_result: xsd_result: validators: command:
+      :xml :schematron :xsd :custom :command
+      failed-assert successful-report
+      http://purl.oclc.org/dsdl/svrl exit_code
+      InvalidValidationResultError
+    ].each do |token|
+      expect(doc).to include(token)
+    end
+    %w[validator\ returned\ false XSD\ validation\ failed
+       validator\ command\ failed\ with\ exit\ status].each do |token|
+      expect(doc).to include(token)
+    end
+
+    ubl = fixture("ubl-invoice.xml")
+    failed = einvoice.validate(
+      ubl,
+      schematron_result: fixture("schematron-failed.svrl.xml"),
+    )
+    expect(failed.valid?).to be(false)
+    expect(failed.sources).to eq(%i[xml schematron])
+    expect(failed.errors.first.message)
+      .to eq("Amount due for payment (BT-115) must be present.")
+    passed = einvoice.validate(
+      ubl,
+      schematron_result: fixture("schematron-pass.svrl.xml"),
+    )
+    expect(passed.valid?).to be(true)
+    xsd = einvoice.validate(
+      ubl, xsd_result: fixture("xsd-errors.txt")
+    )
+    expect(xsd.errors.length).to eq(2)
+    expect(xsd.errors.first.line).to eq(12)
+    expect(einvoice.validate(ubl, xsd_result: { "valid" => true }).valid?)
+      .to be(true)
+  end
+
+  it "cites the EN 16931 2017 -> 2026 migration checklist facts" do
+    [
+      "2017 -> 2026",
+      "EN 16931-1:2026",
+      "February 2026",
+      "2026/2692",
+      "1 October 2027",
+      "30 September 2028",
+      "January 2027",
+      "EUR 800k",
+      "Slovakia",
+      "1 July 2030",
+      "XRechnung",
+      "Peppol BIS Billing 3.0",
+      "Factur-X",
+      "dual-version",
+    ].each { |token| expect(doc).to include(token) }
+  end
+
+  it "cites the CLI recipes and options wired into the CLI" do
+    [
+      "canon digest --format xml --profile ubl-invoice",
+      "canon digest --format xml --profile cii",
+      "canon digest --tree",
+      "canon diff --format xml --profile ubl-invoice",
+      "--tolerance",
+      "--json",
+      "--schematron-result",
+      "--xsd-result",
+      "--validator-command",
+      "--algorithm",
+      "--ignore",
+      "options are not supported with",
+    ].each { |token| expect(doc).to include(token) }
+    digest_options = Canon::Cli.tasks["digest"].options.keys.map(&:to_s)
+    expect(digest_options).to include(
+      "profile", "schematron_result", "xsd_result", "validator_command"
+    )
+    diff_options = Canon::Cli.tasks["diff"].options.keys.map(&:to_s)
+    expect(diff_options).to include(
+      "profile", "tolerance", "json", "validator_command"
+    )
+  end
+
+  it "cites the fixtures and gate specs" do
+    %w[
+      spec/fixtures/einvoice/
+      spec/fixtures/einvoice/README.adoc
+      spec/canon/profiles/einvoice_spec.rb
+      spec/canon/profiles/einvoice/comparison_spec.rb
+      spec/canon/profiles/einvoice/validation_spec.rb
+      spec/canon/profiles/einvoice/batch_spec.rb
+      spec/canon/profiles/einvoice_cli_spec.rb
+      spec/canon/docs/einvoicing_spec.rb
+      ubl-invoice-reformatted.xml
+      cii-invoice-reformatted.xml
+    ].each { |token| expect(doc).to include(token) }
+    %w[
+      ubl-invoice.xml ubl-invoice-reformatted.xml ubl-invoice-changed.xml
+      ubl-invoice-line-swap.xml ubl-invoice-tolerance.xml
+      ubl-credit-note.xml cii-invoice.xml cii-invoice-reformatted.xml
+      cii-invoice-changed.xml cii-facturx.xml
+      schematron-failed.svrl.xml schematron-pass.svrl.xml
+      xsd-errors.json xsd-errors.txt
+    ].each do |name|
+      expect(File.exist?(File.join(fixture_dir, name))).to be(true)
+    end
+    expect(File.read(File.join(fixture_dir, "README.adoc")))
+      .to include("synthetic")
+  end
+
+  it "exercises the canonical-form laws stated in the document" do
+    ubl = fixture("ubl-invoice.xml")
+    reformatted = fixture("ubl-invoice-reformatted.xml")
+    expect(einvoice.canonical_form(ubl))
+      .to eq(einvoice.canonical_form(reformatted))
+    expect(einvoice.digest(ubl)).to eq(einvoice.digest(reformatted))
+    expect(einvoice.digest(ubl))
+      .to eq(einvoice.digest(einvoice.canonical_form(ubl)))
+    expect(einvoice.canonical_form(ubl)).not_to include("Synthetic fixture")
+    expect(einvoice.canonical_form(ubl, with_comments: true))
+      .to include("Synthetic fixture")
+    expect(einvoice.canonical_form(ubl)).to include("xmlns:cbc=")
+    expect(einvoice.canonical_form(ubl)).to include("<cbc:ID>")
+    expect { einvoice.digest(ubl, algorithm: "nope") }
+      .to raise_error(einvoice::Error, /Unsupported digest algorithm/)
+    expect(einvoice.digest(ubl, algorithm: "sha512"))
+      .to have_attributes(length: 128)
+  end
+end

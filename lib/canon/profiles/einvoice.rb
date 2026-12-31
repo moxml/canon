@@ -1,0 +1,442 @@
+# frozen_string_literal: true
+
+require "openssl"
+
+module Canon
+  module Profiles
+    # E-invoicing profile for EN 16931 documents in the two EN 16931
+    # syntaxes — OASIS UBL 2.1 Invoice/CreditNote and UN/CEFACT CII
+    # (CrossIndustryInvoice, D16B, as used by Factur-X/ZUGFeRD 2.x and
+    # XRechnung CII) — plus Factur-X XML documents (CII syntax with a
+    # Factur-X guideline URN).
+    #
+    # Three surfaces over the same profile contract:
+    #
+    # * *Canonical form and digest* ({canonical_form}, {digest}) —
+    #   deterministic namespace-prefix-normalized Canonical XML 1.1
+    #   with comments stripped by default. Formatting-only,
+    #   prefix-only, attribute-order and unused-namespace-declaration
+    #   edits produce identical bytes.
+    # * *Faceted semantic comparison* ({compare}, {equivalent?}) —
+    #   line items aligned by line ID, supplier/customer parties aligned
+    #   by role and identity (endpoint ID or name), monetary totals
+    #   compared with BigDecimal arithmetic and an optional tolerance.
+    # * *Validation hooks* ({validate}) — ingests external
+    #   Schematron (SVRL) and XSD results, pluggable validator callables
+    #   over the parsed {Document}, and an optional external validator
+    #   command run with the XML on stdin.
+    #
+    # The full contract is documented in docs/_references/e-invoicing.adoc
+    # and gated by spec/canon/docs/einvoicing_spec.rb. Canon bundles no
+    # XSD or Schematron rule files: EN 16931 validation itself stays with
+    # the external validator; canon provides the canonical bytes, the
+    # structural diff and the validation-result ingestion/report shape.
+    module Einvoice
+      # Default hash algorithm for {digest} (SHA-256, as Canon::Digest).
+      DEFAULT_ALGORITHM = Canon::Digest::DEFAULT_ALGORITHM
+
+      # UBL 2.1 root namespaces (Invoice and CreditNote).
+      UBL_INVOICE_NS =
+        "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
+      UBL_CREDIT_NOTE_NS =
+        "urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2"
+
+      # UBL 2.1 component namespaces (cbc = basic, cac = aggregate).
+      UBL_CBC_NS =
+        "urn:oasis:names:specification:ubl:schema:xsd:" \
+        "CommonBasicComponents-2"
+      UBL_CAC_NS =
+        "urn:oasis:names:specification:ubl:schema:xsd:" \
+        "CommonAggregateComponents-2"
+
+      # UN/CEFACT CII D16B root namespace (rsm in common samples).
+      CII_NS =
+        "urn:un:unece:uncefact:data:standard:" \
+        "CrossIndustryInvoice:100"
+
+      # UN/CEFACT CII D16B RAM namespace (Reusable Aggregate Business
+      # Information Entity). The legacy spelling is accepted for
+      # extraction only; canonical prefix normalization maps only the
+      # standard URI to `ram`.
+      CII_RAM_NS =
+        "urn:un:cefact:names:standard:" \
+        "ReusableAggregateBusinessInformationEntity:100"
+      CII_RAM_LEGACY_NS =
+        "urn:un:unece:uncefact:data:standard:" \
+        "ReusableAggregateBusinessInformationEntity:100"
+
+      # UN/CEFACT CII D16B QDT/UDT namespaces.
+      CII_QDT_NS =
+        "urn:un:unece:uncefact:data:standard:QualifiedDataType:100"
+      CII_UDT_NS =
+        "urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100"
+
+      # W3C reserved namespaces.
+      XML_NS = "http://www.w3.org/XML/1998/namespace"
+      XSI_NS = "http://www.w3.org/2001/XMLSchema-instance"
+
+      # Canonical namespace URI => prefix registry. A document's root
+      # element namespace always becomes the default namespace; these
+      # URIs render with their registry prefix wherever they appear.
+      # Unknown namespaces receive ns1, ns2, ... in namespace-URI sort
+      # order (skipping any prefix already taken). Override or extend
+      # with the `prefixes:` option.
+      PREFIXES = {
+        UBL_CBC_NS => "cbc",
+        UBL_CAC_NS => "cac",
+        "urn:oasis:names:specification:ubl:schema:xsd:" \
+        "CommonExtensionComponents-2" => "ext",
+        "urn:oasis:names:specification:ubl:schema:xsd:" \
+        "CommonSignatureComponents-2" => "sig",
+        "urn:oasis:names:specification:ubl:schema:xsd:" \
+        "SignatureAggregateComponents-2" => "sac",
+        "urn:oasis:names:specification:ubl:schema:xsd:" \
+        "SignatureBasicComponents-2" => "sbc",
+        CII_RAM_NS => "ram",
+        CII_QDT_NS => "qdt",
+        CII_UDT_NS => "udt",
+        XSI_NS => "xsi",
+      }.freeze
+
+      # Concrete detected profiles (the values of Document#profile).
+      PROFILES = %i[ubl_invoice ubl_credit_note cii].freeze
+
+      # Factur-X / ZUGFeRD 2.x guideline URN prefix and its levels.
+      FACTURX_URN_PREFIX =
+        "urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:"
+      FACTURX_LEVELS = %w[minimum basicwl basic en16931 extended].freeze
+
+      # Semantic facet field orders. These are part of the comparison
+      # report contract: FieldChange entries and flat Difference entries
+      # follow these orders, and the names are identical across the UBL
+      # and CII adapters.
+      HEADER_FIELDS = %i[
+        number type_code issue_date due_date currency tax_currency
+        buyer_reference customization_id profile_id notes
+      ].freeze
+
+      PARTY_FIELDS = %i[
+        endpoint_scheme endpoint_id name id legal_id country
+        street_name city_name postal_zone
+      ].freeze
+
+      LINE_FIELDS = %i[
+        quantity unit_code amount item_name item_description
+        seller_item_id buyer_item_id standard_item_id price
+        base_quantity tax_category tax_percent
+      ].freeze
+
+      TOTAL_FIELDS = %i[
+        line_extension_amount tax_exclusive_amount tax_inclusive_amount
+        allowance_total_amount charge_total_amount prepaid_amount
+        payable_amount payable_rounding_amount tax_amount
+      ].freeze
+
+      # Base error class for every e-invoicing profile failure.
+      class Error < Canon::Error; end
+
+      # Raised when a well-formed XML document is not a UBL 2.1
+      # Invoice/CreditNote or a UN/CEFACT CII CrossIndustryInvoice.
+      class UnsupportedDocumentError < Error; end
+
+      # Raised for an unknown `profile:` value.
+      class UnsupportedProfileError < Error; end
+
+      # Raised when the requested profile does not match the document's
+      # detected profile, or when comparing documents of different
+      # concrete profiles.
+      class ProfileMismatchError < Error; end
+
+      # Raised for a negative, non-numeric or non-finite tolerance.
+      class InvalidToleranceError < Error; end
+
+      # Raised when an external validation result (SVRL, XSD result,
+      # validator return value) cannot be ingested, or a validator
+      # command cannot be started.
+      class InvalidValidationResultError < Error; end
+
+      # Raised for an invalid `prefixes:` override entry.
+      class InvalidPrefixError < Error; end
+
+      # Raised for a failure inside a recursive invoice-batch digest,
+      # with the failing relative path in the message.
+      class BatchError < Error; end
+
+      autoload :Batch, "canon/profiles/einvoice/batch"
+      autoload :Canonical, "canon/profiles/einvoice/canonical"
+      autoload :Cii, "canon/profiles/einvoice/cii"
+      autoload :Command, "canon/profiles/einvoice/command"
+      autoload :Comparison, "canon/profiles/einvoice/comparison"
+      autoload :DiffResult, "canon/profiles/einvoice/comparison"
+      autoload :Difference, "canon/profiles/einvoice/comparison"
+      autoload :Document, "canon/profiles/einvoice/document"
+      autoload :FieldChange, "canon/profiles/einvoice/comparison"
+      autoload :Line, "canon/profiles/einvoice/comparison"
+      autoload :LineChange, "canon/profiles/einvoice/comparison"
+      autoload :PartyChange, "canon/profiles/einvoice/comparison"
+      autoload :Query, "canon/profiles/einvoice/query"
+      autoload :Ubl, "canon/profiles/einvoice/ubl"
+      autoload :Validation, "canon/profiles/einvoice/validation"
+      autoload :ValidationIssue, "canon/profiles/einvoice/validation"
+      autoload :ValidationReport, "canon/profiles/einvoice/validation"
+
+      class << self
+        # Parses +input+ (a String or an already parsed {Document}) into
+        # a {Document}, resolving `profile: :auto` by root-element
+        # detection.
+        #
+        # @param input [String, Document] an XML document
+        # @param profile [Symbol, String] :auto, :ubl, :ubl_invoice,
+        #   :ubl_credit_note, :cii, or :facturx (an alias for :cii)
+        # @return [Document] the parsed document
+        # @raise [Canon::ValidationError] malformed XML
+        # @raise [UnsupportedProfileError] unknown profile value
+        # @raise [UnsupportedDocumentError] not a UBL/CII invoice
+        # @raise [ProfileMismatchError] document does not match profile
+        def document(input, profile: :auto)
+          return input if input.is_a?(Document)
+
+          Document.parse(input, profile: profile)
+        end
+
+        # Coerces a String or Document to a Document. Kept as the single
+        # input-normalization seam for compare and validate.
+        def coerce_document(input, profile: :auto)
+          input.is_a?(Document) ? input : document(input, profile: profile)
+        end
+
+        # The profile's canonical form (see {Canonical} for the rules):
+        # namespace-prefix-normalized Canonical XML 1.1 with ignorable
+        # blank runs pruned and comments stripped by default.
+        #
+        # @param input [String, Document] the invoice XML
+        # @param profile [Symbol, String] profile selector
+        # @param with_comments [Boolean] keep comments (default false)
+        # @param prefixes [Hash, nil] canonical prefix overrides
+        # @return [String] deterministic UTF-8 canonical XML bytes
+        def canonical_form(input, profile: :auto, with_comments: false,
+                           prefixes: nil)
+          coerce_document(input, profile: profile)
+            .canonical_form(with_comments: with_comments, prefixes: prefixes)
+        end
+
+        # The lowercase hex digest of the profile's canonical form.
+        #
+        # @param input [String, Document] the invoice XML
+        # @param profile [Symbol, String] profile selector
+        # @param algorithm [String, Symbol] any OpenSSL digest name
+        # @param with_comments [Boolean] keep comments (default false)
+        # @param prefixes [Hash, nil] canonical prefix overrides
+        # @return [String] hex digest of {canonical_form}
+        def digest(input, profile: :auto, algorithm: DEFAULT_ALGORITHM,
+                   with_comments: false, prefixes: nil)
+          coerce_document(input, profile: profile)
+            .digest(algorithm: algorithm, with_comments: with_comments,
+                    prefixes: prefixes)
+        end
+
+        # Faceted semantic comparison of two invoices of the same
+        # concrete profile. See {Comparison} for the alignment rules
+        # and {DiffResult} for the report shape.
+        #
+        # @param first [String, Document] first invoice
+        # @param second [String, Document] second invoice
+        # @param profile [Symbol, String] profile selector
+        # @param tolerance [Numeric, String, BigDecimal] monetary
+        #   tolerance (default 0 — exact BigDecimal comparison)
+        # @return [DiffResult] structured differences
+        def compare(first, second, profile: :auto, tolerance: 0)
+          Comparison.compare(first, second, profile: profile,
+                                            tolerance: tolerance)
+        end
+
+        # True when two invoices are equivalent under {compare}: no
+        # header, party, line or totals differences outside tolerance.
+        def equivalent?(first, second, profile: :auto, tolerance: 0)
+          compare(first, second, profile: profile,
+                                 tolerance: tolerance).equivalent?
+        end
+
+        # Detects the concrete invoice profile from the document root, or
+        # returns nil for a well-formed XML document that is not a UBL
+        # 2.1 Invoice/CreditNote or UN/CEFACT CII CrossIndustryInvoice.
+        #
+        # @return [Symbol, nil] :ubl_invoice, :ubl_credit_note or :cii
+        # @raise [Canon::ValidationError] malformed XML
+        def detect_profile(input)
+          return input.profile if input.is_a?(Document)
+
+          profile_for_root(first_element(parse_tree(input)))
+        end
+
+        # Invoice metadata summary (profile, syntax, header identifiers,
+        # Factur-X detection).
+        #
+        # @return [Hash] symbol-keyed metadata
+        def metadata(input, profile: :auto)
+          coerce_document(input, profile: profile).metadata
+        end
+
+        # Validation hooks (see {Validation}): well-formedness plus the
+        # configured external result ingestion, validator callables and
+        # optional validator command.
+        #
+        # @param input [String, Document] the invoice XML
+        # @param profile [Symbol, String] profile selector
+        # @param schematron_result [String, Hash, Array, nil] SVRL XML or
+        #   structured result
+        # @param xsd_result [Hash, Array, String, Boolean, nil] XSD
+        #   validation result
+        # @param validators [Array<Proc, Method>] callables receiving the
+        #   parsed {Document} and returning structured issues
+        # @param command [Array<String>, String, nil] external validator
+        #   argv (or command line) run with the XML on stdin
+        # @return [ValidationReport]
+        def validate(input, profile: :auto, schematron_result: nil,
+                     xsd_result: nil, validators: [], command: nil)
+          Validation.validate(
+            input, profile: profile, schematron_result: schematron_result,
+                   xsd_result: xsd_result, validators: validators, command: command
+          )
+        end
+
+        # Deterministic recursive invoice-batch digest over a directory
+        # tree: each `.xml` file is digested through the profile canonical
+        # form; see {Batch} for the manifest and tree-digest contract.
+        def digest_tree(path, profile: :auto, algorithm: DEFAULT_ALGORITHM,
+                        ignore: [], manifest: false)
+          Batch.digest(path, profile: profile, algorithm: algorithm,
+                             ignore: ignore, manifest: manifest)
+        end
+
+        # The Factur-X conformance level encoded in a guideline URN
+        # (minimum, basicwl, basic, en16931, extended), or nil.
+        def facturx_level(guideline_id)
+          return nil unless guideline_id.is_a?(String)
+          return nil unless guideline_id.start_with?(FACTURX_URN_PREFIX)
+
+          level = guideline_id.delete_prefix(FACTURX_URN_PREFIX)
+          FACTURX_LEVELS.include?(level) ? level : nil
+        end
+
+        # True when a guideline URN is a Factur-X (ZUGFeRD 2.x) URN.
+        def facturx_guideline?(guideline_id)
+          !facturx_level(guideline_id).nil?
+        end
+
+        # The syntax family for a concrete profile.
+        def syntax_for(profile)
+          profile == :cii ? :cii : :ubl
+        end
+
+        # Normalizes a profile selector to its canonical symbol.
+        def normalize_profile(profile)
+          return :auto if profile.nil?
+
+          key = profile.to_s.downcase.tr("-", "_")
+          case key
+          when "auto" then :auto
+          when "ubl" then :ubl
+          when "ubl_invoice" then :ubl_invoice
+          when "ubl_credit_note" then :ubl_credit_note
+          when "cii" then :cii
+          when "facturx", "factur_x", "zugferd" then :facturx
+          else
+            raise UnsupportedProfileError,
+                  "Unsupported e-invoicing profile: #{profile.inspect} " \
+                  "(expected auto, ubl, ubl-invoice, ubl-credit-note, " \
+                  "cii or facturx)"
+          end
+        end
+
+        # Resolves a requested profile against the detected concrete
+        # profile; raises when they disagree or the document is not an
+        # invoice.
+        def resolve_profile(profile, detected, root = nil)
+          requested = normalize_profile(profile)
+          if detected.nil?
+            raise UnsupportedDocumentError, unsupported_document_message(root)
+          end
+          return detected if requested == :auto
+
+          allowed = case requested
+                    when :ubl then %i[ubl_invoice ubl_credit_note]
+                    when :facturx then [:cii]
+                    else [requested]
+                    end
+          return detected if allowed.include?(detected)
+
+          raise ProfileMismatchError,
+                "Document profile is #{detected}, not #{requested}"
+        end
+
+        # The concrete profile for a root element, or nil.
+        def profile_for_root(root)
+          return nil if root.nil?
+
+          case [root.namespace_uri, root.name]
+          when [UBL_INVOICE_NS, "Invoice"] then :ubl_invoice
+          when [UBL_CREDIT_NOTE_NS, "CreditNote"] then :ubl_credit_note
+          when [CII_NS, "CrossIndustryInvoice"] then :cii
+          end
+        end
+
+        # Validates well-formedness and parses +xml+ into a Canon Xml
+        # document tree (whitespace preserved).
+        #
+        # @raise [Canon::ValidationError] malformed XML
+        def parse_tree(xml)
+          unless xml.is_a?(String)
+            raise TypeError,
+                  "e-invoice input must be a String, got #{xml.class}"
+          end
+          Canon::Validators::XmlValidator.validate!(xml)
+          tree = Canon::Xml::DataModel.from_xml(xml, preserve_whitespace: true)
+          errors = tree.parse_errors
+          if errors.any?
+            raise Canon::ValidationError.new(errors.join("; "), format: :xml)
+          end
+
+          tree
+        rescue Canon::ValidationError
+          raise
+        rescue StandardError => e
+          raise Canon::ValidationError.new(
+            e.message.to_s.lines.first.to_s.strip, format: :xml
+          )
+        end
+
+        # The first element child of a document or element node.
+        def first_element(node)
+          return nil if node.nil?
+
+          node.children.find do |child|
+            child.is_a?(Canon::Xml::Nodes::ElementNode)
+          end
+        end
+
+        # Builds the human-readable unsupported-document message.
+        def unsupported_document_message(root)
+          detail = if root
+                     " (root <#{root.name}> in namespace " \
+                       "#{root.namespace_uri.inspect})"
+                   else
+                     ""
+                   end
+          "Not a UBL 2.1 Invoice/CreditNote or UN/CEFACT CII " \
+            "CrossIndustryInvoice document#{detail}"
+        end
+
+        # Hex digest helper shared by Document and Batch-facing paths.
+        def hexdigest(algorithm, bytes)
+          digest = begin
+            OpenSSL::Digest.new(algorithm.to_s)
+          rescue RuntimeError, ArgumentError, TypeError
+            raise Error, "Unsupported digest algorithm: #{algorithm}"
+          end
+          digest.hexdigest(bytes)
+        end
+      end
+    end
+  end
+end

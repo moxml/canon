@@ -164,6 +164,21 @@ module Canon
                   type: :string,
                   enum: %w[xml html json yaml],
                   desc: "Format type for second file"
+    method_option :profile,
+                  type: :string,
+                  desc: "E-invoicing profile for faceted compare: auto, ubl, " \
+                        "ubl-invoice, ubl-credit-note, cii, facturx"
+    method_option :tolerance,
+                  type: :string,
+                  desc: "Monetary tolerance for --profile compare (e.g. 0.01)"
+    method_option :json,
+                  type: :boolean,
+                  default: false,
+                  desc: "Emit the --profile compare report as JSON"
+    method_option :validator_command,
+                  type: :string,
+                  desc: "External validator command for --profile diff " \
+                        "(XML on stdin)"
     method_option :color,
                   type: :boolean,
                   desc: "Colorize diff output (auto-detected by default)"
@@ -285,7 +300,11 @@ module Canon
                   type: :string,
                   desc: "Write the redline report to FILE instead of stdout (requires --report)"
     def diff(file1, file2)
-      Commands::DiffCommand.new(options).run(file1, file2)
+      if options[:profile]
+        Profiles::Einvoice::Command.new(options).diff(file1, file2)
+      else
+        Commands::DiffCommand.new(options).run(file1, file2)
+      end
     end
 
     desc "explain FILE1 FILE2",
@@ -466,8 +485,27 @@ module Canon
                   type: :boolean,
                   default: false,
                   desc: "Emit the result as JSON (tree mode includes the file manifest)"
+    method_option :profile,
+                  type: :string,
+                  desc: "E-invoicing profile: auto, ubl, ubl-invoice, " \
+                        "ubl-credit-note, cii, facturx"
+    method_option :schematron_result,
+                  type: :string,
+                  desc: "Schematron SVRL result file to ingest with --profile"
+    method_option :xsd_result,
+                  type: :string,
+                  desc: "XSD result file (error text or JSON) to ingest " \
+                        "with --profile"
+    method_option :validator_command,
+                  type: :string,
+                  desc: "External validator command for --profile " \
+                        "(XML on stdin)"
     def digest(file = nil)
-      Commands::DigestCommand.new(options).run(file)
+      if options[:profile]
+        Profiles::Einvoice::Command.new(options).digest(file)
+      else
+        Commands::DigestCommand.new(options).run(file)
+      end
     end
 
     desc "merge",
