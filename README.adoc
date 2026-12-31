@@ -208,6 +208,8 @@ $ canon help
   OOXML/ODF/EPUB canonical digest and semantic part comparison
 * **link:docs/_references/e-invoicing.adoc[E-invoicing profiles (EN 16931 / UBL / CII / Factur-X)]** -
   canonical digests, faceted semantic compare and validation hooks
+* **link:docs/_references/toml-canonical-form.adoc[Canonical TOML form]** -
+  TOML 1.1 canonical form, digest, equivalence, diff and patch
 * **link:docs/features/regenerate-expected[Regenerating expected heredocs]** -
   `CANON_REGENERATE_EXPECTED=true` to rewrite failing `be_*_equivalent_to`
   heredocs in-place from the prettyprinted received value
@@ -273,6 +275,38 @@ valid UTF-8 text strings, tags preserved, and hazard limits of
 `Canon::Cbor::MAX_DEPTH` (128) and `Canon::Cbor::MAX_NODES`
 (1,000,000). See
 link:docs/_references/cbor-canonical-form.adoc[**the canonical CBOR
+form**] for the full specification.
+
+=== Canonical TOML (TOML 1.1)
+
+TOML runs on the `teptris` gem (libteptris, the TOML 1.1 parser), loaded
+lazily; when the gem is not loadable `Canon::Toml.available?` is false
+and engine-backed calls raise `Canon::TomlUnavailableError` naming the
+requirement (the gem is not a gemspec dependency of canon yet — install
+`teptris` alongside canon to use the TOML lane).
+
+[source,ruby]
+----
+input = "b = 2\na = 1\n[t]\ny = 'v'\nx = 0x10\n"
+Canon.toml_canonical_form(input)
+# => "a = 1\nb = 2\n\n[t]\nx = 16\ny = \"v\"\n"
+Canon.toml_equivalent?("a = {b = 1}\n", "[a]\nb = 1\n")  # => true
+Canon.toml_canonical_digest(input)                       # => SHA-256 hex
+Canon.toml_diff("a = 1\n", "a = \"one\"\n").differences.first.path  # => "a"
+----
+
+Surface: `Canon::Toml` (`canonical_form`, `canonical_digest`,
+`equivalent?`, `diff`, `parse`, `format`, `value_text`, the
+`Datetime` value model) and the top-level `Canon.toml_canonical_form`,
+`Canon.toml_canonical_digest`, `Canon.toml_equivalent?` and
+`Canon.toml_diff` wrappers; `Canon::Patch` accepts `format: :toml`.
+Rules: key-sorted tables and arrays of tables, inline tables
+normalized to sections, canonical basic-string escapes, decimal
+integers, ECMAScript shortest floats (`-0.0` normalizes to `0.0`),
+canonical RFC 3339 date-times, one blank line between sections, and
+hazard limits of `Canon::Toml::MAX_DEPTH` (512) and
+`Canon::Toml::MAX_NODES` (1,000,000). See
+link:docs/_references/toml-canonical-form.adoc[**the canonical TOML
 form**] for the full specification.
 
 **RDF (N-Quads)**: W3C RDF Dataset Canonicalization 1.0 (RDFC-1.0) —

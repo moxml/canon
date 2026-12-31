@@ -26,6 +26,7 @@ module Canon
   autoload :Profiles, "canon/profiles"
   autoload :Rdfc, "canon/rdfc"
   autoload :Redline, "canon/redline"
+  autoload :Toml, "canon/toml"
   autoload :Xmldsig, "canon/xmldsig"
 
   SUPPORTED_FORMATS = %i[xml yaml json html html4 html5 string].freeze
@@ -400,6 +401,32 @@ module Canon
   # identical canonical N-Quads forms.
   def self.jsonld_equivalent?(first, second, **options)
     Jsonld.equivalent?(first, second, **options)
+  end
+
+  # The canonical TOML form of a TOML 1.1 document (moxml/canon#444):
+  # key-sorted tables and arrays of tables, canonical scalars,
+  # normalized table/inline-table surface forms. See Canon::Toml for the
+  # rules and hazard limits.
+  def self.toml_canonical_form(content)
+    Toml.canonical_form(content)
+  end
+
+  # The lowercase hex digest of the canonical TOML form of +content+
+  # (SHA-256 by default; any OpenSSL digest name is accepted).
+  def self.toml_canonical_digest(content, algorithm: Canon::Toml::DEFAULT_ALGORITHM)
+    Toml.canonical_digest(content, algorithm: algorithm)
+  end
+
+  # Whether two TOML documents share one canonical form (data-model
+  # equivalence across surface forms).
+  def self.toml_equivalent?(first, second)
+    Toml.equivalent?(first, second)
+  end
+
+  # Structured data-model diff of two TOML documents. See
+  # Canon::Toml::DiffResult and Canon::Toml::Difference.
+  def self.toml_diff(first, second, strict_key_order: false)
+    Toml.diff(first, second, strict_key_order: strict_key_order)
   end
 end
 

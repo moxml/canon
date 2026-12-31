@@ -1,0 +1,195 @@
+= The canonical TOML form
+
+This document specifies canon's deterministic TOML 1.1 canonical form
+and API as shipped by `Canon::Toml` (moxml/canon#444). It is the Ruby
+half of the cross-runtime TOML lane: the canon-rs implementation
+(`src/toml/`) defines the same bytes, error classes and limits.
+Reviewed against the implementation by
+`spec/canon/docs/toml_canonical_form_spec.rb` (the W6.3 review-gate
+pattern), with the canonical vectors carried by
+`spec/canon/toml_spec.rb` and canon-rs `tests/toml.rs`.
+
+== 1. Scope
+
+TOML is a text format, but like CBOR it has no formatter-backed format
+name in `Canon::SUPPORTED_FORMATS`: the surface is the `Canon::Toml`
+module and the top-level wrappers `Canon.toml_canonical_form`,
+`Canon.toml_canonical_digest`, `Canon.toml_equivalent?` and
+`Canon.toml_diff`.
+
+TOML is a genuine canonicalization problem: the same data has many
+surface forms — dotted keys vs `[table]` headers, inline tables vs
+standard tables, literal vs basic strings, integer/float lexical forms,
+array-of-tables headers vs inline tables inside arrays. Input is parsed
+with the TOML 1.1 grammar (the permissive superset: `\e` and `\xNN`
+escapes, optional seconds in times, newlines/comments/trailing commas
+inside inline tables); the canonical form uses only TOML 1.0-compatible
+syntax, so a canonical document is portable to every TOML 1.0 parser.
+
+== 2. Engine
+
+TOML 1.1 parsing runs on the `teptris` gem (libteptris), loaded lazily
+on first use through `Canon::Toml.engine!`. When the gem is not
+loadable (it is not a gemspec dependency of canon), every engine-backed
+call raises `Canon::TomlUnavailableError` naming the requirement, and
+`Canon::Toml.available?` returns false. The source is parsed with
+`Teptris::TOML.load_doc` and the engine's canonical emission
+(`Teptris::TOML.dump_doc`) is read back into the value tree by
+`Canon::Toml::Reader`: the binding's Ruby object graph is lossy for
+local times (they materialize as Strings, rounded to milliseconds, and
+cannot be told apart from string values) and its `datetime_policy:
+:string` view drops fractional seconds, while the emitted text carries
+every TOML type exactly. Canonical emission, comparison and the digest
+are canon's own (`Canon::Toml::Emitter`), shared byte-for-byte with
+canon-rs.
+
+== 3. Canonical form rules
+
+* *Key order*: every table's keys sort in Unicode code point order
+  (UTF-8 byte order), at every level. Comments and source order are
+  discarded.
+* *Tables and arrays of tables*: a table-valued member is a
+  `[dotted.path]` section (an empty table included); a non-empty array
+  whose every element is a table is an `[[array-of-tables]]` section
+  (elements in array order); every other member is a `key = value` line.
+  Tables inside arrays and inline tables are written inline
+  (`{k = v}`, keys sorted; `{}` when empty). Inline tables at member
+  position normalize to sections, and arrays of inline tables normalize
+  to `[[array-of-tables]]`.
+* *Layout*: sections are separated by one blank line; `key = value`
+  uses single spaces around `=`; elements and entries are separated by
+  `, `; the document ends with exactly one newline; the empty document
+  (including a comments-only document) is the empty string. The empty
+  array is `[]`.
+* *Keys*: bare when they match `[A-Za-z0-9_-]+`, otherwise basic
+  strings with the canonical escapes.
+* *Strings*: always basic strings (`"..."`), single line. Canonical
+  escapes: `\b` U+0008, `\t` U+0009, `\n` U+000A, `\f` U+000C, `\r`
+  U+000D, `\"` and `\\`; any other C0 control and U+007F as uppercase
+  `\uXXXX`; every other code point (including U+0080..U+009F and
+  non-ASCII) is literal UTF-8. Literal strings, multi-line strings and
+  the TOML 1.1 `\e` / `\xNN` escapes normalize to this form.
+* *Integers*: decimal, no `+`, no underscores, no leading zeros; hex,
+  octal and binary inputs normalize to decimal; `-0` normalizes to `0`.
+* *Floats*: `nan` for every NaN, `inf` / `-inf` for the infinities.
+  Finite values use the ECMAScript `Number::toString` spelling (the
+  RFC 8785 JCS rule canon already ships for JSON), with `.0` appended
+  when the spelling contains neither a fraction nor an exponent; `-0.0`
+  normalizes to `0.0`. Examples: `1.0`, `300000.0` (from `3e5`),
+  `1e+300`, `1e-7`, `2.5e-10`, `1e+21`.
+* *Booleans*: `true` / `false`.
+* *Date-times* (RFC 3339 shapes, TOML 1.1 Section "Date and time"):
+  offset date-time `YYYY-MM-DDTHH:MM:SS` with optional fractional
+  seconds and offset `Z` for a zero offset or `+HH:MM` / `-HH:MM`;
+  local date-time `YYYY-MM-DDTHH:MM:SS`; local date `YYYY-MM-DD`;
+  local time `HH:MM:SS`. Uppercase `T` and `Z`, always-present seconds
+  (`07:32` normalizes to `07:32:00`), fractional seconds trimmed of
+  trailing zeros and omitted when zero (`.500` normalizes to `.5`,
+  at most 9 nanosecond digits).
+* *Hazard limits*: nesting deeper than `Canon::Toml::MAX_DEPTH` (512,
+  the engine's parse-depth limit) and documents with more than
+  `Canon::Toml::MAX_NODES` (1,000,000) values are refused with
+  `Canon::SizeLimitExceededError` whose `limit_type` is `:toml_depth`
+  or `:toml_nodes`.
+
+== 4. Entry points
+
+`Canon::Toml.canonical_form(source)` parses a TOML document and
+returns its canonical form. `Canon::Toml.canonical_digest(source,
+algorithm: "sha256")` returns the lowercase hex digest of the
+canonical form; the default is `Canon::Toml::DEFAULT_ALGORITHM`
+(`"sha256"`), and any OpenSSL digest name is accepted.
+
+`Canon::Toml.equivalent?(first, second)` is true when the two documents
+share one canonical form. `Canon::Toml.diff(first, second,
+strict_key_order: false)` returns a structured
+`Canon::Toml::DiffResult`. `Canon::Toml.parse(source)` returns the
+value tree (Hash tables in document order, Arrays, Strings, Integers,
+Floats, true/false, and `Canon::Toml::Datetime` values);
+`Canon::Toml.format(tree)` emits canonical TOML from such a tree and
+`Canon::Toml.value_text(value)` is the canonical spelling of one value
+(tables and arrays inline, sorted keys) — the equality key the patch
+lane shares with this module.
+
+The top-level wrappers mirror the canon-rs crate-root exports:
+`Canon.toml_canonical_form(content)`,
+`Canon.toml_canonical_digest(content, algorithm: "sha256")`,
+`Canon.toml_equivalent?(first, second)` and
+`Canon.toml_diff(first, second, strict_key_order: false)`.
+
+[source,ruby]
+----
+input = "b = 2\na = 1\n[t]\ny = 'v'\nx = 0x10\n"
+Canon.toml_canonical_form(input)
+# => "a = 1\nb = 2\n\n[t]\nx = 16\ny = \"v\"\n"
+Canon.toml_equivalent?("a = {b = 1}\n", "[a]\nb = 1\n")  # => true
+Canon.toml_canonical_digest(input)                       # => 64 hex digits
+Canon.toml_diff("a = 1\n", "a = \"one\"\n").differences.first.path  # => "a"
+----
+
+The patch lane accepts `format: :toml` (`Canon::Patch.generate`,
+`apply`, `merge_patch`, `generate` with `merge_patch`) over the same
+data model: tables are addressed as RFC 6901 objects with string keys,
+arrays as sequences. A TOML date-time cannot be carried inside an RFC
+6902 operation (operations are JSON documents, where a date-time would
+degrade to a plain string), so a patch generation that would have to
+emit one raises `Canon::PatchUnrepresentableError`; untouched
+date-times survive a patch unchanged. TOML has no null value, so a
+patch that would introduce `null` is refused with the same error.
+
+== 5. Data model
+
+`Canon::Toml.parse` returns Hash tables (String keys in document
+order; the canonical emitter sorts the keys), Arrays, Strings,
+Integers, Floats, true/false, and `Canon::Toml::Datetime` values.
+`Canon::Toml::Datetime` is an immutable value object with `kind`
+(`:offset`, `:local`, `:date` or `:time`), `year`, `month`, `day`,
+`hour`, `minute`, `second`, `nanosecond` and `offset_seconds`
+(`:offset` only; 0 otherwise); equality is structural and `to_s` is the
+canonical spelling (`1979-05-27T07:32:00.5+05:30`, `1979-05-27`,
+`07:32:00.5`). `Canon::Toml::Reader.parse` reads the engine's canonical
+TOML emission into this tree and `Canon::Toml::Emitter` writes it.
+
+== 6. Equivalence and diff
+
+Equivalence and diff are defined over the data model: tables compare
+key-order-insensitively with exact String keys, arrays compare
+positionally, integers and floats are different types (`1` and `1.0`
+are not equivalent), all NaNs are equal, `-0.0` equals `0.0`, and
+date-times compare by kind and fields — `1979-05-27T07:32:00Z` equals
+`1979-05-27T07:32:00+00:00`, while an instant written in two different
+offsets (`+05:30` vs `Z`) is two different values, and a local date, a
+local date-time and a local time are three different types. The default
+profile ignores table key order; `strict_key_order: true` (the
+`:strict` comparison profile in canon-rs) makes key order significant
+at every level.
+
+`Canon::Toml::DiffResult#equivalent?` is true exactly when there are no
+differences (`#differences` is empty). Each `Canon::Toml::Difference`
+carries `path`, `kind`, `message`, `value_a` and `value_b` (the
+canonical TOML spelling of the value on each side, when present). The
+kinds are the generic canon diff codes: `:missing_hash_key` (present
+only in one document), `:unequal_hash_key_order` (strict key order),
+`:unequal_array_lengths`, `:unequal_types` and `:unequal_primitives`.
+Paths are `""` at the root, `outer.inner` for a nested key, `items[1]`
+for an array element and `(key order)` (or `path.(key order)`) for a
+key-order difference.
+
+== 7. Errors
+
+`Canon::TomlError` is the base class: `Canon::TomlParseError` for
+malformed TOML (the teptris diagnostic with its 1-based `line` and
+`column`, formatted as `... (line N, column M)`), and
+`Canon::TomlUnavailableError` when the teptris gem is not loadable. The
+hazard limits raise `Canon::SizeLimitExceededError` rather than
+`Canon::TomlError`.
+
+== 8. Idempotence and vectors
+
+`Canon::Toml.canonical_form(Canon::Toml.canonical_form(x))` equals
+`Canon::Toml.canonical_form(x)` for every valid TOML document: the
+canonical output is itself valid TOML 1.0 that parses back to the same
+data model. The canonical vectors are shared with canon-rs
+`tests/toml.rs` and pinned in the shared conformance corpus
+(`toml_canonical` in canon-rs `tests/fixtures/conformance.json`,
+re-derived by `scripts/cross_runtime_identity.rb`).
