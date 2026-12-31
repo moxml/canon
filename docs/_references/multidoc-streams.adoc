@@ -1,0 +1,223 @@
+= Multi-document streams: YAML multi-document and JSON Lines
+
+This document specifies canon's multi-document stream canonicalization
+as shipped by `Canon::Multidoc` (moxml/canon#447, the Ruby half of
+moxml/canon-rs#42). Reviewed against the implementation by
+`spec/canon/docs/multidoc_streams_spec.rb` (the W6.3 review-gate
+pattern); the cross-runtime identity rows are pinned by
+`spec/canon/multidoc_spec.rb`.
+
+== 1. Scope
+
+Neither stream is a new format: every document (or record) is
+canonicalized by the existing single-document canonicalizer, and the
+stream canonical form is the deterministic framing of those canonical
+documents.
+
+* *YAML multi-document streams* (`---`-separated) —
+  `Canon::Multidoc::Yaml`. Each document is canonicalized by the
+  single-document YAML canonicalizer
+  (`Canon::Formatters::YamlFormatter`: the `[class, to_s]` key sort and
+  the engine's canonical dump bytes).
+* *JSON Lines / NDJSON* — `Canon::Multidoc::Jsonl`. Each line is one
+  RFC 8259 JSON text canonicalized with RFC 8785 JCS
+  (`Canon::Json::JCS`; see the JCS canonical profile document).
+
+The canonical stream rules below are the canon-rs parity contract
+(`canon_rs::multidoc`): the same inputs canonicalize and hash to the
+same bytes in both runtimes.
+
+== 2. YAML multi-document streams
+
+=== 2.1 Document boundaries
+
+Document boundaries follow the engine's stream parser (Ruby
+`Psych.parse_stream`; `Canon::YamlParsing.safe_load_stream`):
+
+* A *document-less* stream — empty, whitespace-only, or comments only
+  — yields *zero* documents and the empty canonical stream (`""`).
+* A *bare* `---` (or a `...`-terminated empty document) is one *null*
+  document, canonicalized as `--- \n`.
+* A *trailing* `---` opens one more null document (`a: 1\n---\n` has
+  two documents).
+* Document-end markers (`...`) are input syntax only and never appear
+  in the canonical stream.
+* Input line endings normalize to LF before parsing: `\r\n` and lone
+  `\r` both canonicalize identically to `\n`.
+
+A top-level null document canonicalizes to `--- \n` on every engine:
+the Psych emitter's `YAML.dump(nil)` writes a bare `---\n`, so
+`Canon::YamlParsing.dump` pins the yeptris emitter's `--- \n` bytes
+(the streaming YAML writer and the canon-rs YAML emitter emit the same
+bytes).
+
+=== 2.2 Canonical stream, digests and equivalence
+
+`Canon::Multidoc::Yaml.canonical_form(input, max_documents:)` returns
+the concatenation of every document's single-document canonical form
+(each already starts with `---` and ends with `\n`):
+
+* zero documents -> `""`;
+* one document -> byte-identical to `Canon.format_yaml(input)`;
+* idempotent: `canonical_form(canonical_form(x)) == canonical_form(x)`.
+
+`Canon::Multidoc::Yaml.canonical_digest(input, algorithm:, max_documents:)`
+is the lowercase hex digest (SHA-256 by default — `DEFAULT_ALGORITHM`
+is `"sha256"`; any OpenSSL digest name is accepted) of the canonical
+stream bytes.
+
+`Canon::Multidoc::Yaml.digests(input, algorithm:, max_documents:)`
+returns the per-document hex digests of each canonical form, in stream
+order. For a one-document stream the single element equals
+`canonical_digest` (and `Canon.digest_yaml(input)`).
+
+`Canon::Multidoc::Yaml.equivalent?(first, second, max_documents:)` is
+document-count-aware: true when both streams have the same number of
+documents and each corresponding document has the same canonical form.
+A trailing separator adds a document, and a two-document stream is
+never equivalent to a one-document stream even when the concatenated
+texts match.
+
+Malformed YAML in any document (the first or a later one) raises
+`Canon::ValidationError` with `format: :yaml` and the engine's
+line/column; input that is not valid UTF-8 raises the same error.
+
+== 3. JSON Lines (NDJSON)
+
+=== 3.1 Record framing
+
+`Canon::Multidoc::Jsonl` reads one RFC 8259 JSON record per line:
+
+* Lines are separated by `\n`. A `\r\n` line ending is accepted and
+  normalized to `\n` (a final record without a newline may still carry
+  the CRLF `\r`).
+* A trailing `\n` terminates the last record; it does not open an empty
+  record. Two newlines after a valid record leave a blank second
+  record, which is refused.
+* Blank and whitespace-only lines are not JSON records and are refused.
+* A malformed record, a blank line, an invalid UTF-8 record, a JCS
+  duplicate object key or an out-of-range number raises
+  `Canon::JsonlParseError` carrying the 1-based `line` of the failing
+  record and the underlying `reason`; its message is
+  `JSON Lines parse error on line N: reason`.
+
+=== 3.2 Canonical stream, digest and sorted-set mode
+
+`Canon::Multidoc::Jsonl.canonical_form(input, sorted:, max_records:)`
+returns one canonical JCS record per line, each terminated with `\n`
+(`""` for zero records).
+
+`Canon::Multidoc::Jsonl.canonical_digest(input, sorted:, algorithm:, max_records:)`
+is the lowercase hex digest of the canonical records joined by `\n`
+*without* the final terminator. This hash rule makes:
+
+* a one-record stream's digest equal the SHA-256 of the record's
+  single-document JCS form (`Canon::Json::JCS.canonicalize(record)`;
+  in canon-rs this is `canonical_digest(Format::Json, record)`). Note
+  that `Canon.digest_json` hashes `Canon.format_json`'s pretty-printed
+  sorted form, which is not JCS;
+* the digest independent of whether the input ends with a newline;
+* zero records hash the empty input.
+
+`Canon::Multidoc::Jsonl.digests(input, sorted:, algorithm:, max_records:)`
+returns the per-record hex digests of each canonical record (no line
+terminator), in canonical order; each element equals the SHA-256 of
+the record's JCS form.
+
+`Canon::Multidoc::Jsonl.equivalent?(first, second, sorted:, max_records:)`
+compares the canonical record vectors. Order-sensitive by default.
+
+`sorted: true` selects the sorted-set dataset mode: canonical records
+are sorted bytewise before emission, hashing and comparison, so two
+streams with the same records in a different order are equivalent. It
+is a sorted *multiset*: duplicate records are preserved (two copies of
+a record sort next to each other and hash twice). Sorted order is
+bytewise, so `10` sorts before `2`, and `"b"` (leading `0x22`) sorts
+before `1` (leading `0x31`).
+
+=== 3.3 Streaming lanes
+
+`Canon::Multidoc::Jsonl.canonicalize_io(io, out, sorted:, chunk:, max_records:, max_record_bytes:)`
+writes the canonical form of the stream read from `io` to `out` (any
+object accepting `<<` with a String: an IO, a StringIO, or a String)
+and returns `out`. `Canon::Multidoc::Jsonl.digest_io(io, sorted:,
+algorithm:, chunk:, max_records:, max_record_bytes:)` returns the
+canonical digest. `chunk:` is the bytes read per io read
+(`DEFAULT_CHUNK_SIZE` is `65_536`).
+
+Order-sensitive mode reads one record at a time: memory is bounded by
+the longest record plus one chunk. Sorted-set mode buffers all
+canonical records to sort them. Both lanes produce the same bytes and
+digest as the in-memory methods at every chunk size.
+
+== 4. Entry points
+
+Module face:
+
+* `Canon::Multidoc::Yaml` — `canonical_form`, `canonical_digest`,
+  `digests`, `equivalent?`
+* `Canon::Multidoc::Jsonl` — `canonical_form`, `canonical_digest`,
+  `digests`, `equivalent?`, `canonicalize_io`, `digest_io`
+
+Top-level wrappers (plain singleton methods, Ractor-safe; the `?`
+spelling matches `Canon.cbor_equivalent?` / `Canon.rdfc_equivalent?`):
+
+* `Canon.yaml_multidoc_canonical_form`
+* `Canon.yaml_multidoc_canonical_digest`
+* `Canon.yaml_multidoc_digests`
+* `Canon.yaml_multidoc_equivalent?`
+* `Canon.jsonl_canonical_form`
+* `Canon.jsonl_canonical_digest`
+* `Canon.jsonl_digests`
+* `Canon.jsonl_equivalent?`
+* `Canon.jsonl_canonicalize_io`
+* `Canon.jsonl_digest_io`
+
+The canon-rs `_with` variants (`jsonl_canonical_form_with`,
+`jsonl_digest_io_with`, ...) collapse into the Ruby keyword arguments
+`sorted:`, `max_records:` and `max_record_bytes:`.
+
+== 5. Hazard limits
+
+* `Canon::Multidoc::MAX_DOCUMENTS` — `1_000_000` documents in one YAML
+  stream; past it, `Canon::SizeLimitExceededError` with
+  `limit_type: :multidoc_documents`.
+* `Canon::Multidoc::MAX_RECORDS` — `1_000_000` records in one JSON Lines
+  stream; past it, `SizeLimitExceededError` with `limit_type:
+  :jsonl_lines`.
+* `Canon::Multidoc::MAX_RECORD_BYTES` — `67_108_864` bytes (64 MiB) for
+  one streamed JSON Lines record; past it, `SizeLimitExceededError`
+  with `limit_type: :jsonl_record_bytes`.
+
+The YAML and in-memory JSON Lines methods accept `max_documents:` /
+`max_records:` overrides; the streaming JSON Lines methods accept
+`max_records:` and `max_record_bytes:`.
+
+== 6. Cross-runtime identity
+
+The pinned hex digests below are the canon-rs `tests/multidoc.rs`
+vectors:
+
+[cols="2,4"]
+|===
+| Lane | Digest
+
+| YAML `a: 1\n---\nb: 2\n---\nc: 3\n`
+| `be89d6fb674c436c99709f4506c84f2700b184723021c60038ff1425381ff350`
+
+| YAML `a: 1\n---\nb: 2\n` (first document)
+| `5a8370e6ce53158c1b87c4faa088fa4c16227221b38002dd0207123bf58748c6`
+
+| JSON Lines `{"b":1,"a":2}\n[3, 2]\n"x"\n`
+| `2100a5fed506dc7ed1a88b51b5c45f67041668e004ba0434f8c384f6227430af`
+
+| JSON Lines `{"a":1}\n{"a":2}`
+| `35a4bed300476fba01ebdfc26d809fe0945ce1d3a67f242fa1ec327e727b8279`
+
+| JSON Lines `1\n2\n3` (order-sensitive and sorted-set)
+| `ad53e8806d17c82d38902738d1d47d96bddaade27513466322efa0f793149dd0`
+|===
+
+The YAML digests hold on both canon YAML engines (yeptris and Psych);
+the JSON Lines digests are engine-independent (JCS on yeptris' strict
+JSON surface).

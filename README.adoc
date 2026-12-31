@@ -22,6 +22,9 @@ Key features:
   UN/CEFACT CII (and Factur-X XML) canonical form and digest, line-ID keyed
   faceted comparison with monetary tolerance, and Schematron/XSD validation
   hooks
+* **Multi-document streams**: YAML multi-document (`---`-separated) and JSON
+  Lines / NDJSON canonical form, SHA-256 digest (with per-document digests
+  and a sorted-set JSON Lines mode) and document-count-aware equivalence
 * **Semantic comparison**: Compare meaning, not formatting — attributes by
   expanded name (namespace URI + local name), prefixes never affect results
 * **Multiple interfaces**: Ruby API, CLI, RSpec matchers
@@ -210,6 +213,8 @@ $ canon help
   canonical digests, faceted semantic compare and validation hooks
 * **link:docs/_references/toml-canonical-form.adoc[Canonical TOML form]** -
   TOML 1.1 canonical form, digest, equivalence, diff and patch
+* **link:docs/_references/multidoc-streams.adoc[Multi-document streams]** -
+  YAML multi-document and JSON Lines canonical form and digest
 * **link:docs/features/regenerate-expected[Regenerating expected heredocs]** -
   `CANON_REGENERATE_EXPECTED=true` to rewrite failing `be_*_equivalent_to`
   heredocs in-place from the prettyprinted received value
@@ -431,6 +436,41 @@ without inventing encoding rules: `Canon::Jsonld::SPEC_STATUS`,
 `cbor_ld_decode` / `cbor_ld_encode` hooks. See
 link:docs/_references/jsonld-and-cborld.adoc[**JSON-LD expansion and
 CBOR-LD 1.0 readiness**] for the full specification.
+=== Multi-document streams (YAML multi-document and JSON Lines)
+
+YAML files often hold multiple `---`-separated documents and JSON Lines /
+NDJSON is standard for logs, datasets and streaming exports. Every document
+(or record) is canonicalized by its existing single-document canonicalizer
+(key-sorted YAML; RFC 8785 JCS), and the stream canonical form is the
+deterministic framing of those canonical documents:
+
+[source,ruby]
+----
+Canon.yaml_multidoc_canonical_form("a: 1\n---\nb: 2\n")
+# => "---\na: 1\n---\nb: 2\n"
+Canon.yaml_multidoc_canonical_digest("a: 1\n---\nb: 2\n")       # => SHA-256 hex of the canonical stream
+Canon.yaml_multidoc_digests("a: 1\n---\nb: 2\n")                # => one digest per document
+Canon.yaml_multidoc_equivalent?("a: 1\n", "a: 1\n---\n")        # => false (document-count-aware)
+
+Canon.jsonl_canonical_form("{\"b\":1,\"a\":2}\n[3, 2]\n")
+# => "{\"a\":2,\"b\":1}\n[3,2]\n"
+Canon.jsonl_canonical_digest("1\n2\n3")                         # => SHA-256 of records joined by "\n"
+Canon.jsonl_canonical_form("2\n1\n2\n", sorted: true)           # => "1\n2\n2\n" (sorted multiset)
+Canon.jsonl_digest_io(io)                                       # streaming, bounded by the longest record
+----
+
+Surface: `Canon::Multidoc::Yaml` (`canonical_form`, `canonical_digest`,
+`digests`, `equivalent?`) and `Canon::Multidoc::Jsonl` (the same four plus
+`canonicalize_io` / `digest_io`), with the top-level
+`Canon.yaml_multidoc_*` and `Canon.jsonl_*` wrappers. A one-document YAML
+stream matches `Canon.format_yaml` / `Canon.digest_yaml`; a one-record JSON
+Lines digest equals the SHA-256 of the record's JCS form and is independent
+of a trailing newline; malformed YAML raises `Canon::ValidationError`,
+malformed JSON Lines raises `Canon::JsonlParseError` carrying the 1-based
+line; hazard limits `Canon::Multidoc::MAX_DOCUMENTS` (1,000,000),
+`MAX_RECORDS` (1,000,000) and `MAX_RECORD_BYTES` (64 MiB). See
+link:docs/_references/multidoc-streams.adoc[**multi-document streams**] for
+the full specification.
 
 === Benchmarks
 

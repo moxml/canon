@@ -24,14 +24,26 @@ module Canon
 
         Canon::YamlParsing.safe_load(input, aliases: true)
       rescue Psych::SyntaxError => e
-        location = extract_location(e)
+        raise validation_error(e, input: input)
+      end
 
-        raise Canon::ValidationError.new(
-          clean_error_message(e.message),
+      # Build the ValidationError for an engine syntax error. Shared by
+      # {validate!} and the multi-document stream lane
+      # ({Canon::Multidoc::Yaml}), whose stream parser raises the same
+      # engine error.
+      #
+      # @param error [Psych::SyntaxError] The engine syntax error
+      # @param input [String, nil] The validated input, for context
+      # @return [Canon::ValidationError]
+      def self.validation_error(error, input: nil)
+        location = extract_location(error)
+
+        Canon::ValidationError.new(
+          clean_error_message(error.message),
           format: :yaml,
           line: location[:line],
           column: location[:column],
-          details: extract_context(input, e),
+          details: input ? extract_context(input, error) : nil,
         )
       end
 
@@ -40,8 +52,13 @@ module Canon
       # @param message [String] The raw error message
       # @return [String] Cleaned error message
       def self.clean_error_message(message)
-        # Remove file path and keep main message
+        # Remove the file path, keep the main message, and drop the
+        # engine-appended " at line N column M" tail: the position is
+        # carried by the error's line/column fields (yeptris errors
+        # normalized through Psych::SyntaxError carry a second zero
+        # position suffix on top of their own).
         message.gsub(/\(<unknown>\):\s*/, "").split("\n").first.strip
+          .sub(/(?:\s+at line \d+[, ]+column \d+)+\z/, "")
       end
 
       # Extract context around the error
