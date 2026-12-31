@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Canon redline report</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --fg: #1f2328;
+  --muted: #59636e;
+  --border: #d1d9e0;
+  --surface: #f6f8fa;
+  --ins-bg: #ccffd8;
+  --ins-fg: #116329;
+  --ins-soft: #e6ffec;
+  --del-bg: #ffd7d5;
+  --del-fg: #82071e;
+  --del-soft: #ffebe9;
+  --accent: #0969da;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --fg: #e6edf3;
+    --muted: #8b949e;
+    --border: #30363d;
+    --surface: #161b22;
+    --ins-bg: #1a7f37;
+    --ins-fg: #dafbe1;
+    --ins-soft: #12261e;
+    --del-bg: #b62324;
+    --del-fg: #ffebe9;
+    --del-soft: #2d1214;
+    --accent: #58a6ff;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--sans); line-height: 1.5; }
+.canon-redline { max-width: 1200px; margin: 0 auto; padding: 24px; }
+.report-header { border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 24px; }
+.report-header h1 { font-size: 1.5rem; margin: 0 0 8px; }
+.summary { font-size: 1rem; margin: 0 0 12px; color: var(--muted); }
+.summary[data-equivalent="true"] { color: var(--ins-fg); }
+.stats { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 12px; }
+.stat { border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px; background: var(--surface); min-width: 96px; }
+.stat dt { font-size: 0.75rem; color: var(--muted); margin: 0; text-transform: uppercase; letter-spacing: 0.04em; }
+.stat dd { font-size: 1.25rem; font-weight: 600; margin: 0; }
+.meta, .dimensions { font-size: 0.875rem; color: var(--muted); margin: 0 0 8px; }
+.dimension { display: inline-block; margin-right: 8px; }
+.dimension-count { color: var(--muted); }
+.normative-toggle { display: inline-block; margin-top: 4px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-size: 0.875rem; user-select: none; }
+.canon-normative-checkbox, .canon-view-radio { position: absolute; opacity: 0; pointer-events: none; }
+#canon-normative-only:checked ~ .canon-redline .entry:not(.is-normative) { display: none; }
+.canon-redline h2 { font-size: 1.125rem; margin: 24px 0 8px; }
+.entry-list { list-style: none; margin: 0; padding: 0; }
+.entry { border: 1px solid var(--border); border-radius: 6px; padding: 12px; margin-bottom: 12px; background: var(--surface); }
+.entry-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
+.path { font-family: var(--mono); font-size: 0.8125rem; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; word-break: break-all; }
+.badge { font-size: 0.6875rem; padding: 1px 6px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--muted); }
+.badge-normative { color: var(--del-fg); border-color: var(--del-bg); }
+.badge-informative, .badge-formatting { color: var(--accent); border-color: var(--accent); }
+.reason { font-size: 0.875rem; color: var(--muted); margin: 0 0 8px; }
+.redline-text, .unified td.code pre, .side-by-side td pre { font-family: var(--mono); font-size: 0.8125rem; margin: 0; white-space: pre-wrap; word-break: break-word; }
+.redline-text { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 8px; overflow-x: auto; }
+del { background: var(--del-bg); color: var(--del-fg); text-decoration: line-through; border-radius: 2px; }
+ins { background: var(--ins-bg); color: var(--ins-fg); text-decoration: underline; border-radius: 2px; }
+.unified { width: 100%; border-collapse: collapse; table-layout: fixed; font-family: var(--mono); font-size: 0.8125rem; border: 1px solid var(--border); }
+.unified td { padding: 1px 6px; vertical-align: top; }
+.unified td.ln { width: 3.5em; color: var(--muted); text-align: right; user-select: none; }
+.unified td.mark { width: 1.5em; text-align: center; user-select: none; color: var(--muted); }
+.unified td.code { width: auto; }
+.unified tr.row-delete td { background: var(--del-soft); }
+.unified tr.row-insert td { background: var(--ins-soft); }
+.side-by-side { width: 100%; border-collapse: collapse; table-layout: fixed; border: 1px solid var(--border); font-family: var(--mono); font-size: 0.8125rem; }
+.side-by-side th, .side-by-side td { width: 50%; padding: 2px 8px; vertical-align: top; text-align: left; border-bottom: 1px solid var(--border); }
+.side-by-side th { background: var(--surface); font-family: var(--sans); font-size: 0.8125rem; }
+.side-by-side td.old { border-right: 1px solid var(--border); }
+.side-by-side td.empty { background: var(--surface); }
+.side-by-side tr.row-delete td.old { background: var(--del-soft); }
+.side-by-side tr.row-insert td.new { background: var(--ins-soft); }
+.side-by-side tr.row-change td.old { background: var(--del-soft); }
+.side-by-side tr.row-change td.new { background: var(--ins-soft); }
+.side-by-side .ln { display: inline-block; min-width: 2.5em; color: var(--muted); user-select: none; }
+.view-switch { display: flex; gap: 8px; margin-bottom: 12px; }
+.view-switch label { cursor: pointer; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.875rem; }
+.view-toggle .view-unified, .view-toggle .view-side-by-side { display: none; }
+.view-toggle #canon-view-unified:checked ~ .view-unified { display: block; }
+.view-toggle #canon-view-side-by-side:checked ~ .view-side-by-side { display: block; }
+.no-entries { color: var(--muted); font-size: 0.875rem; }
+</style>
+</head>
+<body>
+<input class="canon-normative-checkbox" type="checkbox" id="canon-normative-only" aria-label="Show normative changes only">
+<main class="canon-redline" data-format="xml" data-algorithm="dom" data-view="side_by_side" data-equivalent="false">
+<header class="report-header">
+<h1>Canon redline report</h1>
+<p class="summary" data-equivalent="false">Not equivalent &middot; 3 changes shown</p>
+<dl class="stats">
+  <div class="stat stat-changes"><dt>Changes</dt><dd>3</dd></div>
+  <div class="stat stat-normative"><dt>Normative</dt><dd>3</dd></div>
+  <div class="stat stat-informative"><dt>Informative</dt><dd>0</dd></div>
+  <div class="stat stat-formatting"><dt>Formatting</dt><dd>0</dd></div>
+</dl>
+<p class="meta"><span class="meta-format">Format: <strong>XML</strong></span> &middot; <span class="meta-algorithm">Algorithm: <strong>dom</strong></span> &middot; <span class="meta-show-diffs">Showing: <strong>all</strong></span></p>
+<p class="dimensions"><span class="dimensions-label">Dimensions:</span> <span class="dimension" data-dimension="attribute_values">attribute_values <span class="dimension-count">(1)</span></span> <span class="dimension" data-dimension="element_structure">element_structure <span class="dimension-count">(1)</span></span> <span class="dimension" data-dimension="text_content">text_content <span class="dimension-count">(1)</span></span></p>
+<label class="normative-toggle" for="canon-normative-only">Normative only</label>
+</header>
+<section class="changes" aria-labelledby="changes-heading">
+<h2 id="changes-heading">Changes</h2>
+<ol class="entry-list">
+  <li class="entry is-update is-normative" data-path="/#document[0]/document[0]/para[0]" data-kind="update" data-source="diff_node" data-dimension="attribute_values" data-key="para">
+    <div class="entry-header"><code class="path">/#document[0]/document[0]/para[0]</code> <span class="badge badge-kind">update</span> <span class="badge badge-normative">normative</span> <span class="badge badge-dimension">attribute_values</span> <span class="badge badge-key">key: para</span></div>
+    <p class="reason">Attributes differ (Changed: status=&quot;draft&quot; → &quot;final&quot;)</p>
+    <pre class="redline-text">&lt;para status=&quot;<del>draft</del><ins>final</ins>&quot;&gt;The quick brown fox <del>jumps</del><ins>leaps</ins> over the lazy dog.&lt;/para&gt;</pre>
+  </li>
+  <li class="entry is-update is-normative" data-path="/#document[0]/document[0]/para[0]/para/text()[0]" data-kind="update" data-source="diff_node" data-dimension="text_content" data-key="para">
+    <div class="entry-header"><code class="path">/#document[0]/document[0]/para[0]/para/text()[0]</code> <span class="badge badge-kind">update</span> <span class="badge badge-normative">normative</span> <span class="badge badge-dimension">text_content</span> <span class="badge badge-key">key: para</span></div>
+    <p class="reason">Text: &quot;The░quick░brown░fox░jumps░over░the░lazy░dog.&quot; vs &quot;The░quick░brown░fox░leaps░over░the░lazy░dog.&quot;</p>
+    <pre class="redline-text">The quick brown fox <del>jumps</del><ins>leaps</ins> over the lazy dog.</pre>
+  </li>
+  <li class="entry is-delete is-normative" data-path="/#document[0]/document[0]/obsolete[0]" data-kind="delete" data-source="diff_node" data-dimension="element_structure" data-key="obsolete">
+    <div class="entry-header"><code class="path">/#document[0]/document[0]/obsolete[0]</code> <span class="badge badge-kind">delete</span> <span class="badge badge-normative">normative</span> <span class="badge badge-dimension">element_structure</span> <span class="badge badge-key">key: obsolete</span></div>
+    <p class="reason">element structure mismatch (children differ)</p>
+    <pre class="redline-text"><del>&lt;obsolete&gt;Remove me&lt;/obsolete&gt;</del></pre>
+  </li>
+</ol>
+</section>
+<section class="document-diff" aria-labelledby="document-heading">
+<h2 id="document-heading">Document redline</h2>
+<div class="views"><div class="view-side-by-side">
+<table class="side-by-side">
+<thead><tr><th scope="col" class="col-old">Before</th><th scope="col" class="col-new">After</th></tr></thead>
+<tbody>
+  <tr class="row row-equal"><td class="old"><span class="ln">1</span><pre>&lt;document&gt;</pre></td><td class="new"><span class="ln">1</span><pre>&lt;document&gt;</pre></td></tr>
+  <tr class="row row-equal"><td class="old"><span class="ln">2</span><pre>  &lt;title&gt;Canon redline&lt;/title&gt;</pre></td><td class="new"><span class="ln">2</span><pre>  &lt;title&gt;Canon redline&lt;/title&gt;</pre></td></tr>
+  <tr class="row row-change"><td class="old"><span class="ln">3</span><pre>  &lt;para status=&quot;<del>draft</del>&quot;&gt;The quick brown fox <del>jumps</del> over the lazy dog.&lt;/para&gt;</pre></td><td class="new"><span class="ln">3</span><pre>  &lt;para status=&quot;<ins>final</ins>&quot;&gt;The quick brown fox <ins>leaps</ins> over the lazy dog.&lt;/para&gt;</pre></td></tr>
+  <tr class="row row-delete"><td class="old"><span class="ln">4</span><pre><del>  &lt;obsolete&gt;Remove me&lt;/obsolete&gt;</del></pre></td><td class="new empty"></td></tr>
+  <tr class="row row-equal"><td class="old"><span class="ln">5</span><pre>&lt;/document&gt;</pre></td><td class="new"><span class="ln">4</span><pre>&lt;/document&gt;</pre></td></tr>
+</tbody>
+</table>
+</div></div>
+</section>
+</main>
+</body>
+</html>

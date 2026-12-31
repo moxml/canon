@@ -50,6 +50,7 @@ Start with link:understanding/architecture[Architecture] to understand Canon's d
 * link:getting-started/quick-start/#quick-examples[Quick Start: Comparing]
 * link:interfaces/ruby-api/#comparison[Ruby API: Comparison]
 * link:interfaces/cli/#diff-command[CLI: diff command]
+* link:features/diff-formatting/redline-report[Redline HTML report] - Word-level marks and side-by-side HTML
 
 **Patch a document**::
 * link:features/patch/[Patch formats] - RFC 6902, RFC 7396, RFC 5261

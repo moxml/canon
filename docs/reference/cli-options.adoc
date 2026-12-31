@@ -218,6 +218,26 @@ Controls how differences are displayed.
 |Filter displayed differences: `all` (default), `normative`, `informative`
 |===
 
+=== Redline report options
+
+[cols="2,3"]
+|===
+|Option |Description
+
+|`--report FORMAT`
+|Emit a self-contained HTML redline report instead of the terminal diff: `redline` or `html`
+
+|`--side-by-side`
+|Render the redline report document view side-by-side instead of unified
+
+|`--output FILE`, `-o FILE`
+|Write the redline report to FILE instead of stdout (requires `--report`)
+|===
+
+The document format is still selected with the file extension or `--format`;
+`--report` selects the output format. See
+link:../features/diff-formatting/redline-report/[Redline HTML report] for details.
+
 See link:../features/diff-formatting/[Diff Formatting] for details.
 
 == Format specification options

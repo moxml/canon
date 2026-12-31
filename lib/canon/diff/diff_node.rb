@@ -21,7 +21,9 @@ module Canon
                     # Character range enrichment (populated by DiffNodeEnricher)
                     :char_ranges,        # Array<DiffCharRange> for this node (attr_accessor)
                     :line_range_before,  # [start_line, end_line] in text1
-                    :line_range_after    # [start_line, end_line] in text2
+                    :line_range_after,   # [start_line, end_line] in text2
+                    # Word-level change marks (populated by Canon::Redline.mark)
+                    :redline # Canon::Redline::MarkSet or nil
 
       # @param node1 [Object] The first node being compared
       # @param node2 [Object] The second node being compared

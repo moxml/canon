@@ -19,6 +19,7 @@ module Canon
   autoload :Native, "canon/native"
   autoload :Patch, "canon/patch"
   autoload :Rdfc, "canon/rdfc"
+  autoload :Redline, "canon/redline"
 
   SUPPORTED_FORMATS = %i[xml yaml json html html4 html5 string].freeze
 
