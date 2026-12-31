@@ -1,0 +1,234 @@
+= Document package formats (OOXML, ODF, EPUB)
+
+This document specifies canon's document-package API as shipped by
+`Canon::Package` (moxml/canon#457): the canonical digest and semantic
+part comparison of ZIP-packaged office documents and e-books — OOXML
+(`docx`, `xlsx`, `pptx`), ODF (`odt`, `ods`, `odp`) and EPUB. Reviewed
+against the implementation by
+`spec/canon/docs/package_formats_spec.rb` (the W6.3 review-gate
+pattern), with the behavior carried by `spec/canon/package_spec.rb`.
+
+== 1. Scope
+
+A document package is a ZIP container of parts. The surface is the
+`Canon::Package` module and the top-level wrappers
+`Canon.package_digest`, `Canon.package_equivalent?` and
+`Canon.package_diff`. Inputs are a file path, raw bytes, a `Pathname`,
+a `StringIO` or an `IO`; a `String` is treated as bytes when it begins
+with a ZIP signature, otherwise as a file path when it names a readable
+file and as bytes otherwise. An `IO`/`StringIO` is read from its current
+position to EOF (it is not rewound). Every package operation reads the
+container in memory and never extracts to the filesystem.
+
+Package detection is content-based:
+
+* *OOXML* — the container has a `[Content_Types].xml` part. The
+  subtype is `:docx` (`word/document.xml`), `:xlsx`
+  (`xl/workbook.xml`) or `:pptx` (`ppt/presentation.xml`), with the
+  `[Content_Types].xml` overrides as fallback.
+* *ODF* — the `mimetype` entry's value starts with
+  `application/vnd.oasis.opendocument.`. The subtype is `:odt`, `:ods`
+  or `:odp` from the mimetype.
+* *EPUB* — the `mimetype` entry's value is `application/epub+zip`; the
+  subtype is `:epub`.
+
+A valid ZIP with none of these shapes raises
+`Canon::Package::UnsupportedPackageError`. Detection reads the
+`mimetype` entry by name through the central directory; EPUB's
+stored-first rule is not required to detect it.
+
+== 2. The canonical package digest
+
+The digest is the OpenSSL hash (SHA-256 by default; any OpenSSL digest
+name is accepted) of the RFC 8785 canonical JSON array of
+`[path, format, part_digest]` triples sorted by path byte order — the
+same manifest law as `Canon::Digest.digest_tree`:
+
+----
+[["[Content_Types].xml","xml","<hex>"],
+ ["word/document.xml","xml","<hex>"],
+ ["word/media/image1.png","raw","<hex>"]]
+----
+
+Each part's digest is the digest of its canonical form:
+
+* *XML-family parts* — `.xml`, `.rels`, `.opf`, `.ncx`, `.rdf`, `.svg`
+  and `.vml` — ride Canonical XML 1.1, the `Canon::Digest` XML lane
+  (`Canon::Digest.digest(content, :xml)`).
+* *(X)HTML content documents* — `.xhtml`, `.html` and `.htm` — ride
+  canon's HTML canonical form, the `Canon::Digest` HTML lane
+  (`Canon::Digest.digest(content, :html)`), the whitespace-law form
+  with sorted attributes.
+* *Every other part* — media, fonts, `mimetype`, unknown extensions —
+  is hashed raw over its uncompressed bytes.
+
+Extension matching is case-insensitive; a dot-prefixed basename such
+as the OOXML root relationships part `_rels/.rels` is treated as its
+own extension. Binary XML/(X)HTML part content is decoded before
+canonicalization: UTF-8 with or without a BOM, UTF-16 with a BOM or
+the BOM-less `<\0` / `\0<` shape, and an XML declaration naming any
+encoding Ruby knows. Undecodable or uncanonicalizable XML/(X)HTML
+parts raise `Canon::Package::PartParseError`; there is no silent raw
+fallback.
+
+=== 2.1 Determinism contract
+
+Only part paths and part contents contribute to the digest. The
+following never change it:
+
+* ZIP entry order;
+* ZIP modification timestamps and the ZIP comment;
+* the compression method (stored vs deflate);
+* the ZIP64 record layout;
+* reformatting of an XML part — attribute order, XML declaration,
+  empty-element form, and indentation whitespace between elements.
+
+Timestamps *inside* content — `dcterms:modified` in
+`docProps/core.xml`, ODF `meta:generation-date` — are content and count
+toward the digest. Because the XML lane is Canonical XML 1.1 with
+`with_comments: false`, comments in XML parts are not part of the
+canonical digest.
+
+All parts are digested; nothing is skipped silently. Callers who want
+to exclude volatile parts pass explicit `ignore:` glob patterns with
+the same matching as `Canon::Digest.digest_tree`: a pattern containing
+`/` matches the full part path with `File::FNM_PATHNAME |
+File::FNM_DOTMATCH`, and a pattern without `/` matches any part's
+basename.
+
+=== 2.2 Manifests and content types
+
+`Canon::Package::Manifest` resolves content types and subtypes from
+those manifests; `Canon::Package::Parts` owns the part classification,
+text decoding and per-part digesting described above.
+
+Content types are resolved per part from the package's own manifest,
+with the extension table as fallback (`nil` when neither identifies
+the part):
+
+* OOXML — `[Content_Types].xml` `Override` part names (case
+  insensitive) and `Default` extensions;
+* ODF — `META-INF/manifest.xml` `file-entry` `full-path`/`media-type`;
+* EPUB — `META-INF/container.xml` `rootfile` -> OPF `manifest` `item`
+  `href`/`media-type`, with the OPF part typed
+  `application/oebps-package+xml`.
+
+The extension table includes `.xml` -> `application/xml`, `.rels` ->
+`application/vnd.openxmlformats-package.relationships+xml`, `.xhtml`
+-> `application/xhtml+xml`, `.html`/`.htm` -> `text/html`, `.css` ->
+`text/css`, `.png` -> `image/png`, and `mimetype` -> `text/plain`.
+
+== 3. Entry points
+
+`Canon::Package.digest(input, algorithm: "sha256", ignore: [],
+manifest: false)` returns the lowercase hex digest, or with
+`manifest: true` the structured manifest
+`{ digest:, algorithm:, format:, subtype:, parts: [...] }` whose
+parts carry `path`, `format` (`:xml`, `:html` or `:raw`),
+`content_type`, `size`, `compressed_size` and `digest`.
+
+`Canon::Package.open(input)` returns a
+`Canon::Package::Archive` with `format` (`:ooxml`, `:odf`, `:epub`),
+`subtype` (`:docx`, `:xlsx`, `:pptx`, `:odt`, `:ods`, `:odp`,
+`:epub` or `nil`), `content_types`, `entries`, `include?`,
+`content(path)`, `parts(algorithm:, ignore:)`, `digest(...)`,
+`equivalent?(other)` and `diff(other)`. `Canon::Package.parts` returns
+the `Canon::Package::Part` list, `Canon::Package.detect` the family
+symbol, `Canon::Package.equivalent?(first, second)` compares two
+canonical digests, and `Canon::Package.diff(first, second)` returns the
+structured comparison.
+
+`Canon::Package::DEFAULT_ALGORITHM` is `"sha256"`.
+
+== 4. ZIP reader, errors and limits
+
+The ZIP reader (`Canon::Package::Zip`) is pure Ruby on stdlib zlib. It
+parses the central directory, supports stored (method 0) and deflate
+(method 8) entries, the ZIP64 locator and end-of-central-directory
+record and the ZIP64 extended-information extra field. Entry names
+flagged UTF-8 are validated as UTF-8; unflagged legacy names are
+decoded from CP437. ZIP directory entries are skipped.
+
+Unsupported features raise `Canon::Package::UnsupportedZipFeatureError`:
+encrypted entries, compression methods other than stored/deflate,
+multi-disk archives and entry names that are not decodable.
+Unsafe or ambiguous entry paths raise
+`Canon::Package::UnsafeEntryError`: absolute paths, backslashes, drive
+letters, NUL bytes, `.` or `..` segments (zip-slip shapes) and
+duplicate entry names. Structural corruption — not a ZIP archive, a
+truncated central directory or local header, a bad signature, a local
+header name mismatch, a CRC32 mismatch, truncated data, a stored size
+mismatch, invalid deflate data, or an inflated size that disagrees
+with the central directory — raises
+`Canon::Package::MalformedPackageError`. All of these subclass
+`Canon::PackageError`, which subclasses `Canon::Error`.
+
+Zip-bomb defenses raise `Canon::SizeLimitExceededError` with the
+`limit_type`:
+
+* `:package_part_count` — more than `Canon::Package::MAX_PART_COUNT`
+  (10,000) central directory records;
+* `:package_uncompressed_size` — more than
+  `Canon::Package::MAX_UNCOMPRESSED_SIZE` (67,108,864 bytes, 64 MiB)
+  total uncompressed size, declared or actual;
+* `:package_compression_ratio` — an entry of at least
+  `Canon::Package::MIN_RATIO_CHECK_SIZE` (4,096 uncompressed bytes)
+  whose uncompressed-to-compressed ratio exceeds
+  `Canon::Package::MAX_COMPRESSION_RATIO` (200).
+
+Declared sizes are checked while the central directory is parsed; the
+actual inflated output can never pass the declared entry size (a
+mismatch is `MalformedPackageError`) or the total limit. The limits
+are configurable per call with `max_part_count:`,
+`max_uncompressed_size:` and `max_compression_ratio:`.
+
+== 5. Semantic part comparison
+
+`Canon::Package.diff(first, second, algorithm: "sha256", ignore: [],
+semantic: true)` matches parts by path and returns a
+`Canon::Package::DiffResult`:
+
+* `format_a`, `format_b` — the package families;
+* `added_parts`, `removed_parts`, `changed_parts` — `PartDiff`
+  arrays in path byte order;
+* `parts_added`, `parts_removed`, `parts_changed` — their counts;
+* `changes` (alias `details`) — every `PartDiff` in path byte order;
+* `equivalent?` — true when no part was added, removed or changed.
+
+A part is *changed* when its canonical part digest differs. A
+reformat-only XML change is therefore not changed, and a comment-only
+change is not changed (comments are outside the canonical digest).
+Comparing packages of different families raises
+`Canon::CompareFormatMismatchError`.
+
+Each `Canon::Package::PartDiff` carries `path`, `kind` (`:added`,
+`:removed` or `:changed`), `format`, `content_type`, `digest_a`,
+`digest_b`, `size_a`, `size_b` and `semantic`. For a changed XML or
+(X)HTML part, `semantic: true` (the default) runs
+`Canon::Comparison.equivalent?` with `verbose: true` over the two part
+texts — format `:xml` for OOXML/ODF parts, `:html` for EPUB content
+documents — and stores the `Canon::Comparison::ComparisonResult` in
+`semantic`; `differences` returns its `DiffNode` list (empty when no
+semantic comparison ran). Raw parts have `semantic` nil and report the
+digest change only. `PartDiff#equivalent?` is the semantic verdict
+when a semantic comparison ran and canonical digest equality
+otherwise; added and removed parts are never equivalent.
+
+`DiffResult` and `PartDiff` compare by value: the semantic part of the
+comparison contributes its equivalence verdict and each difference's
+dimension, path, reason and classification (normative/formatting), so
+repeated diffs produce value-equal results.
+
+== 6. Reference digests
+
+The canonical digest of the reference OOXML fixture built by
+`spec/support/package_fixtures.rb` is pinned as a stability contract
+(changing a canonical form or the manifest law moves it and fails
+`spec/canon/package_spec.rb`):
+
+* OOXML (`PackageFixtures.ooxml`) —
+  `367f82ffa3660fe7dc253444ed50431192dbb57fbd6b38f82fdd6a99d22b88cb`
+* ODF (`PackageFixtures.odf`) —
+  `08519024035ec89390ee462ed9832ffa20f191c923b0677f647fe6db94144fd3`
+* EPUB (`PackageFixtures.epub`) —
+  `7f3afa92d416eac353497293ad153ee9019702f34ab338d4fbcce5c69268146a`

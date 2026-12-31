@@ -17,6 +17,8 @@ module Canon
   autoload :Json, "canon/json"
   autoload :Merge, "canon/merge"
   autoload :Native, "canon/native"
+  autoload :Package, "canon/package"
+  autoload :PackageError, "canon/package/errors"
   autoload :Patch, "canon/patch"
   autoload :Rdfc, "canon/rdfc"
   autoload :Redline, "canon/redline"
@@ -326,6 +328,41 @@ module Canon
   # Canon::Xmldsig.jwk_thumbprint.
   def self.jwk_thumbprint(jwk_hash, digest: Xmldsig::DEFAULT_DIGEST_ALGORITHM)
     Xmldsig.jwk_thumbprint(jwk_hash, digest: digest)
+  end
+
+  # The deterministic canonical digest of a document package
+  # (moxml/canon#457): OOXML, ODF and EPUB ZIP containers. The digest
+  # covers every part's canonical form (XML via C14N 1.1, (X)HTML via
+  # the HTML canonical form, everything else raw) and ignores ZIP
+  # entry order, timestamps and compression. Pass `manifest: true` for
+  # the structured `{ digest:, algorithm:, format:, subtype:, parts: }`
+  # manifest. See Canon::Package for the full contract and limits.
+  def self.package_digest(input,
+                          algorithm: Canon::Package::DEFAULT_ALGORITHM,
+                          ignore: [], manifest: false, **limits)
+    Canon::Package.digest(input, algorithm: algorithm, ignore: ignore,
+                                 manifest: manifest, **limits)
+  end
+
+  # Whether two document packages share one canonical digest. See
+  # Canon::Package.equivalent?.
+  def self.package_equivalent?(first, second,
+                               algorithm: Canon::Package::DEFAULT_ALGORITHM,
+                               ignore: [], **limits)
+    Canon::Package.equivalent?(first, second, algorithm: algorithm,
+                                              ignore: ignore, **limits)
+  end
+
+  # Semantic part comparison of two document packages: added, removed
+  # and changed parts, with a structured Canon::Comparison result for
+  # changed XML/(X)HTML parts. See Canon::Package.diff and
+  # Canon::Package::DiffResult.
+  def self.package_diff(first, second,
+                        algorithm: Canon::Package::DEFAULT_ALGORITHM,
+                        ignore: [], semantic: true, **limits)
+    Canon::Package.diff(first, second, algorithm: algorithm,
+                                       ignore: ignore,
+                                       semantic: semantic, **limits)
   end
 end
 
