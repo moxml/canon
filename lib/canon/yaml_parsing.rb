@@ -26,10 +26,18 @@ module Canon
     # "---" document start Psych emits; Psych serves when yeptris
     # is inactive (CANON_YAML_BACKEND=psych forces it for dumps as
     # for loads).
+    #
+    # A top-level null object is the one document where the Psych
+    # emitter diverges (`---\n` for every Psych release, where yeptris
+    # writes `--- \n`). `--- \n` is canon's canonical null document
+    # (the yeptris dump bytes, the streaming YAML writer's bytes and
+    # the canon-rs YAML emitter's bytes), so the Psych branch pins it.
     def dump(obj)
       if YamlBackend.yeptris?
         ::Yeptris::YAML.dump(obj, header: true)
       else
+        return "--- \n" if obj.nil?
+
         YAML.dump(obj)
       end
     end
@@ -58,5 +66,66 @@ module Canon
               end
       Canon::Limits.check_yaml_loaded!(yaml, value, format: :yaml)
     end
+
+    # Load every document of a YAML stream, in stream order (the
+    # multi-document counterpart of {safe_load}, used by
+    # {Canon::Multidoc::Yaml}). Document boundaries follow the engine's
+    # stream parser — Ruby `Psych.parse_stream`: a document-less stream
+    # (empty, whitespace-only, or comments only) returns `[]`; a bare
+    # `---` (or trailing `---`) is a null document (`nil`); parse
+    # failures are normalized to Psych::SyntaxError so canon's rescues
+    # hold on both engines.
+    def safe_load_stream(yaml, permitted_classes: [Symbol, Date, Time],
+                         aliases: true)
+      unless YamlBackend.yeptris?
+        return psych_load_stream(yaml, permitted_classes: permitted_classes,
+                                       aliases: aliases)
+      end
+
+      begin
+        documents = ::Yeptris::YAML.load_stream(yaml)
+      rescue ::Yeptris::ParseError => e
+        raise Psych::SyntaxError.new(nil, 0, 0, 0, e.message, "")
+      end
+      # Engine versions that report a document-less stream as `[nil]`:
+      # the DOM document count discriminates a comments/blank-only
+      # stream (zero documents) from a real null document ("---\n" IS
+      # one). The good path (any non-null document) pays nothing.
+      documents = [] if documents == [nil] && yeptris_null_only_stream?(yaml)
+      documents
+    end
+
+    # true when +yaml+ is a document-less stream on the yeptris engine
+    # (its stream loader yielded the single `nil` placeholder).
+    def yeptris_null_only_stream?(yaml)
+      document = begin
+        ::Yeptris::Document.parse(yaml)
+      rescue ::Yeptris::ParseError
+        nil
+      end
+      return true if document.nil?
+
+      document_count = document.document_count
+      document.free
+      document_count.zero?
+    end
+
+    # Psych's multi-document safe load through the AST, version-safe
+    # across the Psych releases the gem supports (Psych 3 has no
+    # safe_load_stream): each document node is re-emitted alone and
+    # loaded through safe_load, so permitted_classes and aliases apply
+    # exactly as in {safe_load}.
+    def psych_load_stream(yaml, permitted_classes:, aliases:)
+      YAML.parse_stream(yaml).children.map do |document|
+        stream = Psych::Nodes::Stream.new
+        stream.children << document
+        YAML.safe_load(
+          stream.to_yaml,
+          permitted_classes: permitted_classes, aliases: aliases,
+        )
+      end
+    end
+
+    private_class_method :yeptris_null_only_stream?, :psych_load_stream
   end
 end

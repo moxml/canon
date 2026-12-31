@@ -19,6 +19,7 @@ module Canon
   autoload :Json, "canon/json"
   autoload :Jsonld, "canon/jsonld"
   autoload :Merge, "canon/merge"
+  autoload :Multidoc, "canon/multidoc"
   autoload :Native, "canon/native"
   autoload :Package, "canon/package"
   autoload :PackageError, "canon/package/errors"
@@ -427,6 +428,111 @@ module Canon
   # Canon::Toml::DiffResult and Canon::Toml::Difference.
   def self.toml_diff(first, second, strict_key_order: false)
     Toml.diff(first, second, strict_key_order: strict_key_order)
+  end
+
+  # The canonical form of a YAML multi-document stream
+  # (moxml/canon#447): the concatenation of every document's
+  # single-document canonical form. A document-less stream is ""; a
+  # one-document stream is byte-identical to `Canon.format_yaml`.
+  # See Canon::Multidoc::Yaml for the document-boundary rules and the
+  # document-count hazard limit.
+  def self.yaml_multidoc_canonical_form(content,
+                                        max_documents: Multidoc::MAX_DOCUMENTS)
+    Multidoc::Yaml.canonical_form(content, max_documents: max_documents)
+  end
+
+  # The lowercase hex digest of the canonical YAML multi-document stream
+  # (SHA-256 by default; any OpenSSL digest name is accepted).
+  def self.yaml_multidoc_canonical_digest(
+    content,
+    algorithm: Multidoc::DEFAULT_ALGORITHM,
+    max_documents: Multidoc::MAX_DOCUMENTS
+  )
+    Multidoc::Yaml.canonical_digest(content, algorithm: algorithm,
+                                             max_documents: max_documents)
+  end
+
+  # The per-document hex digests of a YAML multi-document stream, in
+  # stream order. For a one-document stream the single element equals
+  # Canon.yaml_multidoc_canonical_digest.
+  def self.yaml_multidoc_digests(content,
+                                 algorithm: Multidoc::DEFAULT_ALGORITHM,
+                                 max_documents: Multidoc::MAX_DOCUMENTS)
+    Multidoc::Yaml.digests(content, algorithm: algorithm,
+                                    max_documents: max_documents)
+  end
+
+  # Whether two YAML multi-document streams are equivalent:
+  # document-count-aware — same document count and same canonical form
+  # per document.
+  def self.yaml_multidoc_equivalent?(first, second,
+                                     max_documents: Multidoc::MAX_DOCUMENTS)
+    Multidoc::Yaml.equivalent?(first, second, max_documents: max_documents)
+  end
+
+  # The canonical form of a JSON Lines / NDJSON stream (moxml/canon#447):
+  # one RFC 8785 JCS record per line, each terminated with "\n". Pass
+  # `sorted: true` for the sorted-set dataset mode (a sorted multiset).
+  # See Canon::Multidoc::Jsonl for the framing, digest rule and hazard
+  # limits.
+  def self.jsonl_canonical_form(content, sorted: false,
+                                max_records: Multidoc::MAX_RECORDS)
+    Multidoc::Jsonl.canonical_form(content, sorted: sorted,
+                                            max_records: max_records)
+  end
+
+  # The lowercase hex digest of the canonical JSON Lines stream: the
+  # canonical records joined by "\n" without the final terminator (so a
+  # one-record digest equals the single-document JCS digest).
+  def self.jsonl_canonical_digest(content, sorted: false,
+                                  algorithm: Multidoc::DEFAULT_ALGORITHM,
+                                  max_records: Multidoc::MAX_RECORDS)
+    Multidoc::Jsonl.canonical_digest(
+      content, sorted: sorted, algorithm: algorithm,
+               max_records: max_records
+    )
+  end
+
+  # The per-record hex digests of a JSON Lines stream, in canonical order.
+  def self.jsonl_digests(content, sorted: false,
+                         algorithm: Multidoc::DEFAULT_ALGORITHM,
+                         max_records: Multidoc::MAX_RECORDS)
+    Multidoc::Jsonl.digests(content, sorted: sorted, algorithm: algorithm,
+                                     max_records: max_records)
+  end
+
+  # Whether two JSON Lines streams are equivalent: the same canonical
+  # records (order-sensitive by default; as a sorted multiset with
+  # `sorted: true`).
+  def self.jsonl_equivalent?(first, second, sorted: false,
+                             max_records: Multidoc::MAX_RECORDS)
+    Multidoc::Jsonl.equivalent?(
+      first, second,
+      sorted: sorted, max_records: max_records
+    )
+  end
+
+  # Stream JSON Lines from io to out, writing the canonical form. out is
+  # any object that accepts `<<` with a String (IO, StringIO, String).
+  # Order-sensitive mode reads one record at a time.
+  def self.jsonl_canonicalize_io(io, out, sorted: false,
+                                 chunk: Multidoc::Jsonl::DEFAULT_CHUNK_SIZE,
+                                 max_records: Multidoc::MAX_RECORDS,
+                                 max_record_bytes: Multidoc::MAX_RECORD_BYTES)
+    Multidoc::Jsonl.canonicalize_io(io, out, sorted: sorted, chunk: chunk,
+                                             max_records: max_records,
+                                             max_record_bytes: max_record_bytes)
+  end
+
+  # Stream JSON Lines from io and return the canonical digest.
+  def self.jsonl_digest_io(io, sorted: false,
+                           algorithm: Multidoc::DEFAULT_ALGORITHM,
+                           chunk: Multidoc::Jsonl::DEFAULT_CHUNK_SIZE,
+                           max_records: Multidoc::MAX_RECORDS,
+                           max_record_bytes: Multidoc::MAX_RECORD_BYTES)
+    Multidoc::Jsonl.digest_io(io, sorted: sorted, algorithm: algorithm,
+                                  chunk: chunk, max_records: max_records,
+                                  max_record_bytes: max_record_bytes)
   end
 end
 

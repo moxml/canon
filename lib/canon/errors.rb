@@ -66,7 +66,8 @@ module Canon
     # @param limit_type [Symbol] The type of limit exceeded (:file_size,
     #   :node_count, :diff_lines, :document_depth, :entity_expansion,
     #   :cbor_depth, :cbor_nodes, :rdfc_quads, :rdfc_depth,
-    #   :jsonld_depth, :jsonld_nodes, :jsonld_quads, :jsonld_context_depth)
+    #   :jsonld_depth, :jsonld_nodes, :jsonld_quads, :jsonld_context_depth,
+    #   :multidoc_documents, :jsonl_lines, :jsonl_record_bytes)
     # @param actual [Integer] The actual size that exceeded the limit
     # @param limit [Integer] The configured limit
     def initialize(limit_type, actual, limit)
@@ -110,6 +111,12 @@ module Canon
         "N-Quads quad count (#{actual}) exceeds the RDFC-1.0 limit (#{limit})"
       when :rdfc_depth
         "Hash N-Degree Quads recursion depth (#{actual}) exceeds limit (#{limit})"
+      when :multidoc_documents
+        "YAML multi-document stream document count (#{actual}) exceeds limit (#{limit})"
+      when :jsonl_lines
+        "JSON Lines record count (#{actual}) exceeds limit (#{limit})"
+      when :jsonl_record_bytes
+        "JSON Lines record size (#{actual} bytes) exceeds limit (#{limit} bytes)"
       else
         "Size limit exceeded: #{limit_type} (#{actual} > #{limit})"
       end
@@ -261,4 +268,21 @@ module Canon
   # requires the `teptris` gem (the libteptris TOML 1.1 binding), loaded
   # lazily on first use.
   class TomlUnavailableError < TomlError; end
+
+  # Error raised when a record of a JSON Lines / NDJSON stream is
+  # malformed, blank, or not valid UTF-8 (moxml/canon#447). Carries the
+  # 1-based `line` of the failing record and the underlying `reason`
+  # (the JCS refusal). The message is "JSON Lines parse error on line
+  # N: reason".
+  class JsonlParseError < Error
+    attr_reader :line, :reason
+
+    # @param line [Integer] 1-based line number of the failing record
+    # @param reason [String] the underlying refusal message
+    def initialize(line, reason)
+      @line = line
+      @reason = reason
+      super("JSON Lines parse error on line #{line}: #{reason}")
+    end
+  end
 end
