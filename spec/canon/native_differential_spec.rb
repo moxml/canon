@@ -3,7 +3,7 @@
 require "spec_helper"
 require "digest"
 
-# Differential parity between the magnus native engine (canon-rs 0.1.7)
+# Differential parity between the magnus native engine (canon-rs 0.1.9)
 # and the pure-Ruby implementation it falls back to. Samples are the
 # shared conformance corpus cases (canon-rs tests/fixtures) and the
 # repository's fixture files; every example skips cleanly when the
@@ -511,6 +511,224 @@ RSpec.describe "Canon::Native differential parity" do
           { path: diff[:path], diff_code: diff[:diff_code],
             value1: diff[:value_a], value2: diff[:value_b] }
         end).to eq(ruby_diffs)
+      end
+    end
+  end
+
+  # -- semantic tree diff parity --------------------------------------------
+
+  def stringify_keys(value)
+    case value
+    when Hash then value.to_h { |key, item| [key.to_s, stringify_keys(item)] }
+    when Array then value.map { |item| stringify_keys(item) }
+    else value
+    end
+  end
+
+  def tree_node_shape(node)
+    return nil if node.nil?
+
+    {
+      "label" => node.label,
+      "value" => node.value,
+      "attributes" => node.attributes,
+      "path" => node.xpath,
+    }
+  end
+
+  def semantic_difference_shape(diff)
+    {
+      "path" => diff.path,
+      "dimension" => diff.dimension.to_s,
+      "reason" => diff.reason,
+      "normative" => diff.normative?,
+      "serialized_before" => diff.serialized_before,
+      "serialized_after" => diff.serialized_after,
+      "attributes_before" => diff.attributes_before,
+      "attributes_after" => diff.attributes_after,
+    }
+  end
+
+  def ruby_operation_shape(operation)
+    {
+      "type" => operation.type.to_s,
+      "path" => operation[:path],
+      "position" => operation[:position],
+      "content" => operation[:content],
+      "old_position" => operation[:old_position],
+      "new_position" => operation[:new_position],
+      "old_path" => operation[:old_path],
+      "new_path" => operation[:new_path],
+      "old_content" => operation[:old_content],
+      "new_content" => operation[:new_content],
+      "node" => tree_node_shape(operation[:node]),
+      "parent" => tree_node_shape(operation[:parent]),
+      "node1" => tree_node_shape(operation[:node1]),
+      "node2" => tree_node_shape(operation[:node2]),
+      "old_parent" => tree_node_shape(operation[:old_parent]),
+      "new_parent" => tree_node_shape(operation[:new_parent]),
+      "changes" => operation[:changes] && stringify_keys(operation[:changes]),
+    }.compact
+  end
+
+  describe "semantic tree diff parity" do
+    semantic_cases = [
+      ["xml", "<root><child>old</child></root>",
+       "<root><child>new</child></root>"],
+      ["xml", %(<r a="1"/>), %(<r a="2"/>)],
+      ["xml", "<root><i><v>1</v></i><i><v>1</v></i><i><v>2</v></i></root>",
+       "<root><i><v>1</v></i><i><v>1</v></i><i><v>3</v></i></root>"],
+      ["xml", "<root><a>1</a><para>shared text here</para></root>",
+       "<root><a>1</a><section>shared text here</section></root>"],
+      ["xml", "<root><item>Test</item></root>",
+       "<root><item>Test</item></root>"],
+      ["json", '{"a":1,"b":2}', '{"a":1,"b":3}'],
+      ["json", '{"a":1,"b":{"x":1}}', '{"a":1,"b":{"x":2}}'],
+      ["json", '{"a":1,"b":[1,2,3]}', '{"a":1,"b":[1,2,3,4]}'],
+      # Known divergence excluded here: a reorder of a keyless JSON array
+      # (`[1,2,3]` -> `[1,3,2]`) is insert/delete in Ruby 0.3.150 while
+      # canon-rs 0.1.9 matches the positions and reports attribute_values
+      # differences.
+      ["yaml", "a: 1\nb: 2\n", "a: 1\nb: 3\n"],
+      ["yaml", "a:\n  x: 1\n  y: 2\n", "a:\n  x: 1\n  y: 3\n"],
+    ].freeze
+
+    semantic_cases.each do |format, left, right|
+      it "matches Ruby differences, operations and statistics for #{format}: " \
+         "#{left[0, 36]}" do
+        native_result = native.semantic_diff(format, left, right)
+        ruby_result = Canon::Comparison.equivalent?(
+          left, right, format: format.to_sym, diff_algorithm: :semantic,
+                       verbose: true
+        )
+
+        expect(native_result["equivalent"]).to eq(ruby_result.equivalent?)
+        expect(native_result["format"]).to eq(format)
+        expect(native_result["algorithm"]).to eq("semantic")
+        expect(native_result["profile"]).to eq("default")
+
+        ruby_differences = ruby_result.differences.map do |diff|
+          semantic_difference_shape(diff)
+        end
+        expect(native_result["differences"]).to eq(ruby_differences)
+
+        ruby_operations = ruby_result.operations.map do |operation|
+          ruby_operation_shape(operation)
+        end
+        expect(native_result["operations"].length).to eq(ruby_operations.length)
+        native_result["operations"].zip(ruby_operations).each do |native_op, ruby_op|
+          expect(ruby_op.keys - native_op.keys).to be_empty
+          expect(native_op.slice(*ruby_op.keys)).to eq(ruby_op)
+        end
+
+        ruby_statistics = ruby_result.match_options[:tree_diff_statistics]
+        expected_statistics = ruby_statistics.transform_values do |value|
+          value.is_a?(Array) ? value.map(&:to_s) : value
+        end
+        expect(native_result["statistics"].transform_keys(&:to_sym))
+          .to eq(expected_statistics)
+
+        ruby_matches = ruby_result.match_options[:tree_diff_matching].pairs.map do |a, b|
+          { "a" => a.xpath, "b" => b.xpath,
+            "a_label" => a.label, "b_label" => b.label }
+        end
+        expect(native_result["matches"]).to eq(ruby_matches)
+      end
+    end
+  end
+
+  # -- patch layer parity ---------------------------------------------------
+
+  describe "patch parity" do
+    json_patch_cases = [
+      ['{"a":1,"b":2}', '{"a":1,"b":3}'],
+      ['{"a":1,"b":2}', '{"a":1,"c":3}'],
+      ["[1,2,3]", "[1,3,2]"],
+      ["[1,2]", "[1,2,3,4]"],
+      ["[1,2,3]", "[1]"],
+      ['{"a":1}', "[1,2]"],
+      ['{"a/b":1,"m~n":2}', '{"a/b":9,"m~n":2}'],
+      ['{"b":2,"a":1}', '{"a":1,"b":2}'],
+      ['{"a":1}', '{"a":1.0}'],
+    ].freeze
+
+    json_patch_cases.each do |from, to|
+      it "matches Canon::Patch for JSON #{from} -> #{to}" do
+        ruby_ops = Canon::Patch.generate(from, to, format: :json)
+        expect(native.patch_generate(:json, from, to)).to eq(ruby_ops)
+        patch_text = Canon::Patch.serialize(ruby_ops, pretty: false)
+        expect(native.patch_apply(:json, from, patch_text))
+          .to eq(Canon::Patch.apply(from, ruby_ops, format: :json))
+      end
+    end
+
+    yaml_patch_cases = [
+      ["a: 1\nb: [1, 2, 3]\n", "a: 2\nb: [3, 1, 2]\n"],
+      ["a: 1\n", "a: 1.0\n"],
+      ["1: a\n", "1: b\n"],
+    ].freeze
+
+    yaml_patch_cases.each do |from, to|
+      it "matches Canon::Patch for YAML #{from.inspect} -> #{to.inspect}" do
+        ruby_ops = Canon::Patch.generate(from, to, format: :yaml)
+        expect(native.patch_generate(:yaml, from, to)).to eq(ruby_ops)
+        patch_text = Canon::Patch.serialize(ruby_ops, pretty: false)
+        expect(native.patch_apply(:yaml, from, patch_text))
+          .to eq(Canon::Patch.apply(from, ruby_ops, format: :yaml))
+      end
+    end
+
+    xml_patch_cases = [
+      ["<doc><a>1</a></doc>", "<doc><a>2</a></doc>"],
+      ["<doc><a>1</a></doc>", "<doc><a>1</a><b>2</b></doc>"],
+      ["<doc><a>1</a><b>2</b></doc>", "<doc><a>1</a></doc>"],
+      ["<doc><a>1</a></doc>", "<doc><b>1</b></doc>"],
+      ["<r><a/></r>", "<r><!--hi--><a/></r>"],
+      ['<doc><a x="1">t</a></doc>', '<doc><a x="2" y="3">t</a></doc>'],
+    ].freeze
+
+    xml_patch_cases.each do |from, to|
+      it "matches Canon::Patch for XML #{from} -> #{to}" do
+        ruby_diff = Canon::Patch.generate(from, to, format: :xml)
+        expect(native.patch_generate(:xml, from, to)).to eq(ruby_diff)
+        ruby_applied = Canon::Patch.apply(from, ruby_diff, format: :xml)
+        expect(native.patch_apply(:xml, from, ruby_diff)).to eq(
+          native.canonical_form(:xml, ruby_applied, with_comments: true),
+        )
+      end
+    end
+  end
+
+  # -- RFC 7396 merge patch parity ------------------------------------------
+
+  describe "merge patch parity" do
+    merge_patch_cases = [
+      [:json, '{"a":1,"b":2}', '{"b":null,"c":3}'],
+      [:json, '{"a":"b"}', '{"a":"c"}'],
+      [:json, '{"a":["b"]}', '{"a":"c"}'],
+      [:json, '{"a":"b"}', '{"b":"c"}'],
+      [:json, '{"a":{"b":"c"}}', '{"a":{"b":"d","c":null}}'],
+      [:yaml, "a: 1\nb: 2\n", "b: null\nc: 3\n"],
+    ].freeze
+
+    merge_patch_cases.each do |format, target, patch|
+      it "matches Canon::Patch.merge_patch for #{format} #{patch}" do
+        expect(native.merge_patch(format, target, patch))
+          .to eq(Canon::Patch.merge_patch(target, patch, format: format))
+      end
+    end
+
+    merge_generate_cases = [
+      [:json, '{"a":1,"b":2}', '{"a":1,"c":3}'],
+      [:json, '{"a":1,"b":{"x":1,"y":2}}', '{"a":2,"b":{"x":1,"z":3}}'],
+      [:json, '{"a":[1,2]}', '{"a":[1,2,3]}'],
+      [:yaml, "a: 1\nb: [1, 2]\n", "a: 2\nb: [2, 1]\n"],
+    ].freeze
+
+    merge_generate_cases.each do |format, from, to|
+      it "matches Canon::Patch.merge_generate for #{format} #{from} -> #{to}" do
+        expect(native.merge_patch_generate(format, from, to))
+          .to eq(Canon::Patch.merge_generate(from, to, format: format))
       end
     end
   end

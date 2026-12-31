@@ -2,6 +2,7 @@
 
 require "spec_helper"
 require "digest"
+require "json"
 require "open3"
 require "rbconfig"
 require "support/ractor"
@@ -17,14 +18,16 @@ RSpec.describe Canon::Native do
       expect(described_class).to be_a(Module)
       expect(described_class.available?).to be(true)
       expect(described_class.version).to match(/\A\d+\.\d+\.\d+\z/)
-      expect(described_class).to respond_to(:canonical_form)
-      expect(described_class).to respond_to(:canonical_bytes)
-      expect(described_class).to respond_to(:canonical_digest)
-      expect(described_class).to respond_to(:ruby_canonical_form)
-      expect(described_class).to respond_to(:ruby_canonical_digest)
-      expect(described_class).to respond_to(:jcs_canonicalize)
-      expect(described_class).to respond_to(:equivalent)
-      expect(described_class).to respond_to(:diff)
+    end
+
+    it "defines the documented native entry points" do
+      entry_points = %i[
+        canonical_form canonical_bytes canonical_digest ruby_canonical_form
+        ruby_canonical_digest jcs_canonicalize equivalent diff
+        semantic_diff semantic_diff_options semantic_equivalent
+        patch_generate patch_apply merge_patch merge_patch_generate merge
+      ]
+      expect(described_class.methods).to include(*entry_points)
     end
 
     it "defines a named error class" do
@@ -46,11 +49,19 @@ RSpec.describe Canon::Native do
           abort "missing build hint" unless e.message.include?("rake native:build")
           puts "not-built-ok"
         end
+        begin
+          Canon::Native.semantic_diff(:xml, "<r/>", "<r/>")
+          abort "expected NotBuiltError"
+        rescue Canon::Native::NotBuiltError => e
+          abort "missing build hint" unless e.message.include?("rake native:build")
+          puts "semantic-not-built-ok"
+        end
       RUBY
       env = { "CANON_NATIVE_LIB" => File.join(Dir.tmpdir, "missing-canon-native.bundle") }
       out, status = Open3.capture2e(env, RbConfig.ruby, "-I", lib, "-e", script)
       expect(status.success?).to be(true), out
       expect(out).to include("not-built-ok")
+      expect(out).to include("semantic-not-built-ok")
     end
   end
 
@@ -264,6 +275,319 @@ RSpec.describe Canon::Native do
         expect(described_class.diff(format, left, right)[:equivalent])
           .to eq(Canon::Comparison.equivalent?(left, right, format: format))
       end
+    end
+  end
+
+  describe ".semantic_diff and .semantic_equivalent" do
+    it "returns the semantic result shape for equivalent documents" do
+      result = described_class.semantic_diff(:xml, "<r><a>1</a></r>",
+                                             "<r><a>1</a></r>")
+      expect(result).to include(
+        "format" => "xml",
+        "algorithm" => "semantic",
+        "profile" => "default",
+        "equivalent" => true,
+        "summary" => "Equivalent",
+        "differences" => [],
+        "operations" => [],
+      )
+      expect(result["statistics"]).to include(
+        "tree1_nodes" => 3,
+        "tree2_nodes" => 3,
+        "total_matches" => 3,
+        "phases_executed" => %w[hash_matching similarity_matching propagation],
+      )
+      expect(result["matches"]).to all(include("a", "b", "a_label", "b_label"))
+      expect(described_class.semantic_equivalent(:xml, "<r><a>1</a></r>",
+                                                 "<r><a>1</a></r>")).to be(true)
+    end
+
+    it "reports operations and differences for unequal XML" do
+      result = described_class.semantic_diff(
+        :xml, "<root><child>old</child></root>",
+        "<root><child>new</child></root>"
+      )
+      expect(result["equivalent"]).to be(false)
+      expect(result["summary"])
+        .to start_with("Not equivalent: Text content changed:")
+      expect(result["differences"]).to eq([{
+                                            "path" => "/root[0]/child[0]/child/text()[0]",
+                                            "dimension" => "text_content",
+                                            "reason" => 'Text content changed: "old" → "new"',
+                                            "normative" => true,
+                                            "serialized_before" => "old",
+                                            "serialized_after" => "new",
+                                            "attributes_before" => {},
+                                            "attributes_after" => {},
+                                          }])
+      expect(result["operations"].length).to eq(1)
+      expect(result["operations"].first).to include(
+        "type" => "update",
+        "path" => "/root/child[1]/text[1]",
+        "changes" => { "value" => { "old" => "old", "new" => "new" } },
+      )
+    end
+
+    it "diffs JSON and YAML documents" do
+      json = described_class.semantic_diff(:json, '{"a":1,"b":2}',
+                                           '{"a":1,"b":3}')
+      expect(json["format"]).to eq("json")
+      expect(json["equivalent"]).to be(false)
+      expect(json["differences"].first).to include(
+        "path" => "/object[0]/value[1]",
+        "dimension" => "text_content",
+      )
+      yaml = described_class.semantic_diff(:yaml, "a: 1\nb: 2\n",
+                                           "a: 1\nb: 3\n")
+      expect(yaml["format"]).to eq("yaml")
+      expect(yaml["equivalent"]).to be(false)
+      expect(described_class.semantic_equivalent(:json, '{"a":1,"b":2}',
+                                                 '{"b":2,"a":1}')).to be(true)
+      expect(described_class.semantic_equivalent(:xml, "<r><a>1</a></r>",
+                                                 "<r><a>2</a></r>")).to be(false)
+    end
+
+    it "records the profile keyword in the result" do
+      result = described_class.semantic_diff(:json, '{"a":1,"b":2}',
+                                             '{"b":2,"a":1}',
+                                             profile: :strict)
+      expect(result["profile"]).to eq("strict")
+      expect(described_class.semantic_diff(:xml, "<r/>", "<r></r>",
+                                           profile: "default")["profile"])
+        .to eq("default")
+    end
+
+    it "accepts options as a Hash or a JSON string" do
+      a = '<root><item id="a">one</item><item id="c">three</item></root>'
+      b = '<root><item id="a">one</item><item id="b">two</item>' \
+          '<item id="c">three</item></root>'
+      options = {
+        match_by: "@id",
+        similarity_threshold: 0.5,
+        hash_matching: true,
+        similarity_matching: true,
+        propagation: true,
+        rename_detection: false,
+        move_matching: false,
+      }
+      from_hash = described_class.semantic_diff_options(:xml, a, b, options)
+      from_json = described_class.semantic_diff_options(:xml, a, b,
+                                                        JSON.generate(options))
+      expect(from_hash).to eq(from_json)
+      expect(from_hash["equivalent"]).to be(false)
+      expect(from_hash["operations"].length).to eq(1)
+      expect(from_hash["operations"].first["type"]).to eq("insert")
+      expect(from_hash["statistics"]["total_matches"]).to eq(5)
+    end
+
+    it "accepts a match_by object naming the identity key" do
+      a = '{"items":[{"id":"a","v":1},{"id":"c","v":3}]}'
+      b = '{"items":[{"id":"a","v":1},{"id":"b","v":2},{"id":"c","v":3}]}'
+      keyed = described_class.semantic_diff_options(:json, a, b,
+                                                    { match_by: { key: "id" } })
+      spec = described_class.semantic_diff_options(:json, a, b,
+                                                   { match_by: "id" })
+      expect(keyed).to eq(spec)
+      expect(keyed["operations"].length).to eq(1)
+      expect(keyed["operations"].first["type"]).to eq("insert")
+      expect(keyed["matcher"]["keyed_matches"]).to eq(3)
+      expect(keyed["statistics"]["total_matches"]).to eq(8)
+    end
+
+    it "enables opt-in move matching and rename detection" do
+      a = "<root><a><x><leaf>v</leaf></x><keep1>k1</keep1></a>" \
+          "<b><keep2>k2</keep2></b></root>"
+      b = "<root><a><keep1>k1</keep1></a>" \
+          "<b><keep2>k2</keep2></b><x><leaf>v</leaf></x></root>"
+      moved = described_class.semantic_diff_options(:xml, a, b,
+                                                    { move_matching: true })
+      expect(moved["operations"].map { |op| op["type"] }).to eq(["move"])
+      expect(moved["differences"].first["dimension"]).to eq("element_position")
+
+      left = "<root><a>1</a><para>shared text here</para></root>"
+      right = "<root><a>1</a><section>shared text here</section></root>"
+      renamed = described_class.semantic_diff_options(
+        :xml, left, right, { rename_detection: true }
+      )
+      expect(renamed["operations"].map { |op| op["type"] }).to eq(["update"])
+      expect(renamed["operations"].first["changes"]["label"])
+        .to eq({ "old" => "para", "new" => "section" })
+      expect(renamed["differences"].first["reason"])
+        .to eq("Element name changed: <para> → <section>")
+    end
+
+    it "enforces max_node_count with Canon::SizeLimitExceededError" do
+      expect do
+        described_class.semantic_diff_options(:xml, "<root><a>1</a></root>",
+                                              "<root><a>1</a></root>",
+                                              { max_node_count: 2 })
+      end.to raise_error(Canon::SizeLimitExceededError) { |error|
+        expect(error.limit_type).to eq(:node_count)
+        expect(error.actual).to eq(3)
+        expect(error.limit).to eq(2)
+      }
+      expect do
+        described_class.semantic_diff_options(:xml, "<root><a>1</a></root>",
+                                              "<root><a>1</a></root>",
+                                              { max_node_count: 0 })
+      end.not_to raise_error
+    end
+
+    it "raises Canon::Error for the string format and ArgumentError for bad options" do
+      expect do
+        described_class.semantic_diff(:string, "a", "b")
+      end.to raise_error(Canon::Error, /string has no semantic tree/)
+      expect do
+        described_class.semantic_diff_options(:xml, "<r/>", "<r/>",
+                                              { bogus: true })
+      end.to raise_error(ArgumentError, /unknown semantic option/)
+      expect do
+        described_class.semantic_diff_options(:xml, "<r/>", "<r/>",
+                                              { propagation: "yes" })
+      end.to raise_error(ArgumentError, /must be true or false/)
+      expect do
+        described_class.semantic_diff_options(:xml, "<r/>", "<r/>",
+                                              { max_node_count: -1 })
+      end.to raise_error(ArgumentError, /non-negative integer/)
+      expect do
+        described_class.semantic_diff_options(:xml, "<r/>", "<r/>", "{")
+      end.to raise_error(ArgumentError, /invalid semantic options JSON/)
+    end
+  end
+
+  describe ".patch_generate, .patch_apply, .merge_patch and .merge_patch_generate" do
+    it "generates and applies RFC 6902 JSON patches" do
+      ops = described_class.patch_generate(:json, '{"a":1,"b":2}',
+                                           '{"a":1,"b":3}')
+      expect(ops).to eq([{ "op" => "replace", "path" => "/b", "value" => 3 }])
+      patch = Canon::Patch.serialize(ops, pretty: false)
+      expect(described_class.patch_apply(:json, '{"a":1,"b":2}', patch))
+        .to eq(Canon.format_json('{"a":1,"b":3}'))
+    end
+
+    it "generates and applies RFC 6902 YAML patches" do
+      ops = described_class.patch_generate(:yaml, "a: 1\nb: [1, 2, 3]\n",
+                                           "a: 2\nb: [3, 1, 2]\n")
+      expect(ops).to include({ "op" => "replace", "path" => "/a", "value" => 2 })
+      expect(ops).to include({ "op" => "move", "from" => "/b/2",
+                               "path" => "/b/0" })
+      patch = Canon::Patch.serialize(ops, pretty: false)
+      expect(described_class.patch_apply(:yaml, "a: 1\nb: [1, 2, 3]\n", patch))
+        .to eq(Canon.format_yaml("a: 2\nb: [3, 1, 2]\n"))
+    end
+
+    it "generates and applies RFC 5261 XML patches" do
+      diff = described_class.patch_generate(:xml, "<doc><a>1</a></doc>",
+                                            "<doc><a>2</a></doc>")
+      expect(diff).to eq(
+        "<diff>\n  <replace sel=\"doc/a/text()[1]\">2</replace>\n</diff>",
+      )
+      expect(described_class.patch_apply(:xml, "<doc><a>1</a></doc>", diff))
+        .to eq(described_class.canonical_form(:xml, "<doc><a>2</a></doc>",
+                                              with_comments: true))
+    end
+
+    it "applies RFC 7396 merge patches and generates merge patches" do
+      expect(described_class.merge_patch(:json, '{"a":1,"b":2}',
+                                         '{"b":null,"c":3}'))
+        .to eq(Canon.format_json('{"a":1,"c":3}'))
+      expect(described_class.merge_patch_generate(:json, '{"a":1,"b":2}',
+                                                  '{"a":1,"c":3}'))
+        .to eq({ "b" => nil, "a" => 1, "c" => 3 })
+    end
+
+    it "raises PatchUnrepresentableError for a null merge-patch target" do
+      expect do
+        described_class.merge_patch_generate(:json, "{}", '{"a":null}')
+      end.to raise_error(Canon::PatchUnrepresentableError, %r{at /a})
+    end
+
+    it "raises Canon::Error for formats without a patch layer" do
+      expect do
+        described_class.patch_generate(:html, "<p>a</p>", "<p>b</p>")
+      end.to raise_error(Canon::Error, /Unsupported patch format/)
+    end
+
+    it "raises Canon::PatchError naming the failing operation" do
+      expect do
+        described_class.patch_apply(:json, '{"a":1}',
+                                    '[{"op":"replace","path":"/nope","value":1}]')
+      end.to raise_error(Canon::PatchError, %r{/nope}) { |error|
+        expect(error.op).to include('"path":"/nope"')
+      }
+    end
+  end
+
+  describe ".merge" do
+    it "merges non-overlapping JSON edits into the canonical form" do
+      result = described_class.merge(
+        :json,
+        '{"a":1,"b":{"c":2,"d":3}}',
+        '{"a":1,"b":{"c":9,"d":3}}',
+        '{"a":1,"b":{"c":2,"d":4}}',
+      )
+      expect(result).to eq(
+        merged: '{"a":1,"b":{"c":9,"d":4}}',
+        clean: true,
+        conflicts: [],
+      )
+    end
+
+    it "reports value, add/add, modify/delete and sequence conflicts" do
+      value = described_class.merge(:json, '{"a":1}', '{"a":2}', '{"a":3}')
+      expect(value[:clean]).to be(false)
+      expect(value[:merged]).to eq('{"a":2}')
+      expect(value[:conflicts]).to eq([{
+                                        path: "/a", base: 1, ours: 2, theirs: 3,
+                                        reason: :value
+                                      }])
+
+      add_add = described_class.merge(:json, "{}", '{"x":1}', '{"x":2}')
+      expect(add_add[:merged]).to eq('{"x":1}')
+      expect(add_add[:conflicts]).to eq([{
+                                          path: "/x", base: nil, ours: 1, theirs: 2,
+                                          reason: :add_add
+                                        }])
+
+      modify_delete = described_class.merge(:json, '{"a":1}', '{"a":2}', "{}")
+      expect(modify_delete[:merged]).to eq('{"a":2}')
+      expect(modify_delete[:conflicts]).to eq([{
+                                                path: "/a", base: 1, ours: 2, theirs: nil,
+                                                reason: :modify_delete
+                                              }])
+
+      overlap = described_class.merge(:json, "[1,2]", "[1,9,2]", "[1,8,2]")
+      expect(overlap[:merged]).to eq("[1,9,2]")
+      expect(overlap[:conflicts]).to eq([{
+                                          path: "", base: [], ours: [9], theirs: [8],
+                                          reason: :sequence_overlap
+                                        }])
+    end
+
+    it "merges YAML documents in canonical form" do
+      result = described_class.merge(
+        :yaml,
+        "a: 1\nb:\n  c: 2\n  d: 3\n",
+        "a: 10\nb:\n  c: 20\n  d: 3\n",
+        "a: 1\nb:\n  c: 2\n  d: 30\n",
+      )
+      expect(result[:clean]).to be(true)
+      expect(result[:merged]).to eq("---\na: 10\nb:\n  c: 20\n  d: 30\n")
+
+      conflict = described_class.merge(:yaml, "a: 1\n", "a: 2\n", "a: 3\n")
+      expect(conflict[:clean]).to be(false)
+      expect(conflict[:merged]).to eq("---\na: 2\n")
+      expect(conflict[:conflicts].first)
+        .to eq({ path: "/a", base: 1, ours: 2, theirs: 3, reason: :value })
+    end
+
+    it "refuses XML and HTML with Canon::Error" do
+      expect do
+        described_class.merge(:xml, "<r/>", "<r/>", "<r/>")
+      end.to raise_error(Canon::Error, /Unsupported merge format/)
+      expect do
+        described_class.merge(:html, "<p>a</p>", "<p>b</p>", "<p>c</p>")
+      end.to raise_error(Canon::Error, /Unsupported merge format/)
     end
   end
 
