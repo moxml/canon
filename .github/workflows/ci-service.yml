@@ -1,0 +1,87 @@
+# CI and service surface gate (moxml/canon#483): the `canon serve`
+# HTTP service integration specs, the composite GitHub Action, the
+# pre-commit hooks, the docs review gate and the container image.
+
+name: ci-service
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  specs:
+    name: Service surface specs (Ruby ${{ matrix.ruby-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby-version: ["3.3", "4.0"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby-version }}
+          bundler-cache: true
+
+      - name: Run the server, action, pre-commit and service docs specs
+        run: |
+          bundle exec rspec \
+            spec/canon/server_spec.rb \
+            spec/canon/server \
+            spec/canon/commands/serve_command_spec.rb \
+            spec/canon/ci \
+            spec/canon/docs/ci_service_spec.rb
+
+  container:
+    name: Container build and HTTP smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build -t canon:ci .
+
+      - name: CLI smoke test
+        run: docker run --rm canon:ci --help
+
+      - name: HTTP service smoke test
+        run: |
+          set -euo pipefail
+          docker run -d --name canon-ci -p 4567:4567 canon:ci
+          ok=0
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4567/health; then
+              ok=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "canon serve did not become healthy" >&2
+            docker logs canon-ci >&2 || true
+            exit 1
+          fi
+          curl -fsS http://127.0.0.1:4567/health | grep -q '"status":"ok"'
+          curl -fsS -X POST http://127.0.0.1:4567/v1/digest \
+            -H 'Content-Type: application/json' \
+            -d '{"content":"<a b=\"2\" a=\"1\"/>","format":"xml"}' \
+            | grep -q '"digest"'
+          curl -fsS -X POST http://127.0.0.1:4567/v1/canonicalize \
+            -H 'Content-Type: application/json' \
+            -d '{"content":"<root><b>2</b><a>1</a></root>","format":"xml"}' \
+            | grep -q '"content"'
+
+      - name: Stop the container
+        if: always()
+        run: |
+          docker rm -f canon-ci >/dev/null 2>&1 || true

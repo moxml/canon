@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# canon-digest-check: verify canonical digests recorded in the
+# .canon-digests manifest (moxml/canon#483).
+#
+# The manifest is a committed text file (default .canon-digests at the
+# repository root, overridable with CANON_DIGEST_MANIFEST) with one
+# entry per line:
+#
+#   <sha256-hex>  <path>
+#
+# (two spaces, like sha256sum). Blank lines and lines starting with #
+# are ignored; paths are relative to the manifest's directory. When
+# the manifest itself is among the given files every entry is checked;
+# otherwise only entries matching the given files are checked.
+set -euo pipefail
+
+CANON_BIN="${CANON_BIN:-canon}"
+MANIFEST="${CANON_DIGEST_MANIFEST:-.canon-digests}"
+
+if [ "$#" -eq 0 ]; then
+  exit 0
+fi
+
+if [ ! -f "$MANIFEST" ]; then
+  echo "canon-digest-check: manifest '$MANIFEST' not found" >&2
+  echo "  create it with one '<sha256>  <path>' line per tracked document" >&2
+  exit 1
+fi
+
+manifest_dir="$(dirname "$MANIFEST")"
+check_all=0
+for arg in "$@"; do
+  case "$arg" in
+    "$MANIFEST"|"./$MANIFEST") check_all=1 ;;
+  esac
+done
+
+status=0
+line_no=0
+while IFS= read -r line || [ -n "$line" ]; do
+  line_no=$((line_no + 1))
+  case "$line" in
+    ''|'#'*) continue ;;
+  esac
+  digest="${line%%  *}"
+  path="${line#*  }"
+  if [ "$digest" = "$line" ] || [ -z "$digest" ] || [ -z "$path" ]; then
+    echo "canon-digest-check: malformed manifest line $line_no" >&2
+    status=1
+    continue
+  fi
+  if ! printf '%s' "$digest" | grep -Eq '^[0-9a-fA-F]{64}$'; then
+    echo "canon-digest-check: malformed sha256 digest on line $line_no" >&2
+    status=1
+    continue
+  fi
+  if [ "$check_all" -eq 0 ]; then
+    selected=0
+    for arg in "$@"; do
+      if [ "${arg#./}" = "${path#./}" ]; then
+        selected=1
+        break
+      fi
+    done
+    if [ "$selected" -eq 0 ]; then
+      continue
+    fi
+  fi
+  case "$path" in
+    /*) full="$path" ;;
+    *) full="$manifest_dir/$path" ;;
+  esac
+  if [ ! -f "$full" ]; then
+    echo "canon-digest-check: $path is listed in $MANIFEST but missing on disk" >&2
+    status=1
+    continue
+  fi
+  if ! actual="$("$CANON_BIN" digest --algorithm sha256 "$full" 2>/dev/null)"; then
+    echo "canon-digest-check: failed to digest $path" >&2
+    status=1
+    continue
+  fi
+  actual="$(printf '%s' "$actual" | tr 'A-F' 'a-f')"
+  expected="$(printf '%s' "$digest" | tr 'A-F' 'a-f')"
+  if [ "$actual" != "$expected" ]; then
+    echo "canon-digest-check: digest changed for $path" >&2
+    echo "  expected $expected" >&2
+    echo "  actual   $actual" >&2
+    status=1
+  fi
+done < "$MANIFEST"
+
+exit "$status"

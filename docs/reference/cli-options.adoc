@@ -349,6 +349,33 @@ canon version [--json]
 |Emit the version report as JSON (`canon`, `ruby`, `engines`)
 |===
 
+=== `serve` command
+
+Start the JSON-over-HTTP API service exposing canonicalize, digest,
+diff, merge and patch. See link:../../interfaces/http-api/[HTTP API].
+
+[source,bash]
+----
+canon serve [--host HOST] [--port PORT] [--max-size BYTES] [--timeout SECONDS]
+----
+
+[cols="2,3"]
+|===
+|Option |Description
+
+|`--host HOST`
+|Interface to bind (default: `127.0.0.1`)
+
+|`--port PORT`
+|Port to listen on; `0` picks an ephemeral port (default: `4567`)
+
+|`--max-size BYTES`
+|Maximum request body size in bytes (default: `5242880`)
+
+|`--timeout SECONDS`
+|Per-connection read/write timeout in seconds (default: `30`)
+|===
+
 == Layer 1: Preprocessing options
 
 Controls document normalization before comparison.

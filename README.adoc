@@ -180,6 +180,38 @@ $ canon diff file1.xml file2.xml --verbose
 $ canon help
 ----
 
+=== CI, pre-commit and HTTP service
+
+[source,bash]
+----
+# Compare two documents in CI (or use the composite action .github/actions/canon)
+$ canon diff expected.xml actual.xml
+
+# Serve the JSON HTTP API on an ephemeral port
+$ canon serve --port 0
+----
+
+* **GitHub Action** — `.github/actions/canon` wraps `diff`, `merge` and
+  `digest` with text, JSON and SARIF reports and exit-code gating.
+* **Pre-commit hooks** — `.pre-commit-hooks.yaml` provides
+  `canon-format-check`, `canon-digest-check` and `canon-diff`.
+* **Container image** — `Dockerfile` builds an image with `ENTRYPOINT canon`
+  and default command `serve --host 0.0.0.0 --port 4567`.
+* **Docs** — link:docs/guides/ci-integration.adoc[CI and service integration],
+  link:docs/interfaces/http-api/index.adoc[HTTP API].
+
+Sample `.pre-commit-config.yaml`:
+
+[source,yaml]
+----
+repos:
+  - repo: https://github.com/moxml/canon
+    rev: v0.3.154
+    hooks:
+      - id: canon-format-check
+      - id: canon-digest-check
+----
+
 == Documentation
 
 === Using Canon

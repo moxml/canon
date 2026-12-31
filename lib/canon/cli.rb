@@ -758,5 +758,54 @@ module Canon
     def version
       Commands::VersionCommand.new(options).run
     end
+
+    desc "serve",
+         "Start the HTTP API service (canonicalize, digest, diff, merge, patch)"
+    long_desc <<~DESC
+      Start a minimal, stdlib-only HTTP/1.1 service exposing canon's
+      operations as JSON endpoints (moxml/canon#483):
+
+      - GET  /health           service status and version
+      - POST /v1/canonicalize  canonical form or pretty print
+      - POST /v1/digest        canonical digest
+      - POST /v1/diff          semantic comparison
+      - POST /v1/merge         structural three-way merge
+      - POST /v1/patch         generate or apply a standard patch
+
+      Each POST endpoint takes a JSON object body and returns JSON.
+      Request bodies are limited to --max-size bytes (default 5 MB) and
+      each connection carries a read/write --timeout. Malformed requests
+      receive JSON error responses with proper HTTP status codes (400,
+      404, 405, 408, 411, 413, 415, 422, 431, 500, 501).
+
+      --port 0 binds an ephemeral port; the bound address is printed to
+      stdout. SIGINT/SIGTERM shut the server down with a bounded grace
+      period.
+
+      Examples:
+
+        $ canon serve
+        $ canon serve --port 8080 --host 0.0.0.0
+        $ canon serve --port 0 --max-size 1048576
+    DESC
+    method_option :host,
+                  type: :string,
+                  default: Canon::Server::DEFAULT_HOST,
+                  desc: "Interface to bind (default: 127.0.0.1)"
+    method_option :port,
+                  type: :numeric,
+                  default: Canon::Server::DEFAULT_PORT,
+                  desc: "Port to listen on; 0 picks an ephemeral port (default: 4567)"
+    method_option :max_size,
+                  type: :numeric,
+                  default: Canon::Server::DEFAULT_MAX_SIZE,
+                  desc: "Maximum request body size in bytes (default: 5242880)"
+    method_option :timeout,
+                  type: :numeric,
+                  default: Canon::Server::DEFAULT_TIMEOUT,
+                  desc: "Per-connection read/write timeout in seconds (default: 30)"
+    def serve
+      Commands::ServeCommand.new(options).run
+    end
   end
 end

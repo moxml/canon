@@ -1,0 +1,365 @@
+---
+layout: default
+title: HTTP API
+parent: Interfaces
+nav_order: 4
+---
+= Canon HTTP API
+:toc:
+:toclevels: 3
+
+== Purpose
+
+`canon serve` starts a minimal, dependency-free HTTP/1.1 service that
+exposes canon's operations as JSON endpoints: canonicalization, canonical
+digests, semantic comparison, structural three-way merge and standard
+patch generation/application. The transport layer uses only the Ruby
+standard library (`socket`, `IO.select`, non-blocking reads and writes) —
+no web server gem is required and no new dependency is added to the
+`canon` gem.
+
+The service is designed for CI jobs, local tooling and container
+deployments: deterministic JSON responses, explicit request size limits,
+per-connection timeouts, thread-per-connection concurrency and a bounded,
+signal-safe shutdown.
+
+NOTE: This API is versioned under `/v1`. See link:#related-issues[Related
+issues] for how it sits beside CLI 2.0 (moxml/canon#453) and the WASI
+build (moxml/canon#454).
+
+== Starting the server
+
+[source,bash]
+----
+$ canon serve
+Canon server listening on http://127.0.0.1:4567
+----
+
+The bound address is printed to stdout as soon as the socket is bound and
+stdout is flushed. `--port 0` asks the operating system for an ephemeral
+port; the printed line carries the actual port, which makes the server
+easy to launch from tests. `SIGINT` and `SIGTERM` shut the server down
+cleanly with a bounded grace period for in-flight connections.
+
+=== Options
+
+[cols="2,3"]
+|===
+|Option |Description
+
+|`--host HOST`
+|Interface to bind. Default: `127.0.0.1` (loopback only).
+
+|`--port PORT`
+|Port to listen on. Default: `4567`. `0` binds an ephemeral port.
+
+|`--max-size BYTES`
+|Maximum request body size in bytes. Default: `5242880` (5 MB, matching
+the default `CANON_MAX_FILE_SIZE` guard).
+
+|`--timeout SECONDS`
+|Per-connection read deadline and write wait timeout. Default: `30`.
+|===
+
+=== Limits and guards
+
+* *Request body size*: a body larger than `--max-size` is rejected with
+  `413` (`payload_too_large`) before it is read into memory.
+* *Header size*: request lines and headers are capped at 16 KiB total and
+  100 headers (`431 header_too_large`).
+* *Read deadline*: the whole request (request line, headers, body) must
+  arrive within `--timeout` seconds (`408 request_timeout` otherwise).
+* *Node-count guards*: the comparison and merge lanes keep canon's
+  configured limits (`CANON_MAX_NODE_COUNT`, `CANON_MAX_FILE_SIZE`,
+  `CANON_MAX_DIFF_LINES`); a guard breach is answered with
+  `413 payload_too_large`.
+* *Concurrency*: each connection is handled on its own thread; one
+  request is served per connection and the response carries
+  `Connection: close`.
+* *Framing*: requests must use `Content-Length`. `Transfer-Encoding`
+  (including chunked bodies) is refused with `501 not_implemented`;
+  POST/PUT/PATCH without `Content-Length` receive `411 length_required`.
+
+== Conventions
+
+All request bodies are JSON objects (`Content-Type: application/json`;
+an absent `Content-Type` is accepted, any other media type is rejected
+with `415 unsupported_media_type`). All responses are JSON with
+`Content-Type: application/json; charset=utf-8`.
+
+* Every field is required unless the endpoint documents a default.
+* Unknown fields are rejected with `400 invalid_request` — typos never
+  pass silently.
+* Document strings are validated before the operation runs: malformed
+  XML, JSON or YAML is `400 invalid_document`, never a digest or an
+  "equivalent" result.
+* Percent-encoding is not decoded; route paths are matched literally and
+  any query string is ignored.
+
+=== Error responses
+
+[source,json]
+----
+{
+  "error": {
+    "code": "invalid_document",
+    "message": "XML parse error: ..."
+  }
+}
+----
+
+[cols="1,1,3"]
+|===
+|Status |Code |Meaning
+
+|`400` |`invalid_request` |Missing, malformed or unknown request field.
+|`400` |`invalid_json` |Request body (or a JSON patch text) is not valid JSON.
+|`400` |`invalid_document` |A document field is malformed XML, JSON or YAML.
+|`400` |`bad_request` |Malformed HTTP request framing.
+|`400` |`invalid_encoding` |Request body is not valid UTF-8.
+|`404` |`not_found` |No route for the method and path.
+|`405` |`method_not_allowed` |Path exists but not for this method; the
+`Allow` header names the valid methods.
+|`408` |`request_timeout` |Request did not complete within `--timeout`.
+|`411` |`length_required` |POST/PUT/PATCH without `Content-Length`.
+|`413` |`payload_too_large` |Body exceeds `--max-size`, or a canon size
+guard was exceeded.
+|`415` |`unsupported_media_type` |`Content-Type` present and not JSON.
+|`422` |`patch_failed` |A patch could not be applied (`Canon::PatchError`).
+|`422` |`processing_error` |Other canon processing error.
+|`431` |`header_too_large` |Request line or headers exceed the limits.
+|`500` |`internal_error` |Unexpected server failure.
+|`501` |`not_implemented` |Unsupported framing (`Transfer-Encoding`).
+|===
+
+== Endpoints
+
+[cols="1,2"]
+|===
+|Route |Description
+
+|`GET /health` |Service status, name and version.
+|`POST /v1/canonicalize` |Canonical form or pretty-printed form.
+|`POST /v1/digest` |Canonical digest (OpenSSL algorithm).
+|`POST /v1/diff` |Semantic comparison with structured differences.
+|`POST /v1/merge` |Structural three-way merge with conflict reporting.
+|`POST /v1/patch` |Generate or apply an RFC 6902 / RFC 5261 patch.
+|===
+
+=== GET /health
+
+Returns the service status. No request body is read.
+
+[source,json]
+----
+{"status":"ok","service":"canon","version":"0.3.154"}
+----
+
+=== POST /v1/canonicalize
+
+[cols="1,2"]
+|===
+|Field |Description
+
+|`content` |Required string. The document text.
+|`format` |Required. One of `xml`, `json`, `yaml`, `html`, `html4`, `html5`.
+|`mode` |Optional. `c14n` (default) or `pretty`.
+|`indent` |Optional integer 1–16 for `pretty` mode. Default: `2`.
+|`indent_type` |Optional. `space` (default) or `tab`.
+|`with_comments` |Optional boolean. Keep XML comments in `c14n` output;
+only valid for `format: xml` with `mode: c14n`.
+|===
+
+`pretty` mode supports `xml`, `json`, `yaml` and `html`. `html4` and
+`html5` are `c14n`-only.
+
+Response: `{"format": "...", "mode": "...", "content": "<canonical text>"}`.
+
+[source,bash]
+----
+curl -s http://127.0.0.1:4567/v1/canonicalize \
+  -H 'Content-Type: application/json' \
+  -d '{"content":"<a z=\"1\" a=\"2\"/>","format":"xml"}'
+----
+
+=== POST /v1/digest
+
+[cols="1,2"]
+|===
+|Field |Description
+
+|`content` |Required string. The document text.
+|`format` |Required. One of `xml`, `json`, `yaml`, `html`, `html4`, `html5`.
+|`algorithm` |Optional OpenSSL digest name (`sha256` default, `sha512`,
+...).
+|===
+
+Response: `{"format": "...", "algorithm": "...", "digest": "<hex>"}`.
+The digest is the hash of the document's canonical form, so
+canonical-equivalent documents always produce the same digest.
+
+=== POST /v1/diff
+
+[cols="1,2"]
+|===
+|Field |Description
+
+|`left` |Required string. First document.
+|`right` |Required string. Second document.
+|`format` |Required. One of `xml`, `html`, `json`, `yaml`.
+|`profile` |Optional match profile: `strict`, `rendered`,
+`spec_friendly`, `content_only`. JSON/YAML accept `strict`,
+`spec_friendly` and `content_only`; XML/HTML also accept `rendered`
+(and the HTML version profiles `html4`/`html5`).
+|`algorithm` |Optional diff algorithm: `dom` (default) or `semantic`.
+|`preprocessing` |Optional: `none`, `c14n`, `normalize` or `format`.
+|===
+
+Response:
+
+[source,json]
+----
+{
+  "equivalent": false,
+  "format": "xml",
+  "algorithm": "dom",
+  "profile": "spec_friendly",
+  "differences": [
+    {
+      "dimension": "text_content",
+      "reason": "Text: \"1\" vs \"2\"",
+      "path": "/#document[0]/root[0]/a[0]/a/text()[0]",
+      "normative": true,
+      "formatting": false,
+      "before": "1",
+      "after": "2"
+    }
+  ]
+}
+----
+
+Every difference object carries exactly these fields: `dimension`,
+`reason`, `path`, `normative`, `formatting`, `before`, `after`. XML and
+HTML differences report the diff dimension and serialized `before`/`after`
+content; JSON and YAML differences report a `null` dimension, the
+human-readable `reason` (for example `primitives differ`), the
+data-model `path` and the JSON `before`/`after` values. `equivalent` is
+`true` when there are no normative differences.
+
+The endpoint answers `200` for both outcomes; gate CI on the
+`equivalent` field (or use the GitHub Action's `exit-code` input).
+
+=== POST /v1/merge
+
+[cols="1,2"]
+|===
+|Field |Description
+
+|`base` |Required string. Common ancestor document.
+|`ours` |Required string. Our document.
+|`theirs` |Required string. Their document.
+|`format` |Required. `json` or `yaml`.
+|`conflict_style` |Optional: `report` (default, canonical merged
+document) or `markers` (merged document plus git conflict markers).
+|`marker_size` |Optional integer 1–1000 for `markers`. Default: `7`.
+|===
+
+Response:
+
+[source,json]
+----
+{
+  "format": "json",
+  "clean": false,
+  "merged": "{\"a\":2}",
+  "conflicts": [
+    {"path": "/a", "reason": "value", "base": 1, "ours": 2, "theirs": 3}
+  ]
+}
+----
+
+A conflicted merge is still answered `200`: `clean` is `false`, `merged`
+is the deterministic best-effort document (ours wins at every conflict),
+and each conflict names its RFC 6901 pointer `path`, `reason`, and the
+`base`/`ours`/`theirs` values. An empty `path` is the document root.
+
+=== POST /v1/patch
+
+`/v1/patch` has two modes selected by the fields supplied:
+
+Generate (RFC 6902 JSON Patch for JSON/YAML, RFC 5261 XML diff document
+for XML):
+
+[cols="1,2"]
+|===
+|Field |Description
+
+|`from` |Required string. Source document.
+|`to` |Required string. Target document.
+|`format` |Required. `json`, `yaml` or `xml`.
+|===
+
+Response: `{"format": "...", "operation": "generate", "patch": ...}`.
+For JSON/YAML `patch` is the operations array; for XML it is the RFC 5261
+diff document string.
+
+Apply:
+
+[cols="1,2"]
+|===
+|Field |Description
+
+|`document` |Required string. Document to patch.
+|`patch` |Required. The patch document: for JSON/YAML an operations
+array, object or JSON text; for XML the diff document string.
+|`format` |Required. `json`, `yaml` or `xml`.
+|===
+
+Response: `{"format": "...", "operation": "apply", "document": "..."}`
+where `document` is the canonical form of the patched result. A patch
+that cannot be applied (missing pointer, failed `test`, malformed XML
+operation) is `422 patch_failed`.
+
+Supplying fields from both modes is `400 invalid_request`.
+
+== Container image
+
+The repository's `Dockerfile` builds an image whose entrypoint is `canon`
+and whose default command is `serve --host 0.0.0.0 --port 4567`:
+
+[source,bash]
+----
+$ docker build -t canon:latest .
+$ docker run --rm -p 4567:4567 canon:latest
+$ curl http://127.0.0.1:4567/health
+
+# Run the CLI instead:
+$ docker run --rm -v "$PWD:/work" -w /work canon:latest diff a.xml b.xml
+----
+
+CI builds the image and smoke-tests the HTTP service inside the container
+(`.github/workflows/ci-service.yml`).
+
+== Security notes
+
+* The default bind address is `127.0.0.1`; exposing the service requires
+  `--host 0.0.0.0` or a container port mapping.
+* The service has no authentication or TLS. Put it behind an
+  authenticating reverse proxy for untrusted networks.
+* Request bodies, headers and connection time are bounded; spawn one
+  process per trusted workload rather than sharing a public instance.
+
+== Related issues
+
+* The CLI surface this service mirrors is stabilising under CLI 2.0
+  (moxml/canon#453).
+* A WASI build (moxml/canon#454) targets running canon in WASI sandboxes;
+  the HTTP service is the process-level alternative for containers and
+  CI runners.
+
+== See also
+
+* link:../../guides/ci-integration/[CI and service integration] —
+  GitHub Action, pre-commit hooks and Docker recipes.
+* link:../cli/[CLI reference] — `canon serve` and the file commands.
+* link:../../reference/cli-options/[CLI options reference]

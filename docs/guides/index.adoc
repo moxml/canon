@@ -41,6 +41,12 @@ How to extend Canon with custom comparison logic for specialized formats.
 +
 Covers: Comparator interface, adapter pattern, integration, testing.
 
+link:ci-integration[**CI and Service Integration**]::
+Recipes for the GitHub Action, pre-commit hooks, Docker and `canon serve`.
++
+Covers: composite action inputs and reports (text/JSON/SARIF), canonical
+format and digest-manifest hooks, container image, CI workflows.
+
 == By Use Case
 
 === Testing and QA

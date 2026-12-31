@@ -1,0 +1,127 @@
+name: Canon
+description: >-
+  Canonicalize, compare, merge and digest XML, HTML, JSON and YAML
+  documents with canon (diff, merge, digest). Writes text, JSON or
+  SARIF reports and gates the step on differences or conflicts.
+author: Ribose Inc.
+
+branding:
+  icon: git-compare
+  color: blue
+
+inputs:
+  command:
+    description: Operation to run - diff, merge or digest
+    required: false
+    default: diff
+  base:
+    description: >-
+      diff - the expected (left) document path; merge - the common
+      ancestor (base) document path
+    required: false
+    default: ''
+  ours:
+    description: >-
+      diff - the actual (right) document path; merge - our document path
+    required: false
+    default: ''
+  theirs:
+    description: merge - their document path
+    required: false
+    default: ''
+  paths:
+    description: >-
+      digest - file or directory paths to digest (whitespace or newline
+      separated)
+    required: false
+    default: ''
+  format:
+    description: >-
+      Explicit document format (xml, html, json, yaml); auto-detected
+      from the file extension when empty
+    required: false
+    default: ''
+  profile:
+    description: >-
+      Match profile for diff (strict, rendered, spec_friendly,
+      content_only)
+    required: false
+    default: ''
+  algorithm:
+    description: >-
+      diff algorithm for diff (dom or semantic); digest algorithm for
+      digest (sha256, sha512, ...)
+    required: false
+    default: ''
+  output-format:
+    description: Report format written to report-path - text, json or sarif
+    required: false
+    default: text
+  exit-code:
+    description: >-
+      When true (default), exit non-zero when diff finds differences or
+      merge finds conflicts; set false to always exit 0 after reporting
+    required: false
+    default: 'true'
+  install:
+    description: Install the canon gem before running
+    required: false
+    default: 'true'
+  version:
+    description: canon gem version to install (empty installs the latest release)
+    required: false
+    default: ''
+  report-path:
+    description: >-
+      Path of the generated report, relative to the workspace (default:
+      canon-report/report.<format>)
+    required: false
+    default: ''
+
+outputs:
+  result:
+    description: >-
+      diff - equivalent, different or error; merge - clean, conflicted
+      or error; digest - ok or error
+    value: ${{ steps.canon.outputs.result }}
+  exit-code:
+    description: Exit status of the canon CLI (0 success, 1 differences/conflicts)
+    value: ${{ steps.canon.outputs.exit-code }}
+  report-path:
+    description: Path of the generated report (text, JSON or SARIF)
+    value: ${{ steps.canon.outputs.report-path }}
+  sarif-path:
+    description: Path of the SARIF report (set when output-format is sarif)
+    value: ${{ steps.canon.outputs.sarif-path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install canon
+      if: ${{ inputs.install == 'true' }}
+      shell: bash
+      env:
+        CANON_VERSION: ${{ inputs.version }}
+      run: |
+        if [ -n "$CANON_VERSION" ]; then
+          gem install canon --no-document --version "$CANON_VERSION"
+        else
+          gem install canon --no-document
+        fi
+    - name: Run canon
+      id: canon
+      shell: bash
+      env:
+        CANON_ACTION_COMMAND: ${{ inputs.command }}
+        CANON_ACTION_BASE: ${{ inputs.base }}
+        CANON_ACTION_OURS: ${{ inputs.ours }}
+        CANON_ACTION_THEIRS: ${{ inputs.theirs }}
+        CANON_ACTION_PATHS: ${{ inputs.paths }}
+        CANON_ACTION_FORMAT: ${{ inputs.format }}
+        CANON_ACTION_PROFILE: ${{ inputs.profile }}
+        CANON_ACTION_ALGORITHM: ${{ inputs.algorithm }}
+        CANON_ACTION_OUTPUT_FORMAT: ${{ inputs.output-format }}
+        CANON_ACTION_EXIT_CODE: ${{ inputs.exit-code }}
+        CANON_ACTION_REPORT_PATH: ${{ inputs.report-path }}
+        CANON_ACTION_PATH: ${{ github.action_path }}
+      run: ruby "$CANON_ACTION_PATH/run.rb"
