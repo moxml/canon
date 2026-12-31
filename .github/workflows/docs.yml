@@ -38,6 +38,11 @@ jobs:
       - name: Regenerate the conformance matrix
         run: bundle exec rake conformance:report
 
+      # The parity matrix page is rendered from the committed manifest
+      # (moxml/canon#455); the build carries a fresh render.
+      - name: Regenerate the parity matrix
+        run: bundle exec rake parity:report
+
       - name: Setup Ruby
         uses: ruby/setup-ruby@v1
         with:

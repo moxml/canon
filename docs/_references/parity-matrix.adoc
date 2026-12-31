@@ -1,0 +1,404 @@
+= Cross-runtime API parity matrix
+:toc:
+:toclevels: 3
+
+The canon contract has four runtimes: the Ruby `canon` gem
+(the reference implementation), the Rust `canon-rs` crate (the
+shared core), the Python `canon-py` bindings and the TypeScript
+`canon-ts` wrapper over the canon-rs wasm bundle. This page is the
+published parity matrix: every operation canon sells, its status in
+each runtime, the public symbols that carry it, and the option
+vocabulary each runtime accepts.
+
+The machine-readable manifest is `docs/_references/parity-matrix.json`.
+This page is generated from it by `scripts/parity_matrix_report.rb`
+(`rake parity:report`); each runtime's test suite carries a contract
+gate that asserts its shipped surface against the manifest
+(`moxml/canon#455`).
+
+Status key: *shipped* — released on the runtime's main branch and
+asserted by its contract gate; *in review* — open pull request;
+*planned* — tracked gap; *—* — not offered in that runtime.
+
+== Runtimes
+
+One row per runtime: its repository, package name, the version the
+matrix was written against, and the contract test that pins it.
+
+[cols="2,2,2,1,3"]
+|===
+| Runtime | Repository | Package | Version | Contract test
+
+| Ruby canon | moxml/canon | `canon` | 0.3.154 | `spec/canon/parity_matrix_spec.rb`
+| Rust canon-rs | moxml/canon-rs | `canon-rs` | 0.1.11 | `tests/parity_surface.rs`
+| Python canon-py | moxml/canon-py | `moxml-canon` | 0.1.3 | `tests/test_parity_surface.py`
+| TypeScript canon-ts | moxml/canon-ts | `canon-ts` | 0.1.0 | `test/parity.test.mjs`
+|===
+
+== Operations
+
+One row per operation; the status cell is the runtime's posture.
+The public surface behind every shipped cell is listed under
+<<operation-detail>>.
+
+[cols="3,2,2,2,2"]
+|===
+| Operation | Ruby canon | Rust canon-rs | Python canon-py | TypeScript canon-ts
+
+| Canonical form (`canonical_form`) | shipped | shipped | shipped | shipped
+| Exclusive C14N and subset canonicalization (`xml_exclusive_subset`) | shipped | shipped | planned (moxml/canon-py#4) | planned (moxml/canon-ts#4)
+| Canonical digest (`canonical_digest`) | shipped | shipped | shipped | shipped
+| Streaming canonicalization and digest (`streaming_digest`) | shipped | shipped | shipped | shipped
+| Canonical equivalence (`equivalent`) | shipped | shipped | shipped | shipped
+| Structured diff (`diff`) | shipped | shipped | shipped | shipped
+| Semantic tree diff (`semantic_diff`) | shipped | shipped | shipped | shipped
+| Patch generation (`patch_generate`) | shipped | shipped | shipped | shipped
+| Patch application (`patch_apply`) | shipped | shipped | shipped | shipped
+| Merge patch (RFC 7396) (`merge_patch`) | shipped | shipped | shipped | shipped
+| Structural three-way merge (`merge_3way`) | shipped | shipped | shipped | shipped
+| XML and HTML three-way merge (`merge_3way_markup`) | planned (moxml/canon#478) | in review (moxml/canon-rs#44) | planned (moxml/canon#478) | planned (moxml/canon#478)
+| Deterministic CBOR (RFC 8949 4.2.1) (`cbor`) | shipped | shipped | in review (moxml/canon-py#12) | shipped
+| RDFC-1.0 (RDF Dataset Canonicalization) (`rdfc`) | shipped | shipped | in review (moxml/canon-py#12) | shipped
+| XMLDSig canonicalization toolkit (`xmldsig`) | in review (moxml/canon#488) | — | — | —
+| Word-level redline report (`redline`) | in review (moxml/canon#489) | — | — | —
+| Native engine binding (`native_engine`) | shipped | — | — | —
+| Command-line interface (`cli`) | shipped | — | — | —
+| Wasm face (`wasm`) | — | shipped | — | —
+| C ABI (libcanon) (`c_abi`) | — | shipped | — | —
+|===
+
+== Operation detail
+
+=== Canonical form (`canonical_form`)
+
+Canonical form of XML (C14N 1.1), HTML, JSON (RFC 8785 JCS) and YAML
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Ruby canon | shipped | `Canon.format`, `Canon.format_html`, `Canon.format_html4`, `Canon.format_html5`, `Canon.format_json`, `Canon.format_xml`, `Canon.format_yaml`, `Canon::Json::JCS.canonicalize`, `Canon::Xml::C14n.canonicalize` | —
+| Rust canon-rs | shipped | `canonical_bytes`, `canonical_form`, `canonical_form_with`, `jcs_canonicalize`, `jcs_serialize`, `ruby_canonical_form` | —
+| Python canon-py | shipped | `canonical_bytes`, `canonical_form`, `jcs_canonicalize`, `ruby_canonical_form` | —
+| TypeScript canon-ts | shipped | `canonicalBytes`, `canonicalForm`, `jcsCanonicalize`, `rubyCanonicalForm` | YAML is refused in the wasm bundle
+|===
+
+=== Exclusive C14N and subset canonicalization (`xml_exclusive_subset`)
+
+W3C Exclusive XML Canonicalization and C14N 1.1 subset canonicalization
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Ruby canon | shipped | `Canon::Xml::C14n.canonicalize_subset`, `Canon::Xml::ExclusiveC14n.canonicalize` | —
+| Rust canon-rs | shipped | `canonicalize_exclusive`, `canonicalize_exclusive_with`, `canonicalize_subset` | —
+| Python canon-py | planned (moxml/canon-py#4) | — | the wasm face exports xml_excl_c14n and xml_c14n_subset; no Python wrapper
+| TypeScript canon-ts | planned (moxml/canon-ts#4) | — | the wasm face exports xml_excl_c14n and xml_c14n_subset; no TypeScript wrapper
+|===
+
+=== Canonical digest (`canonical_digest`)
+
+Lowercase SHA-256 hex digest of the canonical form
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Ruby canon | shipped | `Canon.digest`, `Canon.digest_html`, `Canon.digest_html4`, `Canon.digest_html5`, `Canon.digest_json`, `Canon.digest_xml`, `Canon.digest_yaml`, `Canon::Digest.digest` | —
+| Rust canon-rs | shipped | `canonical_digest`, `ruby_canonical_digest` | —
+| Python canon-py | shipped | `canonical_digest`, `ruby_canonical_digest` | —
+| TypeScript canon-ts | shipped | `canonicalDigest`, `rubyCanonicalDigest` | —
+|===
+
+=== Streaming canonicalization and digest (`streaming_digest`)
+
+Chunked canonical digest, streaming canonical writer, file and tree digests
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Ruby canon | shipped | `Canon.canonicalize_io`, `Canon.digest_tree`, `Canon.equivalent_io?`, `Canon::Digest.canonicalize_io`, `Canon::Digest.digest_file`, `Canon::Digest.digest_io`, `Canon::Digest.digest_tree`, `Canon::Digest.equivalent_io?` | —
+| Rust canon-rs | shipped | `CanonicalStream`, `DigestStream`, `canonicalize_io`, `canonicalize_io_with`, `digest_io` | —
+| Python canon-py | shipped | `DEFAULT_CHUNK_SIZE`, `canonicalize_file`, `canonicalize_io`, `digest_file`, `digest_io` | —
+| TypeScript canon-ts | shipped | `createCanonicalStream`, `createDigestStream` | —
+|===
+
+=== Canonical equivalence (`equivalent`)
+
+Boolean canonical-equivalence answer under a match profile
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Ruby canon | shipped | `Canon::Comparison.equivalent?` | —
+| Rust canon-rs | shipped | `equivalent`, `equivalent_with_options`, `equivalent_with_profile` | —
+| Python canon-py | shipped | `equivalent` | —
+| TypeScript canon-ts | shipped | `equivalent` | —
+|===
+
+=== Structured diff (`diff`)
+
+DOM/position-based comparison returning structured differences
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Ruby canon | shipped | `Canon::Comparison.dom_diff`, `Canon::Comparison.equivalent?` | equivalent? with verbose: true returns the structured ComparisonResult
+| Rust canon-rs | shipped | `compare`, `diff`, `diff_with_match_options`, `diff_with_options`, `diff_with_profile` | —
+| Python canon-py | shipped | `diff` | profile only; per-dimension match options are tracked in moxml/canon-py#4
+| TypeScript canon-ts | shipped | `diff` | profile only
+|===
+
+=== Semantic tree diff (`semantic_diff`)
+
+Signature-based tree matching with insert/delete/update/move operations
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Ruby canon | shipped | `Canon::Comparison.semantic_diff` | also Canon::Comparison.equivalent? with diff_algorithm: :semantic
+| Rust canon-rs | shipped | `semantic_diff`, `semantic_diff_json`, `semantic_diff_json_with_options`, `semantic_diff_with_options`, `semantic_equivalent`, `semantic_equivalent_with_options` | —
+| Python canon-py | shipped | `semantic_diff`, `semantic_diff_json`, `semantic_equivalent` | —
+| TypeScript canon-ts | shipped | `semanticDiff`, `semanticDiffOptions`, `semanticEquivalent` | —
+|===
+
+=== Patch generation (`patch_generate`)
+
+Generate RFC 6902 JSON Patch (JSON/YAML) or RFC 5261 XML diff documents
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Ruby canon | shipped | `Canon.patch`, `Canon::Patch.generate`, `Canon::Patch::Xml.generate` | —
+| Rust canon-rs | shipped | `patch::generate` | —
+| Python canon-py | shipped | `patch` | —
+| TypeScript canon-ts | shipped | `patchGenerate` | —
+|===
+
+=== Patch application (`patch_apply`)
+
+Apply RFC 6902 JSON Patch or RFC 5261 XML diff documents
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Ruby canon | shipped | `Canon.apply_patch`, `Canon::Patch.apply`, `Canon::Patch::Xml.apply` | —
+| Rust canon-rs | shipped | `patch::apply`, `patch::apply_ops`, `patch::xml::apply` | —
+| Python canon-py | shipped | `apply_patch` | —
+| TypeScript canon-ts | shipped | `patchApply` | —
+|===
+
+=== Merge patch (RFC 7396) (`merge_patch`)
+
+Apply and generate RFC 7396 JSON Merge Patch documents
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Ruby canon | shipped | `Canon.merge_patch`, `Canon::Patch.merge_generate`, `Canon::Patch.merge_patch` | —
+| Rust canon-rs | shipped | `patch::merge_generate`, `patch::merge_patch` | —
+| Python canon-py | shipped | `merge_generate`, `merge_patch` | —
+| TypeScript canon-ts | shipped | `mergeGenerate`, `mergePatch` | —
+|===
+
+=== Structural three-way merge (`merge_3way`)
+
+Data-model three-way merge with conflict reporting (JSON and YAML)
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Ruby canon | shipped | `Canon.merge`, `Canon::Merge.merge` | JSON and YAML; XML/HTML tracked in moxml/canon#478
+| Rust canon-rs | shipped | `merge` | JSON and YAML; XML/HTML in review in moxml/canon-rs#44
+| Python canon-py | shipped | `merge` | JSON and YAML
+| TypeScript canon-ts | shipped | `merge` | JSON and YAML
+|===
+
+=== XML and HTML three-way merge (`merge_3way_markup`)
+
+Structural three-way merge for XML and HTML documents
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Ruby canon | planned (moxml/canon#478) | — | —
+| Rust canon-rs | in review (moxml/canon-rs#44) | `MergeOptions`, `merge::merge_with_options`, `merge_with_options` | canon-rs PR #44 adds merge_with_options, MergeOptions, wasm:merge_options and c_abi:canon_merge_options
+| Python canon-py | planned (moxml/canon#478) | — | —
+| TypeScript canon-ts | planned (moxml/canon#478) | — | —
+|===
+
+=== Deterministic CBOR (RFC 8949 4.2.1) (`cbor`)
+
+Deterministic CBOR canonical form, digest, equivalence and diff
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Ruby canon | shipped | `Canon.cbor_canonical_digest`, `Canon.cbor_canonical_form`, `Canon.cbor_diff`, `Canon.cbor_equivalent?`, `Canon::Cbor.canonical_digest`, `Canon::Cbor.canonical_form`, `Canon::Cbor.diff`, `Canon::Cbor.equivalent?` | —
+| Rust canon-rs | shipped | `cbor_canonical_digest`, `cbor_canonical_form`, `cbor_diff`, `cbor_equivalent` | —
+| Python canon-py | in review (moxml/canon-py#12) | `cbor_canonical_digest`, `cbor_canonical_form`, `cbor_diff`, `cbor_equivalent` | —
+| TypeScript canon-ts | shipped | `cborCanonicalDigest`, `cborCanonicalForm`, `cborDiff`, `cborEquivalent` | —
+|===
+
+=== RDFC-1.0 (RDF Dataset Canonicalization) (`rdfc`)
+
+RDFC-1.0 canonical N-Quads, digest, equivalence and diff
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Ruby canon | shipped | `Canon.rdfc_canonical_digest`, `Canon.rdfc_canonicalize`, `Canon.rdfc_diff`, `Canon.rdfc_equivalent?`, `Canon::Rdfc.canonical_digest`, `Canon::Rdfc.canonicalize`, `Canon::Rdfc.diff`, `Canon::Rdfc.equivalent?` | —
+| Rust canon-rs | shipped | `rdfc_canonical_digest`, `rdfc_canonicalize`, `rdfc_diff`, `rdfc_equivalent` | —
+| Python canon-py | in review (moxml/canon-py#12) | `rdfc_canonical_digest`, `rdfc_canonicalize`, `rdfc_diff`, `rdfc_equivalent` | —
+| TypeScript canon-ts | shipped | `rdfcCanonicalDigest`, `rdfcCanonicalize`, `rdfcDiff`, `rdfcEquivalent` | —
+|===
+
+=== XMLDSig canonicalization toolkit (`xmldsig`)
+
+SignedInfo/Reference canonicalization and digests, JWS/JCS signing input, RFC 7638 thumbprints
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Ruby canon | in review (moxml/canon#488) | `Canon.jcs_signing_input`, `Canon.jwk_thumbprint`, `Canon.xmldsig_reference_digest`, `Canon.xmldsig_reference_matches?`, `Canon.xmldsig_reference_octets`, `Canon.xmldsig_signed_info_digest`, `Canon.xmldsig_signed_info_octets`, `Canon::Xmldsig.jcs_signing_input`, `Canon::Xmldsig.jwk_thumbprint`, `Canon::Xmldsig.reference_digest`, `Canon::Xmldsig.reference_matches?`, `Canon::Xmldsig.reference_octets`, `Canon::Xmldsig.signed_info_digest`, `Canon::Xmldsig.signed_info_octets`, `Canon::Xmldsig::Canonicalization.canonicalize` | —
+|===
+
+=== Word-level redline report (`redline`)
+
+Inline word-level change marks and side-by-side/unified HTML redline report
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Ruby canon | in review (moxml/canon#489) | `Canon::Redline.mark`, `Canon::Redline.mark_all`, `Canon::Redline.mark_text`, `Canon::Redline.report`, `Canon::Redline.report_for`, `Canon::Redline.tokenize`, `Canon::Redline.word_diff` | —
+|===
+
+=== Native engine binding (`native_engine`)
+
+The Ruby magnus extension over canon-rs (Canon::Native)
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Ruby canon | shipped | `Canon::Native.available?`, `Canon::Native.canonical_bytes`, `Canon::Native.canonical_digest`, `Canon::Native.canonical_form`, `Canon::Native.cbor_canonical_digest`, `Canon::Native.cbor_canonical_form`, `Canon::Native.cbor_diff`, `Canon::Native.cbor_equivalent`, `Canon::Native.diff`, `Canon::Native.equivalent`, `Canon::Native.jcs_canonicalize`, `Canon::Native.merge`, `Canon::Native.merge_patch`, `Canon::Native.merge_patch_generate`, `Canon::Native.patch_apply`, `Canon::Native.patch_generate`, `Canon::Native.rdfc_canonical_digest`, `Canon::Native.rdfc_canonicalize`, `Canon::Native.rdfc_diff`, `Canon::Native.rdfc_equivalent`, `Canon::Native.ruby_canonical_digest`, `Canon::Native.ruby_canonical_form`, `Canon::Native.semantic_diff`, `Canon::Native.semantic_diff_options`, `Canon::Native.semantic_equivalent`, `Canon::Native.version` | entry points exist with or without the compiled extension; absent the extension they raise Canon::Native::NotBuiltError
+|===
+
+=== Command-line interface (`cli`)
+
+The canon executable: format, diff, patch, apply, digest and merge commands
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Ruby canon | shipped | commands: `format`, `diff`, `patch`, `apply`, `digest`, `merge` | Thor CLI (exe/canon, lib/canon/cli.rb)
+|===
+
+=== Wasm face (`wasm`)
+
+The wasm-bindgen face of canon-rs (the bundle canon-ts pins)
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Rust canon-rs | shipped | `wasm:CanonicalStream`, `wasm:DigestStream`, `wasm:canonical_bytes`, `wasm:canonical_digest`, `wasm:canonical_form`, `wasm:cbor_canonical_digest`, `wasm:cbor_canonical_form`, `wasm:cbor_diff`, `wasm:cbor_equivalent`, `wasm:diff`, `wasm:equivalent`, `wasm:jcs_canonicalize`, `wasm:merge`, `wasm:merge_generate`, `wasm:merge_patch`, `wasm:patch_apply`, `wasm:patch_generate`, `wasm:rdfc_canonical_digest`, `wasm:rdfc_canonicalize`, `wasm:rdfc_diff`, `wasm:rdfc_equivalent`, `wasm:ruby_canonical_digest`, `wasm:ruby_canonical_form`, `wasm:semantic_diff`, `wasm:semantic_diff_options`, `wasm:semantic_equivalent`, `wasm:version`, `wasm:xml_c14n_subset`, `wasm:xml_excl_c14n` | src/wasmface.rs; the bundle refuses YAML
+|===
+
+=== C ABI (libcanon) (`c_abi`)
+
+The stable C ABI over canon-rs (canon-c)
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Public surface | Note
+
+| Rust canon-rs | shipped | `c_abi:canon_abi_version`, `c_abi:canon_canonical_bytes`, `c_abi:canon_canonical_digest`, `c_abi:canon_canonical_form`, `c_abi:canon_cbor_canonical_digest`, `c_abi:canon_cbor_canonical_form`, `c_abi:canon_cbor_diff`, `c_abi:canon_cbor_equivalent`, `c_abi:canon_diff`, `c_abi:canon_equivalent`, `c_abi:canon_jcs_canonicalize`, `c_abi:canon_last_error`, `c_abi:canon_merge`, `c_abi:canon_merge_generate`, `c_abi:canon_merge_patch`, `c_abi:canon_patch_apply`, `c_abi:canon_patch_generate`, `c_abi:canon_rdfc_canonical_digest`, `c_abi:canon_rdfc_canonicalize`, `c_abi:canon_rdfc_diff`, `c_abi:canon_rdfc_equivalent`, `c_abi:canon_result_data`, `c_abi:canon_result_free`, `c_abi:canon_result_len`, `c_abi:canon_result_status`, `c_abi:canon_ruby_canonical_digest`, `c_abi:canon_ruby_canonical_form`, `c_abi:canon_string_free`, `c_abi:canon_version` | canon-c/include/canon.h
+|===
+
+== Options
+
+=== Named match profiles (`match_profiles`)
+
+Named comparison profiles accepted by the profile option
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Values | Note
+
+| Ruby canon | shipped | `content_only`, `html4`, `html5`, `rendered`, `spec_friendly`, `strict` | match_profile option; omitting it applies the format defaults (there is no 'default' profile name)
+| Rust canon-rs | shipped | `content_only`, `default`, `html4`, `html5`, `rendered`, `spec_friendly`, `strict` | Profile enum (as_str)
+| Python canon-py | shipped | `content_only`, `default`, `html4`, `html5`, `rendered`, `spec_friendly`, `strict` | profile keyword argument
+| TypeScript canon-ts | shipped | `content_only`, `default`, `html4`, `html5`, `rendered`, `spec_friendly`, `strict` | Profile union type
+|===
+
+=== Per-dimension match options (`match_dimensions`)
+
+Per-dimension match option names and behaviors
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Values | Note
+
+| Ruby canon | shipped | `attribute_order`, `attribute_presence`, `attribute_values`, `comments`, `element_position`, `key_order`, `namespace_prefix`, `structural_whitespace`, `text_content` | match: hash; xml and html share 8 dimensions, json has 3, yaml has 4
+| Rust canon-rs | shipped | `attribute_order`, `attribute_values`, `canonicalize_first`, `comments`, `element_position`, `key_order`, `namespace_prefix`, `text_content` | XmlMatchOptions, JsonMatchOptions and YamlMatchOptions fields
+| Python canon-py | planned (moxml/canon-py#4) | — | diff() takes profile only; per-dimension match options are not exposed
+| TypeScript canon-ts | planned (moxml/canon-ts#4) | — | diff() takes profile only; semanticDiffOptions.match carries comments, attributeOrder, attributeValues, textContent and elementPosition
+|===
+
+=== Preprocessing modes (`preprocessing`)
+
+Preprocessing applied before comparison
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Values | Note
+
+| Ruby canon | shipped | `c14n`, `format`, `none`, `normalize`, `rendered` | preprocessing option (per-call and match: hash)
+|===
+
+=== Semantic diff options (`semantic_options`)
+
+Options of the semantic tree diff
+
+[cols="1,1,3,3"]
+|===
+| Runtime | Status | Values | Note
+
+| Ruby canon | shipped | `hash_matching`, `match`, `match_profile`, `propagation`, `similarity_matching`, `similarity_threshold` | semantic keys travel in the match: hash (match_profile alongside); max_node_count is configured through Canon::Config
+| Rust canon-rs | shipped | `custom`, `hash_matching`, `match_by`, `max_node_count`, `move_matching`, `profile`, `propagation`, `rename_detection`, `rename_threshold`, `similarity_matching`, `similarity_threshold` | SemanticDiffOptions fields
+| Python canon-py | shipped | `hash_matching`, `match`, `match_by`, `max_node_count`, `move_matching`, `profile`, `propagation`, `rename_detection`, `rename_threshold`, `similarity_matching`, `similarity_threshold` | keyword arguments of semantic_diff, semantic_diff_json and semantic_equivalent
+| TypeScript canon-ts | shipped | `hashMatching`, `match`, `matchBy`, `maxNodeCount`, `moveMatching`, `profile`, `propagation`, `renameDetection`, `renameThreshold`, `similarityMatching`, `similarityThreshold` | SemanticDiffOptions fields
+|===
+
+== Surface notation
+
+How a symbol in the Public surface column is resolved by each
+runtime's contract test:
+
+* *Ruby canon* — Constant.method — a singleton method or module_function on the receiver constant.
+* *Rust canon-rs* — crate root item; module::item for a public module path; wasm:name for a wasm-bindgen export; c_abi:name for a canon-c/include/canon.h function.
+* *Python canon-py* — attribute of the canon package (import canon).
+* *TypeScript canon-ts* — runtime named export of src/index.ts.
+
+== Provenance
+
+* Manifest: `docs/_references/parity-matrix.json` (schema version 1).
+* Generator: `scripts/parity_matrix_report.rb` — regenerate the page with `rake parity:report`.
+* Review gates: `spec/canon/docs/parity_matrix_spec.rb` fails when this page drifts from the manifest; `spec/canon/parity_matrix_spec.rb` asserts the Ruby surface against every shipped entry.
+* Sibling contract tests (each repository vendors the manifest under its test data): `moxml/canon-rs` `tests/parity_surface.rs`, `moxml/canon-py` `tests/test_parity_surface.py`, `moxml/canon-ts` `test/parity.test.mjs`.
