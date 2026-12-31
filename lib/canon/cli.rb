@@ -420,14 +420,20 @@ module Canon
     end
 
     desc "merge",
-         "Structurally merge BASE, OURS and THEIRS (JSON or YAML) with " \
-         "conflict reporting"
+         "Structurally merge BASE, OURS and THEIRS (JSON, YAML, XML or " \
+         "HTML) with conflict reporting"
     long_desc <<~DESC
       Structurally merge two divergent edits of a common base document at
-      the data-model level (RFC 6901 JSON Pointers) — not textually, so
-      reformatting, key reordering and other canonical-equivalent
-      differences are never conflicts. JSON and YAML are supported; XML
-      and HTML are refused.
+      the data-model level — not textually, so reformatting, key/attribute
+      reordering and other canonical-equivalent differences are never
+      conflicts. JSON and YAML are merged over RFC 6901 JSON Pointers;
+      XML and HTML are merged over the element tree, with conflict paths
+      as XPath/selector paths (`doc/item[2]/@status`, `doc/a/text()[1]`).
+      XML and HTML inputs are normalized through the format's canonical
+      form first (C14N 1.1 with comments for XML, the HTML canonical form
+      for HTML), elements align by an identity attribute (`xml:id` for
+      XML, `id` for HTML) with a positional fallback, and attributes
+      merge as an expanded-name-keyed map.
 
       A conflicted merge still writes a deterministic best-effort document
       (ours wins at every conflict; every non-conflicting theirs change is
@@ -447,8 +453,9 @@ module Canon
 
         $ canon merge --base base.json --ours ours.json --theirs theirs.json
         $ canon merge --base b.yml --ours a.yml --theirs t.yml --output merged.yml
+        $ canon merge --base b.xml --ours a.xml --theirs t.xml
+        $ canon merge --base b.html --ours a.html --theirs t.html --conflict-style markers
         $ canon merge --base b.json --ours a.json --theirs t.json --conflict-style json
-        $ canon merge --base b.json --ours a.json --theirs t.json --conflict-style markers
     DESC
     method_option :base,
                   type: :string,
@@ -465,8 +472,9 @@ module Canon
     method_option :format,
                   aliases: "-f",
                   type: :string,
-                  enum: %w[json yaml],
-                  desc: "Format type (json or yaml; auto-detected from the file extension)"
+                  enum: %w[json yaml xml html],
+                  desc: "Format type (json, yaml, xml or html; " \
+                        "auto-detected from the file extension)"
     method_option :output,
                   aliases: "-o",
                   type: :string,

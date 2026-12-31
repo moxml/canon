@@ -88,15 +88,30 @@ RSpec.describe "structural merge document review" do
 
   it "cites the gate specs" do
     expect(doc).to include("spec/canon/merge_spec.rb")
+    expect(doc).to include("spec/canon/merge_xml_spec.rb")
     expect(doc).to include("spec/fixtures/merge/")
     expect(doc).to include("spec/canon/commands/merge_command_spec.rb")
     expect(doc).to include("spec/canon/cli_spec.rb")
     expect(doc).to include("spec/canon/docs/merge_spec.rb")
   end
 
+  it "documents the XML and HTML lane" do
+    ["Canon::Merge::Markup", "xml:id", "identity_attribute",
+     "text()[n]"].each do |token|
+      expect(doc).to include(token)
+    end
+    expect(doc).to include("C14N 1.1 with comments")
+    expect(doc).to include("--format json\\|yaml\\|xml\\|html")
+    result = Canon.merge('<doc><a x="1">old</a></doc>',
+                         '<doc><a x="2">old</a></doc>',
+                         '<doc><a x="3">old</a></doc>', format: :xml)
+    expect(result.conflicts.first[:path]).to eq("doc/a/@x")
+    expect(result.conflicts.first[:reason]).to eq(:value)
+  end
+
   it "cites the unsupported formats refusal" do
     expect(doc).to include("Unsupported merge format")
-    expect { Canon.merge("<r/>", "<r/>", "<r/>", format: :xml) }
-      .to raise_error(Canon::Error, /Unsupported merge format: xml/)
+    expect { Canon.merge("a = 1", "a = 2", "a = 3", format: :toml) }
+      .to raise_error(Canon::Error, /Unsupported merge format: toml/)
   end
 end

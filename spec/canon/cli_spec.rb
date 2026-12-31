@@ -297,6 +297,36 @@ RSpec.describe Canon::Cli do
       end
     end
 
+    it "merges three XML files and prints the canonical result" do
+      with_temp_file("<doc><a>1</a></doc>", ".xml") do |base|
+        with_temp_file("<doc><a>2</a></doc>", ".xml") do |ours|
+          with_temp_file("<doc><a>1</a></doc>", ".xml") do |theirs|
+            stdout, stderr, status = run_cli(
+              ["merge", "--base", base, "--ours", ours, "--theirs", theirs],
+            )
+            expect(status).to eq(0)
+            expect(stderr).to eq("")
+            expect(stdout).to eq("<doc><a>2</a></doc>\n")
+          end
+        end
+      end
+    end
+
+    it "merges three HTML files and reports selector conflicts" do
+      with_temp_file('<p id="a">one</p>', ".html") do |base|
+        with_temp_file('<p id="a">ours</p>', ".html") do |ours|
+          with_temp_file('<p id="a">theirs</p>', ".html") do |theirs|
+            stdout, stderr, status = run_cli(
+              ["merge", "--base", base, "--ours", ours, "--theirs", theirs],
+            )
+            expect(status).to eq(1)
+            expect(stderr).to include("Conflict at html/body/p/text()[1] (value)")
+            expect(stdout).to include('<p id="a">ours</p>')
+          end
+        end
+      end
+    end
+
     it "emits the JSON report with --conflict-style json" do
       with_temp_file('{"a":1}', ".json") do |base|
         with_temp_file('{"a":2}', ".json") do |ours|

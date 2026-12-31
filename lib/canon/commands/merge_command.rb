@@ -2,10 +2,10 @@
 
 module Canon
   module Commands
-    # Command for the structural three-way merge (moxml/canon#442):
-    # `canon merge --base BASE --ours OURS --theirs THEIRS` merges two
-    # divergent JSON or YAML edits of a common ancestor at the
-    # data-model level.
+    # Command for the structural three-way merge (moxml/canon#442,
+    # moxml/canon#478): `canon merge --base BASE --ours OURS --theirs
+    # THEIRS` merges two divergent JSON, YAML, XML or HTML edits of a
+    # common ancestor at the data-model level.
     #
     # Exit status: 0 for a clean merge, 1 when conflicts remain (and on
     # errors). `--output` receives the rendered result (the canonical
@@ -82,7 +82,7 @@ module Canon
         end
         ext = File.extname(@options[:base].to_s).downcase
         abort "Error: Cannot detect format from extension '#{ext}'. " \
-              "Please specify --format (json or yaml)"
+              "Please specify --format (json, yaml, xml or html)"
       end
 
       def write(text)

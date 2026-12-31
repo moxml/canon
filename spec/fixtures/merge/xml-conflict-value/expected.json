@@ -1,0 +1,14 @@
+{
+  "format": "xml",
+  "clean": false,
+  "merged": "<doc><a x=\"2\">old</a></doc>",
+  "conflicts": [
+    {
+      "path": "doc/a/@x",
+      "base": "1",
+      "ours": "2",
+      "theirs": "3",
+      "reason": "value"
+    }
+  ]
+}

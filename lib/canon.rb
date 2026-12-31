@@ -203,13 +203,13 @@ module Canon
     Canon::Patch.merge_patch(document, patch, format: format)
   end
 
-  # Structurally merge two divergent edits of a base JSON or YAML
-  # document (moxml/canon#442). See Canon::Merge for the semantics and
-  # the conflict shape.
+  # Structurally merge two divergent edits of a base JSON, YAML, XML or
+  # HTML document (moxml/canon#442, moxml/canon#478). See Canon::Merge
+  # for the semantics and the conflict shape.
   def self.merge(base, ours, theirs, format: nil, conflict_style: :report,
-                 native: :auto)
+                 native: :auto, identity_attribute: nil)
     options = { format: format, conflict_style: conflict_style,
-                native: native }
+                native: native, identity_attribute: identity_attribute }
     Canon::Merge.merge(base, ours, theirs, **options)
   end
 

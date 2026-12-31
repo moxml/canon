@@ -1,0 +1,6 @@
+{
+  "format": "html",
+  "clean": true,
+  "merged": "<html><head></head><body><div><p class=\"lead\" id=\"a\">one</p> <p id=\"b\">TWO</p></div></body></html>",
+  "conflicts": []
+}

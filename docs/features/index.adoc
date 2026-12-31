@@ -65,8 +65,9 @@ with `apply` and a round-trip guarantee.
 === Structural Merge
 
 link:merge/[**Structural Merge**]::
-Three-way merge of JSON and YAML documents at the data-model level —
-reformatting and key reordering are never conflicts.
+Three-way merge of JSON, YAML, XML and HTML documents at the data-model
+level — reformatting, key/attribute reordering and namespace-prefix
+differences are never conflicts.
 +
 * `Canon.merge` / `canon merge`
 * Conflict styles and git merge driver recipes

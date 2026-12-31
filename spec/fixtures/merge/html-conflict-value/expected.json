@@ -1,0 +1,14 @@
+{
+  "format": "html",
+  "clean": false,
+  "merged": "<html><head></head><body><p id=\"a\">ours</p></body></html>",
+  "conflicts": [
+    {
+      "path": "html/body/p/text()[1]",
+      "base": "one",
+      "ours": "ours",
+      "theirs": "theirs",
+      "reason": "value"
+    }
+  ]
+}

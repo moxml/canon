@@ -119,6 +119,25 @@ RSpec.describe Canon::Merge do
       expect(result.clean?).to be(false)
       expect(result.conflicts.first[:reason]).to eq(:value)
     end
+
+    it "merges XML detected from the document content" do
+      result = described_class.merge("<doc><a>1</a></doc>",
+                                     "<doc><a>2</a></doc>",
+                                     "<doc><a>1</a></doc>", native: false)
+      expect(result.format).to eq(:xml)
+      expect(result.clean?).to be(true)
+      expect(result.merged).to eq("<doc><a>2</a></doc>")
+    end
+
+    it "merges HTML detected from the document content" do
+      base = '<html><body><p id="a">x</p></body></html>'
+      ours = '<html><body><p id="a">y</p></body></html>'
+      result = described_class.merge(base, ours, base, native: false)
+      expect(result.format).to eq(:html)
+      expect(result.clean?).to be(true)
+      expect(result.merged)
+        .to eq('<html><head></head><body><p id="a">y</p></body></html>')
+    end
   end
 
   describe "conflict reasons" do
@@ -584,23 +603,10 @@ RSpec.describe Canon::Merge do
   end
 
   describe "errors and refusals" do
-    it "refuses XML with an unsupported merge format error" do
+    it "requires String inputs for XML and HTML merges" do
       expect do
-        described_class.merge("<r/>", "<r/>", "<r/>", format: :xml, native: false)
-      end.to raise_error(Canon::Error, /Unsupported merge format: xml/)
-    end
-
-    it "refuses HTML with an unsupported merge format error" do
-      expect do
-        described_class.merge("<p>a</p>", "<p>b</p>", "<p>c</p>",
-                              format: :html, native: false)
-      end.to raise_error(Canon::Error, /Unsupported merge format: html/)
-    end
-
-    it "refuses XML detected from the content when format is omitted" do
-      expect do
-        described_class.merge("<r/>", "<r/>", "<r/>", native: false)
-      end.to raise_error(Canon::Error, /Unsupported merge format: xml/)
+        described_class.merge({}, {}, {}, format: :xml, native: false)
+      end.to raise_error(Canon::Error, /must be Strings/)
     end
 
     it "refuses unknown formats" do
@@ -679,7 +685,7 @@ RSpec.describe Canon::Merge do
       end
     end
 
-    it "covers clean and conflicted JSON and YAML fixtures" do
+    it "covers clean and conflicted JSON, YAML, XML and HTML fixtures" do
       names = Dir.glob(File.join(MergeSpecFixtures::CORPUS_ROOT, "*"))
         .map { |dir| File.basename(dir) }
       expect(names).to include(
@@ -692,6 +698,15 @@ RSpec.describe Canon::Merge do
         "json-clean-sequence-elementwise",
         "yaml-clean-disjoint-reorder",
         "yaml-conflict-value",
+        "xml-clean-disjoint",
+        "xml-clean-reformat-attr-order",
+        "xml-clean-identity-move",
+        "xml-conflict-value",
+        "xml-conflict-add-add",
+        "xml-conflict-modify-delete",
+        "xml-conflict-sequence-overlap",
+        "html-clean-disjoint",
+        "html-conflict-value",
       )
     end
   end
@@ -741,10 +756,26 @@ RSpec.describe Canon::Merge do
       end
     end
 
-    it "refuses XML in both lanes identically" do
-      expect do
-        described_class.merge("<r/>", "<r/>", "<r/>", format: :xml, native: true)
-      end.to raise_error(Canon::Error, /Unsupported merge format: xml/)
+    it "merges XML and HTML in the native lane (or falls back to pure)" do
+      base = '<doc><a x="1">old</a></doc>'
+      ours = '<doc><a x="2">old</a></doc>'
+      theirs = '<doc><a x="3">old</a></doc>'
+      ruby = described_class.merge(base, ours, theirs,
+                                   format: :xml, native: false)
+      native = described_class.merge(base, ours, theirs,
+                                     format: :xml, native: true)
+      auto = described_class.merge(base, ours, theirs, format: :xml)
+      expect(native.report).to eq(ruby.report)
+      expect(auto.report).to eq(ruby.report)
+
+      html_base = '<div><p id="a">one</p><p id="b">two</p></div>'
+      html_ours = '<div><p id="a" class="lead">one</p><p id="b">two</p></div>'
+      html_theirs = '<div><p id="a">one</p><p id="b">TWO</p></div>'
+      html_ruby = described_class.merge(html_base, html_ours, html_theirs,
+                                        format: :html, native: false)
+      html_native = described_class.merge(html_base, html_ours, html_theirs,
+                                          format: :html, native: true)
+      expect(html_native.report).to eq(html_ruby.report)
     end
   end
 end

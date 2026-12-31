@@ -9,16 +9,19 @@ nav_order: 9
 
 == Purpose
 
-Two people edit the same JSON or YAML file on different branches. Line-based
-git merge sees text; canon sees the data model. `Canon.merge` combines two
-divergent edits of a common base document at the RFC 6901 JSON Pointer level,
-so reformatting, key reordering and other canonical-equivalent differences
-are never conflicts — and conflicting edits are reported structurally, by
-pointer and reason, instead of as opaque textual hunks.
+Two people edit the same JSON, YAML, XML or HTML file on different branches.
+Line-based git merge sees text; canon sees the data model. `Canon.merge`
+combines two divergent edits of a common base document at the data-model
+level — RFC 6901 JSON Pointers for JSON and YAML, XPath/selector paths for
+XML and HTML — so reformatting, key or attribute reordering, namespace-prefix
+spelling and other canonical-equivalent differences are never conflicts, and
+conflicting edits are reported structurally, by path and reason, instead of
+as opaque textual hunks.
 
-JSON and YAML are supported. XML and HTML merge is a documented follow-up
-(the RFC 5261 patch model is the substrate); requesting them raises
-`Canon::Error` with `Unsupported merge format`.
+All four formats are supported: JSON, YAML, XML and HTML (`html`, `html4`,
+`html5`; XHTML input keeps the XHTML lane). Formats without a structural
+merge (for example `:toml` or `:string`) raise `Canon::Error` with
+`Unsupported merge format`.
 
 == Ruby API
 
@@ -26,6 +29,8 @@ JSON and YAML are supported. XML and HTML merge is a documented follow-up
 ----
 result = Canon.merge(base, ours, theirs)            # format auto-detected
 result = Canon.merge(base, ours, theirs, format: :json)
+result = Canon.merge(base, ours, theirs, format: :xml)
+result = Canon.merge(base, ours, theirs, format: :html)
 
 result.clean?          # => true when no conflicts
 result.merged          # => canonical merged document (String)
@@ -36,9 +41,10 @@ result.report          # => { merged:, clean:, conflicts: }
 ----
 
 `Canon.merge` is a shorthand for `Canon::Merge.merge`, which returns a
-`Canon::Merge::Result`. The three documents are either Strings or already
-parsed Hash/Array values (parsed values always take the pure-Ruby lane).
-`format:` is `:json` or `:yaml`; when omitted the format is detected from the
+`Canon::Merge::Result`. JSON/YAML documents are either Strings or already
+parsed Hash/Array values (parsed values always take the pure-Ruby lane);
+XML and HTML inputs must be Strings. `format:` is `:json`, `:yaml`, `:xml`,
+`:html`, `:html4` or `:html5`; when omitted the format is detected from the
 document content. Anything else raises `Canon::Error`
 (`Unsupported merge format: ...`).
 
@@ -47,7 +53,12 @@ The engine is canon-rs's Rust merge core behind the magnus extension
 the pure-Ruby implementation mirrors it exactly and serves when the extension
 is absent. `native: false` forces the pure-Ruby lane, `native: true` forces
 the native lane; `spec/canon/merge_spec.rb` pins the differential parity of
-the two lanes.
+the two lanes. The pinned canon-rs release refuses XML and HTML in `merge`:
+a markup merge whose native call is refused with `Unsupported merge format`
+falls back to the pure-Ruby lane, so a future canon-rs release that adds
+XML/HTML accelerates the same path automatically. An explicit
+`identity_attribute:` also selects the pure-Ruby lane until the native
+binding exposes the option.
 
 == Semantics
 
@@ -76,6 +87,64 @@ over base positions:
 * past the array `base × side` cell budget (4,000,000 cells, measured per
   side) the LCS alignment is skipped and the whole array is one region.
 
+=== XML and HTML semantics
+
+XML and HTML are merged over the element/attribute/text tree model
+(`Canon::Merge::Markup`), mirroring the canon-rs XML/HTML merge:
+
+* *Normalization first.* Each input is normalized through the format's
+  canonical form before the merge — C14N 1.1 with comments for XML, the
+  HTML canonical form for HTML — so formatting whitespace, attribute order,
+  CDATA vs text and entity-spelling differences vanish before comparison.
+  Namespace prefixes are compared by expanded name (`{namespace-uri}local`),
+  so a prefix-only difference is never a conflict either.
+* *Attributes* merge as a map keyed by expanded name. Identical edits apply
+  once, one-sided additions/deletions/changes apply, both sides adding the
+  same attribute differently is an `add_add` conflict, one side modifying
+  while the other deletes is a `modify_delete` conflict, and differing
+  changes are a `value` conflict.
+* *Element children* align by identity attribute — `xml:id` for XML, `id`
+  for HTML — and fall back to canonical-subtree equality plus positional
+  alignment for unkeyed nodes (including text, comments and processing
+  instructions). Each side's edits are expressed as hunks over the base
+  children: non-overlapping hunks compose; overlapping hunks with identical
+  results merge once; an overlapping keyed region resolves element by
+  element (identity-keyed elements match by expanded name plus identity
+  value even when moved or edited, producing `add_add` / `modify_delete`
+  conflicts for elements added or deleted on one side, and a reorder by one
+  side is preserved when the other did not reorder); an equal-length overlap
+  recurses positionally; any other overlap is a `sequence_overlap` conflict
+  at the parent's selector carrying the conflicting base/ours/theirs slices.
+* *Elements, text, comments and processing instructions* merge by canonical
+  equality: equal edits are taken once, a one-sided edit wins, and
+  pairwise-different edits recurse (elements with the same expanded name) or
+  report a `value` conflict. Adjacent character-data runs are coalesced into
+  one text node (the XPath data model has one text node per run) before
+  comparison.
+
+The identity attribute is configurable through the `identity_attribute:`
+option of `Canon.merge` / `Canon::Merge.merge`:
+
+[source,ruby]
+----
+result = Canon.merge(base, ours, theirs, format: :xml, identity_attribute: "id")
+result = Canon.merge(base, ours, theirs, format: :xml,
+                     identity_attribute: "{urn:id}key")  # Clark notation
+result = Canon.merge(base, ours, theirs, format: :xml, identity_attribute: "")
+----
+
+* omitted (`nil`) — the format default: `xml:id` for XML, `id` for HTML;
+* a bare local name (`"id"`) — the no-namespace attribute;
+* `prefix:local` — a qualified attribute (`xml:local` resolves the `xml`
+  prefix; other prefixes match by lexical qualified name);
+* Clark notation (`"{urn:id}key"`) — the expanded name;
+* `""` — disables identity alignment; children align by canonical-subtree
+  equality and position only.
+
+The merged XML is rendered as C14N 1.1 *with comments* (comments and
+processing instructions survive the merge); the merged HTML is rendered in
+the HTML canonical form (for `:html`, XHTML input keeps the XHTML lane).
+
 === Conflict reasons
 
 [cols="1,4"]
@@ -86,31 +155,59 @@ over base positions:
 | both sides changed the value at the pointer to different values
 
 | `:add_add`
-| both sides added the same mapping key with different values (`base` is `nil`)
+| both sides added the same mapping key or attribute with different values
+(`base` is `nil`), or both sides inserted the same identity-keyed element
+with different content
 
 | `:modify_delete`
 | one side modified the value at the pointer while the other deleted it
 (the deleting side is `nil`)
 
 | `:sequence_overlap`
-| both sides changed overlapping regions of the same sequence
+| both sides changed overlapping regions of the same sequence — for XML and
+HTML, overlapping child edits that cannot be resolved element-wise (or
+differing reorders of keyed elements)
 |===
 
 === Conflict shape and ordering
 
 Each conflict is a Symbol-keyed Hash
 `{ path:, base:, ours:, theirs:, reason: }`: `path` is the RFC 6901 pointer
-(`""` for the document root), `reason` is one of the symbols above, and the
-values are in JSON-shaped Ruby form (mapping keys as Strings, YAML symbols
-and dates as Strings). Conflicts are reported in ascending pointer order.
+for JSON/YAML (`""` for the document root) or the XPath/selector path for
+XML/HTML, `reason` is one of the symbols above, and the values are in
+JSON-shaped Ruby form (mapping keys as Strings, YAML symbols and dates as
+Strings). Conflicts are reported in ascending path order.
 
 A conflict inside a sequence element carries the aligned element's position
 in the base sequence as its index token (`/list/3/name`); a sequence-region
 conflict addresses the sequence itself and carries the conflicting
 base/ours/theirs slices as sequences.
 
+For XML and HTML the conflict path uses the RFC 5261 selector shape of
+`Canon::Patch::Xml`, rooted at the document:
+
+* an element step is its qualified name (`doc`, `a:item`), with a one-based
+  predicate among same-expanded-name siblings when there is more than one
+  (`doc/item[2]`);
+* an attribute step is `@qname` (`doc/item[2]/@status`, `doc/@xml:id`); a
+  namespaced attribute added by both sides with different prefixes uses
+  `@{uri}local`;
+* text, comment and processing-instruction steps are `text()[n]`,
+  `comment()[n]` and `processing-instruction('target')[n]` (the predicate is
+  omitted for a PI when it is the only sibling of its target);
+* an element inserted by both sides (`add_add`) carries an explicit
+  positional predicate counted in the base parent (`doc/item[3]`), and a
+  document-level conflict path is empty.
+
+XML/HTML conflict values are Strings — the attribute value, the text or
+comment content, or the serialized node (for elements and processing
+instructions). A sequence-region conflict carries Arrays of those values.
+Absent values (the base of an `add_add` conflict, the deleting side of a
+`modify_delete` conflict) are reported as `nil`.
+
 Detection is symmetric: swapping `ours` and `theirs` yields the same conflict
-paths and reasons, with the `ours`/`theirs` values swapped.
+paths and reasons, with the `ours`/`theirs` values swapped, and a clean merge
+is commutative.
 
 === Conflict resolution policy (best-effort merged document)
 
@@ -118,7 +215,8 @@ A conflicted merge still emits a deterministic, valid document: at every
 conflict the *ours* value (including an ours deletion) is kept, and every
 non-conflicting *theirs* change is applied. The result is always rendered in
 the format's canonical form — RFC 8785 JCS for JSON, canonical key-sorted
-YAML for YAML.
+YAML for YAML, C14N 1.1 with comments for XML, the HTML canonical form for
+HTML.
 
 == Conflict styles
 
@@ -147,11 +245,11 @@ pretty-printed, with each conflict's `reason` as a string
 
 The `markers` rendering begins with the canonical merged document (the
 best-effort result, so non-conflicting changes are preserved) and appends
-one block per conflict, in ascending pointer order:
+one block per conflict, in ascending path order:
 
 ....
 <canonical merged document>
-<<<<<<< ours "<pointer>" (<reason>)
+<<<<<<< ours "<path>" (<reason>)
 <ours value>
 ||||||| base
 <base value>
@@ -162,11 +260,14 @@ one block per conflict, in ascending pointer order:
 
 * Marker lines are `<`, `|`, `=` and `>` repeated `marker_size` times
 (default 7; `--marker-size`; git's `%L`).
-* The opening marker's label is `ours "<pointer>" (<reason>)`: the RFC 6901
-pointer as a quoted string (`""` for the root).
+* The opening marker's label is `ours "<path>" (<reason>)`: the RFC 6901
+pointer or XML/HTML selector path as a quoted string (`""` for the root).
 * Present values render through the format's canonical value rendering —
 RFC 8785 JSON for JSON, canonical YAML for YAML with the leading `---`
-document marker stripped; a present null value renders as `null`.
+document marker stripped; for XML and HTML the value is its serialized
+text, and a sequence-region slice lists one serialized node per line (an
+empty slice renders as an empty section). A present null value renders
+as `null`.
 * An absent value renders as an empty section: the base of an `add_add`
 conflict, and the nil side of a `modify_delete` conflict.
 
@@ -176,6 +277,8 @@ conflict, and the nil side of a `modify_delete` conflict.
 ----
 $ canon merge --base base.json --ours ours.json --theirs theirs.json
 $ canon merge --base b.yml --ours a.yml --theirs t.yml --output merged.yml
+$ canon merge --base b.xml --ours a.xml --theirs t.xml
+$ canon merge --base b.html --ours a.html --theirs t.html
 $ canon merge --base b.json --ours a.json --theirs t.json --conflict-style json
 $ canon merge --base b.json --ours a.json --theirs t.json --conflict-style markers
 ----
@@ -193,7 +296,7 @@ $ canon merge --base b.json --ours a.json --theirs t.json --conflict-style marke
 | `--theirs FILE`
 | their document (required)
 
-| `--format json\|yaml`
+| `--format json\|yaml\|xml\|html`
 | overrides format auto-detection
 
 | `--output FILE`
@@ -211,8 +314,8 @@ no recognized extension (git `%P`)
 |===
 
 Format auto-detection uses the extension of `--path`, then of the base,
-ours and theirs files (`.json`, `.yaml`, `.yml`); use `--format` when none
-matches.
+ours and theirs files (`.json`, `.yaml`, `.yml`, `.xml`, `.html`, `.htm`);
+use `--format` when none matches.
 
 === Exit-code contract
 
@@ -222,8 +325,9 @@ matches.
   stdout or `--output`.
 
 With `report` and `markers` styles each conflict is also listed on stderr as
-`Conflict at <pointer> (<reason>)` (`(root)` for the empty pointer); the
-`json` style is self-contained and writes nothing to stderr.
+`Conflict at <pointer> (<reason>)` (`(root)` for the empty pointer; the
+selector path for XML/HTML); the `json` style is self-contained and writes
+nothing to stderr.
 
 == Git integration
 
@@ -242,6 +346,8 @@ git config merge.canon.driver 'canon merge --base "%O" --ours "%A" --theirs "%B"
 *.json merge=canon
 *.yaml merge=canon
 *.yml  merge=canon
+*.xml  merge=canon
+*.html merge=canon
 ----
 
 The driver placeholders are git's `%O` (base ancestor), `%A` (our version —
@@ -273,6 +379,8 @@ git config diff.canon.cachetextconv true
 *.json diff=canon
 *.yaml diff=canon
 *.yml  diff=canon
+*.xml  diff=canon
+*.html diff=canon
 ----
 
 A textconv is a display transformation only: it never changes `git diff`
@@ -283,8 +391,9 @@ exit status, `git patch` output, or what is committed.
 The semantics, conflict reasons, sequence alignment, property invariants
 (`merge(base, x, x) == canonical(x)`, `merge(base, base, theirs) ==
 canonical(theirs)`, conflict symmetry), conflict styles and the differential
-parity with the native engine are gated by `spec/canon/merge_spec.rb`; the
-merge corpus (clean, reformat/key-reorder non-conflict, and conflicting
-fixtures in JSON and YAML) lives under `spec/fixtures/merge/`; the CLI by
+parity with the native engine are gated by `spec/canon/merge_spec.rb` and
+the XML/HTML lane by `spec/canon/merge_xml_spec.rb`; the merge corpus
+(clean, reformat/key-reorder non-conflict, and conflicting fixtures in JSON,
+YAML, XML and HTML) lives under `spec/fixtures/merge/`; the CLI by
 `spec/canon/commands/merge_command_spec.rb` and `spec/canon/cli_spec.rb`;
 this document by `spec/canon/docs/merge_spec.rb`.

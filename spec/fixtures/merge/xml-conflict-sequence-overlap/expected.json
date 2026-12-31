@@ -1,0 +1,14 @@
+{
+  "format": "xml",
+  "clean": false,
+  "merged": "<doc><p>b</p></doc>",
+  "conflicts": [
+    {
+      "path": "doc",
+      "base": ["<p>a</p>"],
+      "ours": [],
+      "theirs": ["<p>A</p>"],
+      "reason": "sequence_overlap"
+    }
+  ]
+}
