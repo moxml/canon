@@ -1,0 +1,161 @@
+= RDF Dataset Canonicalization 1.0 (RDFC-1.0)
+
+This document specifies canon's RDF Dataset Canonicalization 1.0
+lane as shipped by `Canon::Rdfc` (moxml/canon#446). Reviewed against
+the implementation by `spec/canon/docs/rdfc_spec.rb` (the W6.3
+review-gate pattern); the W3C conformance suite is driven by
+`spec/canon/rdfc_spec.rb` over the vendored fixtures in
+`spec/fixtures/rdfc10/`.
+
+== 1. Scope
+
+RDFC-1.0 — the W3C Recommendation of 2024, formerly URDNA2015 — is
+the standard canonical form for RDF datasets: canonical N-Quads over
+a deterministic blank node relabeling. It is the graph-shaped
+sibling of Canonical XML and JCS: signed RDF and JSON-LD documents
+(Verifiable Credentials Data Integrity, knowledge graphs, Solid)
+need one byte-stable serialization of a dataset whose blank node
+labels are arbitrary.
+
+The input is a strict N-Quads document (RDF 1.1 N-Quads grammar);
+the output is its canonical N-Quads form under SHA-256.
+
+== 2. The entry points
+
+`Canon::Rdfc.canonicalize(input)` returns the canonical N-Quads form
+(`max_deep_iterations:` overrides the Hash N-Degree Quads work
+budget). `Canon::Rdfc.canonicalize_with_identifiers(input)` returns
+a `Canon::Rdfc::Canonicalization` carrying `canonical_nquads` and
+`issued_identifiers` (each input blank node label mapped to its
+`c14n` label).
+
+`Canon::Rdfc.canonical_digest(input, algorithm: "sha256")` returns
+the lowercase SHA-256 hex digest of the canonical N-Quads bytes —
+`DEFAULT_ALGORITHM` is `"sha256"`. SHA-256 is RDFC-1.0's hash
+algorithm: any other algorithm is refused with `Canon::RdfcError`.
+
+`Canon::Rdfc.equivalent?(first, second)` is true when the two
+canonical forms are identical: IRIs, literals, datatypes and
+language tags must match term-for-term; only blank node labels are
+renamed.
+
+`Canon::Rdfc.diff(first, second)` returns a `Canon::Rdfc::DiffResult`
+over the canonical datasets: `equivalent?`, and `differences` — each
+a `Canon::Rdfc::Difference` with `graph` (`""` for the default graph,
+otherwise the canonical graph term `<iri>` or `_:c14nN`), `kind`
+(`:missing_quad` — present only in the first dataset;
+`:extra_quad` — present only in the second), `statement` (the
+canonical statement without its trailing newline) and `message`.
+Differences sort by `(graph, statement, kind)`.
+
+The top-level shorthands `Canon.rdfc_canonicalize`,
+`Canon.rdfc_canonical_digest`, `Canon.rdfc_equivalent?` and
+`Canon.rdfc_diff` delegate to these methods.
+
+== 3. The algorithm (Section 4)
+
+The implementation is pure Ruby, without the native extension. It
+mirrors the RDFC-1.0 Section 4 algorithm in
+`Canon::Rdfc::Canonicalizer`:
+
+* *Canonical issuer* (`Canon::Rdfc::IdentifierIssuer`, Section 4.5):
+  maps existing blank node identifiers to `<prefix><counter>`, in
+  issuance order. The canonical issuer's prefix is `c14n`;
+  temporary issuers in the N-degree search use prefix `b`.
+* *Hash First Degree Quads* (Section 4.6): each blank node's mention
+  set is serialized in canonical N-Quads form with the reference
+  node written as `_:a` and every other blank node as `_:z`, sorted
+  into code point order, concatenated and SHA-256 hashed.
+* *Unique first-degree hashes* receive canonical identifiers in code
+  point order of the hash; the rest are deferred to the N-degree
+  pass, grouped by shared hash.
+* *Hash N-Degree Quads* (Section 4.8) with hash-related blank nodes
+  (Section 4.7, position + `<predicate>` + canonical identifier,
+  issued identifier or first-degree hash): for each related hash the
+  related blank node list is explored over every permutation with a
+  temporary issuer, recursing into newly reached nodes, and the
+  shortest then code point least gossip path is kept. The results
+  sort by N-degree hash and the chosen temporary issuers' identifiers
+  are issued in order by the canonical issuer.
+* *Serialize*: the dataset is relabeled with the issued identifiers
+  and every quad is serialized in canonical N-Quads form, sorted into
+  code point order.
+
+The hash values are SHA-256 throughout. The implementation matches
+the reference examples: Section 4.4.2 Example 2 (unique hashes:
+`e0` -> `c14n0`, `e1` -> `c14n1`), Example 3 (shared first-degree
+hash, N-degree refinement: `e0` -> `c14n3`, `e1` -> `c14n2`, `e2` ->
+`c14n0`, `e3` -> `c14n1`) and Section 9.2's double circle (the
+symmetric graph serializes as `_:c14n0` and `_:c14n1` connected by
+`next` and `prev` in both directions).
+
+== 4. Canonical N-Quads (Appendix A)
+
+The syntax surface is `Canon::Rdfc::NQuads`, with the value types
+`Canon::Rdfc::Dataset`, `Canon::Rdfc::Quad`, `Canon::Rdfc::Iri`,
+`Canon::Rdfc::BlankNode` and `Canon::Rdfc::Literal`, and the
+datatype constants `XSD_STRING` and `RDF_LANGSTRING`.
+
+* Parsing is strict RDF 1.1 N-Quads: `IRIREF` IRIs must be absolute
+  and escape with `\u`/`\U`; literals allow `ECHAR` and `UCHAR`
+  escapes, an optional language tag (`rdf:langString`) or
+  `^^<datatype>` (absent = `xsd:string`); blank node labels follow
+  the Turtle `BLANK_NODE_LABEL` productions; the optional fourth term
+  is the graph label (absent = default graph). Comments, horizontal
+  whitespace and `LF`/`CR`/`CRLF` line endings are handled; identical
+  quads collapse (`Dataset` is a set), and the parse errors are
+  `Canon::NQuadsParseError` carrying `line` and `column` ("line N,
+  column M: ...").
+* Serialization writes one statement per line, single spaces and a
+  trailing ` .\n`; literal lexical forms use `ECHAR` short escapes for
+  backspace, tab, line feed, form feed, carriage return, double quote
+  and backslash, and uppercase `UCHAR` for `U+0000..=U+0007`, `U+000B`,
+  `U+000E..=U+001F`, `U+007F` and `U+FFFE`/`U+FFFF`, everything else
+  native; `IRIREF` characters outside the production become
+  uppercase `\uXXXX`; an `xsd:string` datatype IRI is omitted;
+  language tags are preserved as written (no case folding).
+* Literal lexical forms are preserved exactly: RDF 1.1 literal term
+  equality is lexical, so `"01"^^xsd:integer` and `"1"^^xsd:integer`
+  are distinct quads. IRIs are never rewritten, and datatypes are
+  untouched. Only blank node labels are relabeled.
+* `Canon::Rdfc::NQuads.serialize(dataset)` sorts statements into code
+  point order; `serialize_quad`, `serialize_quad_with` (label
+  resolver used by the hash placeholders) and `serialize_term` expose
+  the smaller units.
+
+== 5. Hazard limits
+
+Dataset poisoning defense (Section 7.1):
+
+* `MAX_QUADS` = `1_000_000` distinct quads per document; past it,
+  `Canon::SizeLimitExceededError` with `limit_type` `:rdfc_quads`.
+* `MAX_RECURSION_DEPTH` = `512` for Hash N-Degree Quads; past it,
+  `Canon::SizeLimitExceededError` with `limit_type` `:rdfc_depth`.
+* The number of Hash N-Degree Quads calls is capped at the cube of
+  the number of blank nodes sharing a first-degree hash (the W3C
+  suite's "high" complexity tier, rdf-canonize's
+  `maxWorkFactor = 3`). Exhaustion raises `Canon::RdfcError` with
+  "maximum Hash N-Degree Quads iterations exceeded (N)". The default
+  admits the computable poison vectors and refuses the poison clique
+  `test074`; `max_deep_iterations:` overrides the cap (`0` refuses
+  any N-degree work).
+
+== 6. Conformance and out of scope
+
+The vendored W3C RDF Dataset Canonicalization test suite
+(`spec/fixtures/rdfc10/`, upstream `w3c/rdf-canon` commit
+`5ffaaa13c0e19a2a2f9e60d0ecd9efaf3edab633`, `PROVENANCE.md` and
+`LICENCE.md` alongside) gates the lane: 63 SHA-256 eval tests
+(`test*-in.nq` -> `test*-rdfc10.nq`, byte-for-byte), the `test074`
+poison-clique refusal, and 20 issued-identifiers-map tests
+(`test*-rdfc10map.json`). `test075` is skipped: the manifest marks it
+`SHA384`, and RDFC-1.0 specifies SHA-256.
+
+Out of scope: JSON-LD expansion to an RDF dataset (a separate
+stretch), alternative hash algorithms, JSON-LD `rdf:JSON` literal
+normalization, generalized RDF and RDF-star triple terms, and native
+acceleration of the pure-Ruby algorithm.
+
+Idempotence: `canonicalize(canonicalize(x)) == canonicalize(x)` for
+every valid N-Quads document `x`, and the canonical form is
+invariant under blank node relabeling and quad reordering.

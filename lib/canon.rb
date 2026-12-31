@@ -18,6 +18,7 @@ module Canon
   autoload :Merge, "canon/merge"
   autoload :Native, "canon/native"
   autoload :Patch, "canon/patch"
+  autoload :Rdfc, "canon/rdfc"
 
   SUPPORTED_FORMATS = %i[xml yaml json html html4 html5 string].freeze
 
@@ -231,6 +232,35 @@ module Canon
   # Canon::Cbor::DiffResult and Canon::Cbor::Difference.
   def self.cbor_diff(first, second)
     Cbor.diff(first, second)
+  end
+
+  # The RDFC-1.0 canonical N-Quads form of an N-Quads document
+  # (moxml/canon#446): deterministic blank node relabeling (`_:c14n0`,
+  # `_:c14n1`, ...), statements in code point order, canonical escaping.
+  # See Canon::Rdfc for the algorithm, hazard limits and the issued
+  # identifiers map.
+  def self.rdfc_canonicalize(content, max_deep_iterations: nil)
+    Rdfc.canonicalize(content, max_deep_iterations: max_deep_iterations)
+  end
+
+  # The lowercase SHA-256 hex digest of the RDFC-1.0 canonical N-Quads
+  # form of an N-Quads document. SHA-256 is RDFC-1.0's hash algorithm;
+  # other algorithms are refused.
+  def self.rdfc_canonical_digest(content, algorithm: Rdfc::DEFAULT_ALGORITHM)
+    Rdfc.canonical_digest(content, algorithm: algorithm)
+  end
+
+  # Whether two N-Quads documents describe equivalent RDF datasets:
+  # identical canonical N-Quads forms (isomorphic up to blank node
+  # relabeling).
+  def self.rdfc_equivalent?(first, second)
+    Rdfc.equivalent?(first, second)
+  end
+
+  # Structured statement-level diff of two N-Quads documents over their
+  # canonical N-Quads forms. See Canon::Rdfc::DiffResult.
+  def self.rdfc_diff(first, second)
+    Rdfc.diff(first, second)
   end
 end
 
