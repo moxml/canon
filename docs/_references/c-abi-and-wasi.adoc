@@ -1,0 +1,401 @@
+= The C ABI and WASI distribution (libcanon and canon-wasi)
+
+This document specifies how the Rust runtime of the canon contract,
+https://github.com/moxml/canon-rs[canon-rs], reaches consumers that are
+not Rust, Python, Ruby or TypeScript: the stable C ABI (`libcanon`,
+crate `canon-c`) and the WASI command (`canon-wasi`, wasm32-wasip1).
+It is the reference page for moxml/canon#454. Reviewed against the
+implementation by `spec/canon/docs/c_abi_wasi_spec.rb` (the W6.3
+review-gate pattern).
+
+The canonical sources are the header
+https://github.com/moxml/canon-rs/blob/main/canon-c/include/canon.h[`canon-c/include/canon.h`]
+and the crate guides
+https://github.com/moxml/canon-rs/blob/main/canon-c/README.md[`canon-c/README.md`]
+and
+https://github.com/moxml/canon-rs/blob/main/canon-wasi/README.md[`canon-wasi/README.md`].
+This page summarizes the contract; the header is normative for the C
+surface.
+
+== 1. Scope
+
+* *C ABI (`libcanon`, crate `canon-c`)* — a versioned `canon_*` C symbol
+  surface over canon-rs for C, Go (cgo), Java (JNI / Foreign Function &
+  Memory API), .NET (P/Invoke), PHP (FFI) and any other C-ABI consumer.
+  It builds a shared library (`libcanon.so` / `libcanon.dylib` /
+  `canon.dll`), a static library (`libcanon.a` / `canon.lib`) and an
+  rlib from the same crate as the Rust runtime.
+* *WASI command (`canon-wasi`)* — canon-rs as a `wasm32-wasip1` command:
+  canonical forms, canonical digests, equivalence and diff over stdin or
+  WASI preopens, packaged as one `.wasm` module for sandboxed and edge
+  invocation.
+* *Smoke tests* — a C program (`canon-c/tests/c/smoke.c`), a Go cgo
+  program (`canon-c/tests/go/main.go`) and a WASI shell driver
+  (`canon-wasi/tests/smoke.sh`), all asserting the same
+  conformance-corpus goldens (`tests/fixtures/conformance.json`,
+  `tests/fixtures/html_conformance.json`) the Rust and Ruby runtimes
+  assert.
+
+The wasm-bindgen face (`src/wasmface.rs`, `wasm32-unknown-unknown`,
+`--features wasm`, the bundle moxml/canon-ts pins) is a separate
+delivery and stays unchanged.
+
+== 2. The C ABI (`libcanon`)
+
+=== 2.1 Versioning
+
+* `CANON_ABI_VERSION` (currently `1`) in `canon.h` is the ABI version the
+  header describes. `canon_abi_version()` returns the same value from
+  the loaded library; a consumer checks
+  `canon_abi_version() == CANON_ABI_VERSION` at load time.
+* The ABI version is bumped on any incompatible change to symbols, types
+  or documented semantics. Additive functions keep the version.
+* `canon_version()` returns the wrapped canon-rs crate version (e.g.
+  `"0.1.11"`) as a static string valid for the process lifetime — do
+  not free it. The ABI version is independent of the crate version.
+
+=== 2.2 Result handles and memory ownership
+
+* Every data-producing function returns an allocated `canon_result *`
+  handle. Read it with `canon_result_status`, `canon_result_data`,
+  `canon_result_len`, then release it with `canon_result_free`. Never
+  call `free()` on a `canon_result`.
+* `canon_result_data(result, &len)` returns a borrowed pointer valid
+  only until the result is freed. The payload is UTF-8 bytes of length
+  `*len`, always followed by a NUL byte at index `*len` (not counted in
+  `*len`) for C-string convenience. On a failed result the payload is
+  the error message; a NULL result is reported as
+  `CANON_ERROR_INVALID_ARGUMENT` by the accessors.
+* `canon_last_error()` returns a newly allocated copy of the calling
+  thread's last error message (or NULL after a successful call); release
+  it with `canon_string_free`. `canon_string_free(NULL)` and
+  `canon_result_free(NULL)` are no-ops.
+* Every data-producing and comparison call clears the calling thread's
+  last-error slot before it runs and sets it on failure. Accessors and
+  free functions do not touch the slot. The slot is thread-local; all
+  functions are reentrant and result handles are independent.
+* No panic crosses the ABI: every fallible entry point runs under
+  `catch_unwind` and reports `CANON_ERROR_PANIC` on an internal panic,
+  with the message in the last-error slot.
+
+=== 2.3 Inputs and status codes
+
+* `format` is a NUL-terminated ASCII format name: `xml`, `json`, `yaml`
+  (or `yml`), `html`, `html4`, `html5`, or `string`
+  (comparison-only). An unknown format is `CANON_ERROR_UNSUPPORTED`.
+* `profile` is a NUL-terminated comparison profile name: `default`,
+  `strict`, `rendered`, `spec_friendly`, `content_only`, `html4` or
+  `html5`. NULL or an empty string selects `default`.
+* Document and patch inputs are explicit `(pointer, length)` UTF-8 byte
+  pairs; they need not be NUL-terminated. A NULL pointer with length 0 is
+  the empty document; a NULL pointer with non-zero length is
+  `CANON_ERROR_INVALID_ARGUMENT`; bytes that are not valid UTF-8 are
+  `CANON_ERROR_INVALID_ARGUMENT`.
+* The `canon_cbor_*` functions take `(pointer, length)` *raw byte*
+  pairs: CBOR input is binary, is never validated as UTF-8, and
+  `canon_cbor_canonical_form` returns binary CBOR.
+* The `canon_rdfc_*` functions take UTF-8 N-Quads text pairs.
+
+[cols="1,2"]
+|===
+| Status | Meaning
+| `CANON_OK` (0) | Success
+| `CANON_ERROR_INVALID_ARGUMENT` (1) | NULL required pointer, NULL document pointer with non-zero length, NULL `out_equivalent`, bad length, or non-UTF-8 input
+| `CANON_ERROR_UNSUPPORTED` (2) | Unsupported format, profile or patch/merge format (HTML has no patch layer; only JSON and YAML merge)
+| `CANON_ERROR_PARSE` (3) | Malformed XML/HTML/JSON/YAML/CBOR/N-Quads, a C14N or JCS refusal, duplicate JSON keys, out-of-range JCS numbers, CBOR duplicate map key, RDFC-1.0 work-budget refusal, or a CBOR/RDFC hazard limit
+| `CANON_ERROR_PATCH` (4) | A patch operation failed (unresolved pointer, failed `test`, out-of-range index, unknown op) or the documents cannot be represented in the requested patch format
+| `CANON_ERROR_PANIC` (5) | Internal panic caught at the ABI boundary
+|===
+
+=== 2.4 Functions
+
+Data-producing functions return `canon_result *`; `canon_equivalent`,
+`canon_cbor_equivalent` and `canon_rdfc_equivalent` are status-only and
+return `canon_status` while setting `*out_equivalent` to 1 or 0.
+
+[cols="2,3"]
+|===
+| Function | Purpose
+| `canon_abi_version()` | ABI version (`CANON_ABI_VERSION`)
+| `canon_version()` | Wrapped canon-rs crate version (static; do not free)
+| `canon_canonical_form(format, input, input_len)` | Canonical form: XML C14N 1.1 without comments, JSON RFC 8785 JCS, key-sorted YAML, HTML canonical form
+| `canon_canonical_bytes(format, input, input_len)` | Canonical form as UTF-8 bytes
+| `canon_canonical_digest(format, input, input_len)` | Lowercase SHA-256 hex digest of the canonical form
+| `canon_ruby_canonical_form(format, input, input_len)` | Ruby `Canon.format` parity (JSON: sorted pretty JSON)
+| `canon_ruby_canonical_digest(format, input, input_len)` | Ruby `Canon.digest` parity
+| `canon_jcs_canonicalize(input, input_len)` | RFC 8785 JCS canonicalization of JSON
+| `canon_cbor_canonical_form(input, input_len)` | RFC 8949 Section 4.2.1 deterministic CBOR encoding (binary payload; raw-byte input)
+| `canon_cbor_canonical_digest(input, input_len)` | SHA-256 hex digest of the canonical CBOR bytes
+| `canon_cbor_equivalent(first, first_len, second, second_len, out_equivalent)` | Sets `*out_equivalent` to 1 or 0
+| `canon_cbor_diff(first, first_len, second, second_len)` | CBOR diff as JSON text (`equivalent`, `differences`)
+| `canon_rdfc_canonicalize(input, input_len)` | W3C RDFC-1.0 canonical N-Quads for an N-Quads document
+| `canon_rdfc_canonical_digest(input, input_len)` | SHA-256 hex digest of the canonical N-Quads form
+| `canon_rdfc_equivalent(first, first_len, second, second_len, out_equivalent)` | Sets `*out_equivalent` to 1 or 0 (RDF dataset isomorphism)
+| `canon_rdfc_diff(first, first_len, second, second_len)` | RDF dataset diff as JSON text (`equivalent`, `differences`)
+| `canon_equivalent(format, first, first_len, second, second_len, profile, out_equivalent)` | Sets `*out_equivalent` to 1 or 0
+| `canon_diff(format, first, first_len, second, second_len, profile)` | Structured comparison as JSON text
+| `canon_merge(format, base, base_len, ours, ours_len, theirs, theirs_len)` | Structural three-way merge (JSON/YAML) as JSON text
+| `canon_patch_generate(format, from, from_len, to, to_len)` | RFC 6902 operations (JSON/YAML) or RFC 5261 `<diff>` (XML)
+| `canon_patch_apply(format, document, document_len, patch, patch_len)` | Apply an RFC 6902 or RFC 5261 patch
+| `canon_merge_patch(format, target, target_len, patch, patch_len)` | Apply an RFC 7396 JSON Merge Patch
+| `canon_merge_generate(format, from, from_len, to, to_len)` | Generate an RFC 7396 merge patch as JSON text
+| `canon_result_status(result)` | Result status (`CANON_ERROR_INVALID_ARGUMENT` for NULL)
+| `canon_result_data(result, &len)` | Borrowed payload (or error message); NUL-terminated at `len`
+| `canon_result_len(result)` | Payload length in bytes (0 for NULL)
+| `canon_result_free(result)` | Free a result handle (NULL is a no-op)
+| `canon_last_error()` | Newly allocated copy of the thread's last error message, or NULL
+| `canon_string_free(string)` | Free a string from `canon_last_error` (NULL is a no-op)
+|===
+
+=== 2.5 Result shapes
+
+`canon_diff` returns JSON text with object keys sorted:
+
+[source,json]
+----
+{
+  "differences": [
+    {
+      "code": "unequal_primitives",
+      "dimension": "value",
+      "normative": true,
+      "path": "key",
+      "reason": "primitives differ: \"value1\" vs \"value2\"",
+      "value_a": "value1",
+      "value_b": "value2"
+    }
+  ],
+  "equivalent": false,
+  "format": "json",
+  "profile": "default",
+  "profile_definition": null,
+  "summary": "Not equivalent: ..."
+}
+----
+
+`canon_merge` returns JSON text with `merged` (the merged document in the
+format's canonical form), `clean`, and `conflicts` (each with `path`,
+`reason`, `base`, `ours`, `theirs` in ascending RFC 6901 pointer order;
+absent values are `null`). `canon_patch_generate` returns compact RFC 6902
+JSON text for JSON and YAML, or an RFC 5261 `<diff>` XML document for
+XML. `canon_patch_apply` and `canon_merge_patch` return the patched
+document in the patch layer's rendered canonical form (for JSON, Ruby
+canon's sorted pretty JSON; for XML, C14N 1.1 with comments; for YAML,
+the key-sorted canonical form). The diff and merge JSON shapes match the
+wasm bundle's `diff` and `merge` exports (`src/wasmface.rs`).
+
+The conformance goldens the C smoke test pins (the same values the Rust
+and Ruby runtimes assert):
+
+[cols="2,3"]
+|===
+| Operation | Golden
+| XML canonical form of `<r b="2" a="1"/>` | `<r a="1" b="2"></r>`
+| XML canonical digest | `c26e858d13007de4510422bd23a80bd7fd6bababd661a242586896ab2fae7023`
+| JSON JCS canonical form of `{"b": 2, "a": [1, true, null]}` | `{"a":[1,true,null],"b":2}`
+| JSON JCS canonical digest | `d5138eba6545bfd591d7ac0cd424287d99ea070d60c623eabee2fc82697500bd`
+| JSON Ruby-formatter digest | `d03fb50656146e3a3f751d732954b274a405e3e32ff0d6e27ff50d376681e563`
+| HTML canonical form of `<p>hi</p>` | `<html><head></head><body><p>hi</p></body></html>`
+| HTML canonical digest | `4e6536be746d833c4309428adae5fd624126ffd370b0fc3fff5d89dde87188cb`
+|===
+
+=== 2.6 Build, test and release artifacts
+
+`canon-c` is its own workspace root (`publish = false`). The
+`--features vendored` lane compiles the leptris and yeptris engines from
+their bundled C sources with a C compiler:
+
+[source,bash]
+----
+cd canon-c
+cargo build --release --features vendored
+# target/release/libcanon.so (Linux), libcanon.dylib (macOS), canon.dll (Windows)
+# target/release/libcanon.a, canon.lib, canon.dll.lib
+canon-c/tests/c/run.sh        # C smoke test against include/canon.h
+canon-c/tests/go/run.sh       # Go cgo smoke test
+cargo test --features vendored  # Rust-side ABI coverage (canon-c/tests/abi.rs)
+----
+
+https://github.com/moxml/canon-rs/blob/main/.github/workflows/c-abi.yml[`.github/workflows/c-abi.yml`]
+builds `canon-c`, runs the C smoke program
+https://github.com/moxml/canon-rs/blob/main/canon-c/tests/c/smoke.c[`canon-c/tests/c/smoke.c`]
+on Ubuntu, macOS and Windows, and the Go cgo smoke program
+https://github.com/moxml/canon-rs/blob/main/canon-c/tests/go/main.go[`canon-c/tests/go/main.go`]
+on Ubuntu. On a published GitHub release it packages and attaches:
+
+* `canon-c-<version>-x86_64-unknown-linux-gnu.tar.gz` — `canon.h`,
+  `libcanon.so`, `libcanon.a`
+* `canon-c-<version>-aarch64-apple-darwin.tar.gz` — `canon.h`,
+  `libcanon.dylib`, `libcanon.a`
+* `canon-c-<version>-x86_64-pc-windows-msvc.zip` — `canon.h`,
+  `canon.dll`, `canon.dll.lib`, `canon.lib`
+
+== 3. Calling the C ABI from other languages
+
+=== 3.1 C
+
+Compile with the shared library and an rpath (or a loader path):
+
+[source,bash]
+----
+cc -std=c11 -Wall -Wextra -I canon-c/include example.c \
+  -L canon-c/target/release -lcanon \
+  -Wl,-rpath,"$(pwd)/canon-c/target/release" -o example
+----
+
+Static linking uses `libcanon.a` (add `-lpthread -ldl -lm` on Linux if the
+toolchain asks for them). On Windows with MSVC, compile with
+`cl /std:c11 /I canon-c\include example.c canon-c\target\release\canon.dll.lib`
+and keep `canon.dll` beside the executable.
+
+=== 3.2 Go via cgo
+
+Go reaches the same ABI through cgo. The smoke program
+https://github.com/moxml/canon-rs/blob/main/canon-c/tests/go/main.go[`canon-c/tests/go/main.go`]
+declares the header with `#cgo` directives and links the shared library:
+
+[source,go]
+----
+/*
+#cgo CFLAGS: -I${SRCDIR}/../../include
+#cgo LDFLAGS: -L${SRCDIR}/../../target/release -lcanon -Wl,-rpath,${SRCDIR}/../../target/release
+#include "canon.h"
+*/
+import "C"
+
+form := C.canon_canonical_form(cFormat, cInput, C.size_t(len(input)))
+status := C.canon_result_status(form)
+var length C.size_t
+data := C.canon_result_data(form, &length)
+text := C.GoStringN(data, C.int(length))
+C.canon_result_free(form)
+----
+
+Run it with `canon-c/tests/go/run.sh` (builds canon-c with
+`--features vendored`, then runs `go run .` in `canon-c/tests/go`).
+
+=== 3.3 Other languages
+
+Any language with a C FFI follows the same recipe: declare the `canon_*`
+functions from `canon.h`, pass explicit `(pointer, length)` byte pairs,
+read the payload with `canon_result_data` / `canon_result_len`, free
+every handle with `canon_result_free`, and free every `canon_last_error()`
+string with `canon_string_free`. Java reaches the shared library through
+JNI or the Foreign Function & Memory API, .NET through P/Invoke, PHP
+through FFI — all against the same `canon_*` symbols and
+`CANON_ABI_VERSION`.
+
+== 4. The WASI command (`canon-wasi`)
+
+=== 4.1 Target and build
+
+`canon-wasi` is a small command-line crate at the repository root of
+canon-rs (`canon-wasi/`, `publish = false`) built for wasm32-wasip1. The
+leptris engine compiles from its bundled C sources with wasi-sdk's
+clang:
+
+[source,bash]
+----
+rustup target add wasm32-wasip1
+WASI_SDK=/path/to/wasi-sdk-35.0-<host> canon-wasi/build.sh
+
+# canon-wasi/target/wasm32-wasip1/release/canon-wasi.wasm
+----
+
+The `vendored` feature compiles the leptris engine from its bundled
+sources (the lane canon-c and the canon-py wheels use).
+`canon-wasi/build.sh` points `cc` at wasi-sdk's clang and places an empty
+`libm.a` placeholder (the `!<arch>\n` ar magic) on the link search path
+through `RUSTFLAGS`: leptris's vendored build emits
+`cargo:rustc-link-lib=m` on every target except Windows, macOS and iOS,
+WASI libc folds the math functions into `libc.a`, and the Rust
+wasm32-wasip1 sysroot ships no `libm.a`. `RUSTFLAGS` reach every crate in
+the graph, so the placeholder also satisfies the link of leptris's own
+cdylib target.
+
+=== 4.2 Command surface
+
+----
+USAGE:
+  canon-wasi canonicalize [--with-comments] <format> [file]
+  canon-wasi digest <format> [file]
+  canon-wasi equivalent [--profile <name>] <format> <first> <second>
+  canon-wasi diff [--profile <name>] <format> <first> <second>
+  canon-wasi version | --version
+  canon-wasi help | --help
+----
+
+* A document argument is a file path (a WASI preopen, e.g. `--dir=.`
+  under wasmtime) or `-` for stdin; `canonicalize` and `digest` read
+  stdin when the file is omitted. At most one comparison input may be
+  `-` (the command refuses reading stdin twice).
+* `--with-comments` keeps XML comments in the canonical form; the
+  default drops them (the canonical digest shape).
+* Formats: `xml`, `json`, `html`, `html4`, `html5` (`string` compares
+  only). *YAML is refused* in every wasm32 build of canon-rs — the
+  message is `yaml is not available in the wasm bundle (...)`, from the
+  same target gate the wasm bundle uses.
+* Profiles: `default`, `strict`, `rendered`, `spec_friendly`,
+  `content_only`, `html4`, `html5`.
+* Outputs: `canonicalize` writes the canonical form; `digest` writes the
+  lowercase SHA-256 hex digest and a newline; `equivalent` writes `true`
+  or `false`; `diff` writes the comparison result as JSON text, the same
+  shape as `canon_diff` (object keys sorted).
+* Exit status: `0` success (for `equivalent`: the documents are
+  equivalent); `1` `equivalent` only: the documents are not equivalent;
+  `2` usage error, unreadable input or a canon refusal (message on
+  stderr, prefixed `canon-wasi:`).
+
+[source,bash]
+----
+printf '<r b="2" a="1"/>' | wasmtime run canon-wasi.wasm canonicalize xml -
+# <r a="1" b="2"></r>
+wasmtime run --dir=. canon-wasi.wasm digest json doc.json
+wasmtime run --dir=. canon-wasi.wasm equivalent --profile strict xml a.xml b.xml
+wasmtime run --dir=. canon-wasi.wasm diff json first.json second.json
+----
+
+=== 4.3 Smoke test, CI and release artifact
+
+https://github.com/moxml/canon-rs/blob/main/canon-wasi/tests/smoke.sh[`canon-wasi/tests/smoke.sh`]
+runs the module under wasmtime (`WASMTIME` overrides the runtime) and
+asserts the same conformance-corpus goldens as the C smoke test: XML,
+JSON and HTML canonical forms and digests, equivalence across profiles
+(including the strict XML attribute-order refusal), the diff JSON shape,
+YAML refusal, malformed-input and usage errors, and the exit-code
+contract.
+
+https://github.com/moxml/canon-rs/blob/main/.github/workflows/wasi.yml[`.github/workflows/wasi.yml`]
+installs wasi-sdk and wasmtime, builds the command, runs the smoke test,
+and on a published GitHub release attaches
+`canon-wasi-<version>.wasm` to the release (and records the artifact on
+the release body, mirroring the wasm bundle and C ABI archives).
+
+=== 4.4 Scope and follow-ups
+
+* The command exposes `canonicalize`, `digest`, `equivalent` and `diff`.
+  The remaining canon-rs surfaces (CBOR, RDFC-1.0, semantic diff, merge,
+  patch, streaming, exclusive/subset C14N) are exposed through the C
+  ABI and the wasm-bindgen face; adding them to `canon-wasi` is a
+  follow-up.
+* YAML is unavailable in all wasm32 builds of canon-rs (the yeptris
+  engine has no freestanding wasm build).
+* The C ABI does not yet expose the semantic tree diff, exclusive or
+  subset C14N, or the streaming digest API; those remain follow-ups
+  under moxml/canon#454 and moxml/canon-rs#21.
+
+== 5. Related documents
+
+* https://github.com/moxml/canon-rs/blob/main/canon-c/README.md[canon-c consumer guide]
+  — the full C ABI reference, linking examples and result shapes.
+* https://github.com/moxml/canon-rs/blob/main/canon-wasi/README.md[canon-wasi guide]
+  — build, usage, smoke test and scope.
+* link:canonical-digests.adoc[Canonical digests] — the digest contract the
+  C ABI and WASI command share.
+* link:xml-canonical-form.adoc[XML canonical form],
+  link:jcs-rfc8785.adoc[JCS (RFC 8785)] and
+  link:html-canonical-form.adoc[HTML canonical form] — the canonical
+  forms `canonicalize` and `digest` produce.
+* link:cbor-canonical-form.adoc[Deterministic CBOR] and
+  link:rdfc-10.adoc[RDFC-1.0] — the binary and RDF canonicalization
+  surfaces of the C ABI.
