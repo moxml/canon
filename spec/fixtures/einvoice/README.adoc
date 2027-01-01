@@ -9,9 +9,10 @@ fictional and were written for the e-invoicing profile tests
 and `spec/canon/docs/einvoicing_spec.rb`). No real invoice, personal
 data or production identifier is included.
 
-The documents are *valid-shaped* EN 16931 syntax examples (UBL 2.1
-Invoice/CreditNote and UN/CEFACT CII D16B); they are **not** claimed to
-pass the official EN 16931 XSD or Schematron rule sets (canon bundles no
+The documents are *valid-shaped* syntax examples (UBL 2.1
+Invoice/CreditNote, UN/CEFACT CII D16B and KSeF FA(3)); they are
+**not** claimed to pass the official EN 16931, XRechnung, Peppol BIS
+Billing or KSeF FA(3) XSD or Schematron rule sets (canon bundles no
 rule files — validation results are ingested from an external
 validator).
 
@@ -30,6 +31,16 @@ validator).
 | `ubl-invoice-2026.xml` | Dual-version counterpart of `ubl-invoice.xml`: EN 16931:2026 URN, UBL 2.5 `cac:BuyerAssignedReference/cbc:BuyerReference` |
 | `cii-invoice-2026.xml` | Dual-version counterpart of `cii-invoice.xml`: EN 16931:2026 URN, CII D25A `ram:BuyerReferenceID` |
 | `cii-facturx-1.10-extended.xml` | CII with the Factur-X 1.10 / ZUGFeRD 2.6 EXTENDED guideline URN (`#conformant#urn:factur-x.eu:1p0:extended`) |
+| `ubl-xrechnung-3.0.2.xml` | UBL 2.1 XRechnung 3.0.2 CIUS (`urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0`) |
+| `ubl-xrechnung-3.0.2-reformatted.xml` | Same XRechnung content: reformatted, alternate prefixes, reordered attributes |
+| `ubl-xrechnung-3.0.2-changed.xml` | XRechnung line 1 quantity/amount changed, totals updated |
+| `cii-xrechnung-3.0.2.xml` | CII XRechnung 3.0.2 CIUS guideline URN |
+| `ubl-peppol-bis-3.xml` | UBL 2.1 Peppol BIS Billing 3.x (`billing:3.0` customization ID, `billing:01:1.0` profile ID) |
+| `ubl-peppol-bis-3-reformatted.xml` | Same Peppol content: reformatted, alternate prefixes, reordered attributes |
+| `ubl-peppol-bis-3-changed.xml` | Peppol line 1 quantity/amount changed, totals updated |
+| `ksef-fa3.xml` | KSeF FA(3) `Faktura` invoice (namespace `http://crd.gov.pl/wzor/2025/06/25/13775/`, schema `1-0E`) |
+| `ksef-fa3-reformatted.xml` | Same KSeF content: prefixed namespace, reordered attributes, reformatted |
+| `ksef-fa3-changed.xml` | KSeF line 2 quantity/amount changed, totals updated |
 | `schematron-failed.svrl.xml` | SVRL result: one fatal, one warning assertion, one informational report |
 | `schematron-pass.svrl.xml` | SVRL result with no assertions |
 | `xsd-errors.json` | Structured XSD error result |

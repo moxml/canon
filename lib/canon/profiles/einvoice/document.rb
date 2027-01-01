@@ -21,7 +21,7 @@ module Canon
         # @return [Canon::Xml::Nodes::ElementNode] the document root element
         attr_reader :root
 
-        # @return [Symbol] :ubl_invoice, :ubl_credit_note or :cii
+        # @return [Symbol] :ubl_invoice, :ubl_credit_note, :cii or :ksef_fa3
         attr_reader :profile
 
         # Parses a well-formed XML invoice string and resolves its
@@ -49,7 +49,7 @@ module Canon
           @facets = nil
         end
 
-        # @return [Symbol] :ubl or :cii
+        # @return [Symbol] :ubl, :cii or :ksef
         def syntax
           Einvoice.syntax_for(@profile)
         end
@@ -65,10 +65,10 @@ module Canon
         #
         # @return [Hash]
         def facets
-          @facets ||= if syntax == :ubl
-                        Ubl.facets(@root, profile: @profile)
-                      else
-                        Cii.facets(@root)
+          @facets ||= case syntax
+                      when :ubl then Ubl.facets(@root, profile: @profile)
+                      when :ksef then Ksef.facets(@root)
+                      else Cii.facets(@root)
                       end
         end
 
@@ -124,8 +124,73 @@ module Canon
           Einvoice.facturx_family(facets[:header][:customization_id])
         end
 
+        # The national e-invoicing profile (`:xrechnung`, `:peppol_bis`,
+        # `:ksef_fa3` or nil).
+        def national_profile
+          Einvoice.national_profile_for(@profile,
+                                        facets[:header][:customization_id])
+        end
+
+        # True when the document carries an XRechnung 3.0.2 BT-24
+        # identifier.
+        def xrechnung?
+          national_profile == :xrechnung
+        end
+
+        # True when the document carries the XRechnung 3.0.2 extension
+        # identifier.
+        def xrechnung_extension?
+          xrechnung? &&
+            Einvoice.xrechnung_extension_identifier?(
+              facets[:header][:customization_id],
+            )
+        end
+
+        # True when the XRechnung identifier uses the legacy xoev-de
+        # spelling.
+        def xrechnung_legacy_identifier?
+          xrechnung? &&
+            Einvoice.xrechnung_legacy_identifier?(
+              facets[:header][:customization_id],
+            )
+        end
+
+        # True when the document carries the Peppol BIS Billing 3.x BT-24
+        # identifier.
+        def peppol_bis?
+          national_profile == :peppol_bis
+        end
+
+        # True when the document is a KSeF FA(3) invoice.
+        def ksef_fa3?
+          @profile == :ksef_fa3
+        end
+
+        # The KSeF `KodFormularza` system code (`"FA (3)"`), or nil for
+        # non-KSeF documents.
+        def ksef_form_code
+          return nil unless ksef_fa3?
+
+          Ksef.form_code(@root)
+        end
+
+        # The KSeF `wersjaSchemy` attribute (`"1-0E"`), or nil.
+        def ksef_schema_version
+          return nil unless ksef_fa3?
+
+          Ksef.schema_version(@root)
+        end
+
+        # The KSeF `WariantFormularza` value (`"3"`), or nil.
+        def ksef_variant
+          return nil unless ksef_fa3?
+
+          Ksef.variant(@root)
+        end
+
         # Invoice metadata summary: profile, syntax, header identifiers,
-        # EN 16931 version and Factur-X/ZUGFeRD detection.
+        # EN 16931 version, Factur-X/ZUGFeRD and national profile
+        # detection.
         #
         # @return [Hash] symbol-keyed metadata
         def metadata
@@ -144,7 +209,28 @@ module Canon
             facturx: facturx?,
             facturx_level: facturx_level,
             facturx_family: facturx_family,
+            national_profile: national_profile,
+            xrechnung: xrechnung?,
+            xrechnung_version: xrechnung? ? Einvoice::XRECHNUNG_VERSION : nil,
+            xrechnung_extension: xrechnung_extension?,
+            xrechnung_legacy_identifier: xrechnung_legacy_identifier?,
+            peppol_bis: peppol_bis?,
+            peppol_bis_version: peppol_bis? ? Einvoice::PEPPOL_BIS_BILLING_VERSION : nil,
+            peppol_bis_profile_id_match: peppol_bis? ? peppol_bis_profile_id_match? : nil,
+            ksef_fa3: ksef_fa3?,
+            ksef_form_code: ksef_form_code,
+            ksef_schema_version: ksef_schema_version,
+            ksef_variant: ksef_variant,
           }
+        end
+
+        # True when a Peppol BIS Billing 3.x document's BT-23 profile
+        # identifier matches the Billing 01 business process.
+        def peppol_bis_profile_id_match?
+          return false unless peppol_bis?
+
+          facets[:header][:profile_id] ==
+            Einvoice::PEPPOL_BIS_BILLING_PROFILE_ID
         end
       end
     end

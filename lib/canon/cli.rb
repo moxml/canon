@@ -306,7 +306,7 @@ module Canon
     method_option :profile,
                   type: :string,
                   desc: "E-invoicing profile for faceted compare: auto, ubl, " \
-                        "ubl-invoice, ubl-credit-note, cii, facturx"
+                        "ubl-invoice, ubl-credit-note, cii, facturx, ksef-fa3"
     method_option :tolerance,
                   type: :string,
                   desc: "Monetary tolerance for --profile compare (e.g. 0.01)"
@@ -656,7 +656,7 @@ module Canon
     method_option :profile,
                   type: :string,
                   desc: "E-invoicing profile: auto, ubl, ubl-invoice, " \
-                        "ubl-credit-note, cii, facturx"
+                        "ubl-credit-note, cii, facturx, ksef-fa3"
     method_option :schematron_result,
                   type: :string,
                   desc: "Schematron SVRL result file to ingest with --profile"
