@@ -304,8 +304,44 @@ class CompetitorBench
     lines.concat(reference_run(result))
     result["tables"].each { |table| lines.concat(adoc_table(table)) }
     lines.concat(competitor_availability(result))
+    lines.concat(performance_gate_section)
     lines.concat(commands)
     "#{lines.join("\n").rstrip}\n"
+  end
+
+  # The quiet-runner regression budget (moxml/canon#541): the committed
+  # relative-cost references and tolerance enforced by
+  # `rake performance:gate`.
+  def performance_gate_section
+    path = File.expand_path("../spec/support/benchmark_gate.yml", __dir__)
+    config = File.exist?(path) ? (YAML.safe_load_file(path) || {}) : {}
+    lanes = config["lanes"] || {}
+    tolerance = config.fetch("tolerance", 4.0)
+    lines = [
+      "== Performance regression gate (moxml/canon#541)",
+      "",
+      "The committed reference run above is the quiet-runner field board;",
+      "regression budgets are enforced on every CI run by",
+      "`rake performance:gate` (`scripts/benchmark_gate.rb`) using CPU-time",
+      "relative cost (per-call CPU time divided by an in-run calibration loop),",
+      "cancelling shared-runner load. Each lane fails when its measured ratio",
+      "exceeds the committed reference × tolerance (#{tolerance}x), read from",
+      "`spec/support/benchmark_gate.yml`:",
+      "",
+      "|===",
+      "| Lane | Reference relative cost | Ceiling (#{tolerance}x)",
+    ]
+    lanes.sort.each do |lane, reference|
+      ceiling = (reference.to_f * tolerance.to_f)
+      lines << "| `#{lane}` | #{format('%.4f', reference)} | " \
+               "#{format('%.4f', ceiling)}"
+    end
+    lines << "|==="
+    lines << ""
+    lines << "Rebaseline intentional changes with " \
+             "`CANON_BENCH_GATE_UPDATE=1 bundle exec rake performance:gate`."
+    lines << ""
+    lines
   end
 
   def competitor_availability(result)

@@ -74,6 +74,21 @@ RSpec.describe "Field board document review" do
     expect(rendered).to include("why text")
   end
 
+  it "documents the quiet-runner performance gate (moxml/canon#541)" do
+    expect(doc).to include("Performance regression gate (moxml/canon#541)")
+    expect(doc).to include("c14n_small", "semantic_xml",
+                           "spec/support/benchmark_gate.yml")
+    expect(doc).to include("moxml/canon#512")
+    rendered = CompetitorBench.render_adoc(
+      "generated_at" => "2026-12-28T00:00:00Z",
+      "machine" => { "cpu" => "test", "os" => "test" },
+      "ruby" => "4.0.0", "engines" => {}, "tools" => {},
+      "documents" => {}, "tables" => []
+    )
+    expect(rendered).to include("Performance regression gate (moxml/canon#541)")
+    expect(rendered).to include("| `c14n_small` |")
+  end
+
   it "documents competitor availability and omitted rows" do
     expect(doc).to include("== Competitor availability (moxml/canon#542)")
     %w[xmldiff Suture Graphtage quadratic canon-only].each do |token|

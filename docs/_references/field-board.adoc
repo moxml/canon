@@ -290,7 +290,7 @@ canon-only row: no compatible XML three-way merge library is installed in this h
 
 == comparison
 
-Identical, similar (1 in 500 values changed) and different (1 in 20 values changed) pairs. canon DOM is the default positional comparator, canon semantic the signature-based tree diff (experimental). canon semantic and xmldiff are quadratic by design: measured at the fixture and 100 KB, omitted at 1 MB (the semantic lane's similarity-group scan runs in seconds there; xmldiff exceeds minutes); the DOM comparator is the large-document lane.
+Identical, similar (1 in 500 values changed) and different (1 in 20 values changed) pairs. canon DOM is the default positional comparator; canon semantic uses the near-linear signature matcher (prefix-probe matching for large groups, moxml/canon#512) and is measured through 1 MB. xmldiff's edit matching remains quadratic and is omitted at 1 MB; the DOM comparator is the product large-document lane.
 
 [cols="2,1,1,1,1"]
 |===
@@ -311,7 +311,7 @@ Identical, similar (1 in 500 values changed) and different (1 in 20 values chang
 * 100 KB different: canon leads (95.6x)
 * 1 MB identical: canon leads (135622.4x)
 
-identical pairs short-circuit in every engine (the gap is parse overhead); on changed pairs the DOM comparator is O(n) and the semantic tree diff and xmldiff are quadratic signature/edit matching (experimental lane — the DOM comparator is the product lane).
+identical pairs short-circuit in every engine (the gap is parse overhead); on changed pairs the DOM comparator is O(n) and canon semantic uses near-linear signature matching (moxml/canon#512; measured at 1 MB), while xmldiff's edit matching is quadratic and omitted at 1 MB.
 
 == semantic tree diff (native fast path)
 
@@ -330,7 +330,7 @@ Semantic tree diff on changed pairs: canon's pure-Ruby matcher against the canon
 * 100 KB similar: canon leads (2.1x)
 * 100 KB different: canon leads (38.2x)
 
-the semantic matcher is quadratic by design; the native fast path runs the canon-rs matcher when the extension is built and falls back to pure Ruby otherwise.
+the semantic matcher is near-linear (moxml/canon#512); the native fast path runs the canon-rs matcher when the extension is built and falls back to pure Ruby otherwise.
 
 == Competitor availability (moxml/canon#542)
 
@@ -339,11 +339,11 @@ installed in the reference harness; unavailable tools are stated
 here so a missing row is explicit provenance, not an omission.
 
 * xmldiff (Python): present. Measured at the fixture and 100 KB.
-  At 1 MB the identical pair completes slowly; similar and different
-  1 MB pairs are omitted because xmldiff's edit matching is quadratic
-  and exceeds minutes per call (the same reason canon semantic is n/a
-  there). Reproduce a 1 MB row with `CANON_FIELD_RUN_TIME` and the
-  `xmldiff` Python script in `scripts/competitor_bench.rb`.
+  At 1 MB canon semantic is measured (near-linear signature matching,
+  moxml/canon#512) while xmldiff's edit matching is quadratic and runs
+  in minutes, so the 1 MB xmldiff cells are omitted. Reproduce a 1 MB
+  xmldiff row with `CANON_FIELD_RUN_TIME` and the xmldiff Python
+  script in `scripts/competitor_bench.rb`.
 * Suture (Rust semantic merge): not installed. When installed, its
   version is recorded in the reference-run Tools row; no merge row is
   reported while it is absent, and the compare/merge sections state
@@ -355,6 +355,40 @@ here so a missing row is explicit provenance, not an omission.
 No OSS structural three-way merge baseline (Suture or otherwise) is
 installable in the reference harness; merge rows therefore remain
 canon-only with the stated provenance.
+
+== Performance regression gate (moxml/canon#541)
+
+The committed reference run above is the quiet-runner field board;
+regression budgets are enforced on every CI run by
+`rake performance:gate` (`scripts/benchmark_gate.rb`) using CPU-time
+relative cost (per-call CPU time divided by an in-run calibration loop),
+cancelling shared-runner load. Each lane fails when its measured ratio
+exceeds the committed reference × tolerance (4.0x), read from
+`spec/support/benchmark_gate.yml`:
+
+|===
+| Lane | Reference relative cost | Ceiling (4.0x)
+| `c14n_small` | 0.0630 | 0.2520
+| `cbor` | 0.0136 | 0.0544
+| `digest_stream_xml` | 0.0200 | 0.0800
+| `equiv_json` | 0.0446 | 0.1784
+| `equiv_xml` | 0.5828 | 2.3312
+| `format_html` | 0.2090 | 0.8360
+| `format_json` | 0.0322 | 0.1288
+| `format_xml` | 0.0704 | 0.2816
+| `format_yaml` | 0.0936 | 0.3744
+| `jcs` | 0.0177 | 0.0708
+| `jsonl` | 0.0157 | 0.0628
+| `jsonld` | 0.1477 | 0.5908
+| `merge_json` | 0.0716 | 0.2864
+| `merge_xml` | 2.4167 | 9.6668
+| `multidoc_yaml` | 0.0774 | 0.3096
+| `rdfc` | 0.1987 | 0.7948
+| `semantic_xml` | 0.2958 | 1.1832
+| `toml` | 0.0191 | 0.0764
+|===
+
+Rebaseline intentional changes with `CANON_BENCH_GATE_UPDATE=1 bundle exec rake performance:gate`.
 
 == Commands
 
