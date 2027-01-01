@@ -79,7 +79,7 @@ show_diffs: :all, theme: nil)
                              visualization_map: visualization_map,
                              show_diffs: show_diffs,
                              theme: theme)
-          when :json
+          when :json, :toml
             JsonFormatter.new(use_color: use_color,
                               visualization_map: visualization_map,
                               show_diffs: show_diffs,
@@ -209,6 +209,11 @@ show_diffs: :all, theme: nil)
 
         # Extract path from DiffNode object
         def extract_dom_path_from_diffnode(diff_node)
+          if diff_node.schema_annotated? && diff_node.path &&
+              !diff_node.path.to_s.empty?
+            return diff_node.path.to_s
+          end
+
           # Extract path from node1 or node2 in the DiffNode
           node = diff_node.node1 || diff_node.node2
           return diff_node.dimension.to_s unless node

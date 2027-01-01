@@ -36,12 +36,21 @@ module Canon
         content1 = File.read(file1, encoding: "utf-8")
         content2 = File.read(file2, encoding: "utf-8")
 
-        # Build comparison inputs and options
-        input1, input2, hint = Canon::Cli::DocumentFormat.comparison_inputs(
-          content1, format1, content2, format2
-        )
+        # Build comparison inputs and options. Schema-aware comparison
+        # consumes the typed instance model: keep the original document
+        # text and format (JSON/YAML/TOML/XML) rather than converting
+        # structured inputs to JSON text.
         comp_opts = build_comparison_options
-        comp_opts[:format] = hint if hint
+        if comp_opts[:schema] && format1 == format2
+          input1 = content1
+          input2 = content2
+          comp_opts[:format] = format1
+        else
+          input1, input2, hint = Canon::Cli::DocumentFormat.comparison_inputs(
+            content1, format1, content2, format2
+          )
+          comp_opts[:format] = hint if hint
+        end
 
         # Perform semantic comparison
         result = Canon::Comparison.equivalent?(input1, input2, comp_opts)
@@ -347,9 +356,11 @@ module Canon
           :json
         when ".yaml", ".yml"
           :yaml
+        when ".toml"
+          :toml
         else
           error!("Cannot detect format from extension '#{ext}'. " \
-                 "Please specify --format (xml, html, json, or yaml)")
+                 "Please specify --format (xml, html, json, yaml, or toml)")
         end
       end
 

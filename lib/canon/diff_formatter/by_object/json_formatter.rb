@@ -14,6 +14,10 @@ module Canon
         # @param connector [String] Box-drawing connector character
         # @return [String] Formatted diff node
         def render_diff_node(key, diff, prefix, connector)
+          if diff.is_a?(Canon::Diff::DiffNode)
+            return render_schema_diff_node(diff, prefix, connector)
+          end
+
           output = []
 
           # Show full path if available (path in cyan, no color on tree structure)
@@ -55,6 +59,45 @@ module Canon
           end
 
           output.join("\n")
+        end
+
+        # Render a schema-aware DiffNode (typed/schema diff entries carry a
+        # canonical path, reason and schema annotations).
+        def render_schema_diff_node(diff, prefix, connector)
+          output = []
+          path = if diff.path && !diff.path.to_s.empty?
+                   diff.path.to_s
+                 else
+                   diff.dimension.to_s
+                 end
+          output << "#{prefix}#{connector}#{colorize(path, theme_color(:informative, :content) || :cyan, :bold)}:"
+          continuation = connector.start_with?("\u251c") ? "\u2502   " : "    "
+          value_prefix = prefix + continuation
+          unless diff.serialized_before.nil? && diff.serialized_after.nil?
+            unless diff.serialized_before.nil?
+              output << "#{value_prefix}\u251c\u2500\u2500 - #{colorize(diff.serialized_before.to_s, theme_color(:removed, :content) || :red)}"
+            end
+            unless diff.serialized_after.nil?
+              output << "#{value_prefix}\u2514\u2500\u2500 + #{colorize(diff.serialized_after.to_s, theme_color(:added, :content) || :green)}"
+            end
+          end
+          output << "#{value_prefix}\u2514\u2500\u2500 #{colorize("[#{diff.dimension}] #{diff.reason}", theme_color(:changed, :marker) || :yellow)}"
+          if diff.schema_annotated?
+            output << "#{value_prefix}   #{colorize(schema_annotation_text(diff), theme_color(:informative, :content) || :cyan)}"
+          end
+          output.join("\n")
+        end
+
+        def schema_annotation_text(diff)
+          parts = []
+          parts << "schema_path=#{diff.schema_path}" unless diff.schema_path.nil?
+          parts << "type=#{diff.schema_type}" unless diff.schema_type.nil?
+          unless diff.schema_required.nil?
+            parts << (diff.schema_required ? "required" : "optional")
+          end
+          parts << "identity=#{diff.identity_key}" unless diff.identity_key.nil?
+          parts << "kind=#{diff.schema_change_kind}" unless diff.schema_change_kind.nil?
+          "schema: #{parts.join(' ')}"
         end
 
         private

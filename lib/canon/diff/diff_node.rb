@@ -28,7 +28,10 @@ module Canon
                     # or attribute values (populated by the semantic lane as
                     # a Canon::Redline::MarkSet; nil when the node carries
                     # no text/attribute-value change spans)
-                    :word_diff
+                    :word_diff,
+                    # Schema-aware diff annotations (nil in schema-less mode)
+                    :schema_path, :schema_type, :schema_required,
+                    :identity_key, :schema_change_kind
 
       # @param node1 [Object] The first node being compared
       # @param node2 [Object] The second node being compared
@@ -41,21 +44,63 @@ module Canon
       # @param serialized_after [String, nil] Optional serialized content for display
       # @param attributes_before [Hash, nil] Optional normalized attributes hash
       # @param attributes_after [Hash, nil] Optional normalized attributes hash
+      # rubocop:disable-next Metrics/ParameterLists
       def initialize(node1:, node2:, dimension:, reason: nil,
                      path: nil, serialized_before: nil, serialized_after: nil,
-                     attributes_before: nil, attributes_after: nil)
+                     attributes_before: nil, attributes_after: nil,
+                     schema_path: nil, schema_type: nil,
+                     schema_required: nil, identity_key: nil,
+                     schema_change_kind: nil, normative: nil,
+                     formatting: nil)
         @node1 = node1
         @node2 = node2
         @dimension = dimension
         @reason = reason
-        @normative = nil # Will be set by DiffClassifier
-        @formatting = nil # Will be set by DiffClassifier
+        @normative = normative # nil unless supplied by schema-aware diff
+        @formatting = formatting # nil unless supplied by schema-aware diff
         # Enriched metadata (optional, populated by PathBuilder and NodeSerializer)
         @path = path
         @serialized_before = serialized_before
         @serialized_after = serialized_after
         @attributes_before = attributes_before
         @attributes_after = attributes_after
+        @schema_path = schema_path
+        @schema_type = schema_type
+        @schema_required = schema_required
+        @identity_key = identity_key
+        @schema_change_kind = schema_change_kind
+      end
+
+      # @return [Boolean] true when schema annotations are present
+      def schema_annotated?
+        !@schema_path.nil? || !@schema_type.nil? ||
+          !@schema_required.nil? || !@identity_key.nil? ||
+          !@schema_change_kind.nil?
+      end
+
+      # @return [Hash] schema annotations (empty in schema-less mode)
+      def schema_annotations
+        annotations = {}
+        annotations[:schema_path] = @schema_path unless @schema_path.nil?
+        annotations[:schema_type] = @schema_type unless @schema_type.nil?
+        annotations[:schema_required] = @schema_required unless @schema_required.nil?
+        annotations[:identity_key] = @identity_key unless @identity_key.nil?
+        unless @schema_change_kind.nil?
+          annotations[:schema_change_kind] = @schema_change_kind
+        end
+        annotations
+      end
+
+      # @return [Boolean] declared required status (nil when unannotated)
+      def schema_required?
+        @schema_required == true
+      end
+
+      # @return [Boolean] declared optional status (nil when unannotated)
+      def schema_optional?
+        return false if @schema_required.nil?
+
+        !@schema_required
       end
 
       # @return [Boolean] true if this diff is normative (affects equivalence)
@@ -81,7 +126,7 @@ module Canon
       end
 
       def to_h
-        {
+        hash = {
           node1: node1,
           node2: node2,
           dimension: dimension,
@@ -94,6 +139,8 @@ module Canon
           attributes_before: attributes_before,
           attributes_after: attributes_after,
         }
+        hash.merge!(schema_annotations) if schema_annotated?
+        hash
       end
 
       def ==(other)

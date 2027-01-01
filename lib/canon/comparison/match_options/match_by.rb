@@ -28,7 +28,7 @@ module Canon
       module MatchBy
         # Format families.
         XML_HTML_FORMATS = %i[xml html html4 html5].freeze
-        TYPED_FORMATS = %i[json yaml].freeze
+        TYPED_FORMATS = %i[json yaml toml].freeze
 
         XML_NAMESPACE_URI = "http://www.w3.org/XML/1998/namespace"
 

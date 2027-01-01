@@ -103,7 +103,7 @@ module Canon
       # @param entry [Hash] a {Canon::Cli::DiffDocument} entry
       # @return [Hash] the JSON difference object
       def json_entry(entry)
-        {
+        result = {
           "dimension" => entry[:dimension],
           "severity" => entry[:severity],
           "path" => entry[:path],
@@ -111,6 +111,8 @@ module Canon
           "before" => entry[:before],
           "after" => entry[:after],
         }
+        result["schema"] = entry[:schema].transform_keys(&:to_s) if entry[:schema]
+        result
       end
     end
   end

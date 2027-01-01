@@ -119,6 +119,9 @@ module Canon
           props["path"] = entry[:path] unless entry[:path].nil?
           props["before"] = entry[:before] unless entry[:before].nil?
           props["after"] = entry[:after] unless entry[:after].nil?
+          if entry[:schema]
+            props["schema"] = entry[:schema].transform_keys(&:to_s)
+          end
           props
         end
       end

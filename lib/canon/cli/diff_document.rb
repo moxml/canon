@@ -60,7 +60,7 @@ module Canon
       # @param node [Canon::Diff::DiffNode] the difference node
       # @return [Hash] the entry
       def node_entry(node)
-        {
+        entry = {
           dimension: node.dimension.to_s,
           severity: severity(node),
           path: node.path,
@@ -68,6 +68,8 @@ module Canon
           before: node.serialized_before,
           after: node.serialized_after,
         }
+        entry[:schema] = node.schema_annotations if node.schema_annotated?
+        entry
       end
 
       # Normalise a legacy comparison Hash.
