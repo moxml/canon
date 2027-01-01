@@ -60,6 +60,37 @@ Each lane includes its parse. lxml ships C14N 2.0 (`method="c14n2"`), not C14N 1
 
 canon's C14N lane is the leptris native C14N over the moxml parse; when it trails, libxml2's in-tree canonicalizer is the gap — the canonicalizer itself is ~0.2 s per 10 MB, the parse is the cost.
 
+=== Small-document fast parse update (moxml/canon#540)
+
+Measured 2027-01-01 15:55 UTC on Apple M1 Max (macOS 14.1.1), Ruby 4.0.7,
+moxml 0.6.98, leptris 1.10.34.0, load average (1m/5m/15m) 38.10 34.78
+37.99 (shared fleet host); documents: `spec/fixtures/xml/isodoc-figures-spec-1-prex.xml`
+(6,664 bytes), parse + XML C14N 1.1 bytes, 100 and 200 iterations after
+warm-up:
+
+[cols="2,1,1,1"]
+|===
+| Lane | ops/s | ms/op | vs libxml2
+
+| canon before #540 (moxml strict parse)
+| 802.1 | 1.247 | 0.12x
+
+| canon after #540 (moxml recover parse + diagnostics gate, fast native C14N)
+| 11471.8 | 0.087 | 1.75x
+
+| nokogiri (libxml2 C14N 1.1)
+| 6554.4 | 0.153 | 1.00x
+|===
+
+The native C14N lane now parses with `strict: false` and hands malformed
+input (recorded parse errors/diagnostics or a missing root) to the Ruby
+processor exactly as before; well-formed small documents skip the
+validating moxml strict parse path (moxml-ruby#852), reducing the
+small-fixture parse+C14N cost from 1.247 ms to 0.087 ms (~24x, now 1.75x
+libxml2 on this run). The reference-run table above remains the
+2026-12-31 load-133 capture; this update row supersedes its small-fixture
+canon cell for the post-#540 lane.
+
 == canonical SHA-256 digest
 
 Each lane is parse + canonicalize + SHA-256. The libxml2 lane is Nokogiri's C14N 1.1 bytes hashed with OpenSSL.

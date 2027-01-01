@@ -101,15 +101,24 @@ module Canon
 
         validate_relative_namespaces!(xml)
 
-        # Strict parse: a non-strict parse runs the adapter's full-buffer
-        # trailing-content scan (~30x the parse at 10 MB, moxml-ruby#852),
-        # and malformed input belongs to the Ruby processor anyway — a
-        # ParseError is rescued below and falls back to it (the
-        # conformance reference).
+        # Fast parse for the common well-formed case: the strict moxml
+        # option takes the engine's validating parse path (several times
+        # the parse cost on small documents), while this native lane
+        # never needs the strict tree — malformed input belongs to the
+        # Ruby processor (the conformance reference) anyway. A recover
+        # parse is inspected for recorded errors/diagnostics (or a
+        # missing root) and handed to the Ruby lane when anything was
+        # repaired; clean documents keep the identical native tree.
         doc = Canon::XmlParsing.moxml_context.parse(xml,
                                                     readonly: true,
-                                                    noblanks: true)
+                                                    noblanks: true,
+                                                    strict: false)
         begin
+          if doc.root.nil? || doc.parse_errors.any? ||
+              doc.parse_diagnostics.any?
+            return nil
+          end
+
           doc.native.c14n(::Leptris::XML::FFI::C14N_1_1, nil,
                           mode: ::Leptris::XML::FFI::C14N_MODE_CANONICAL)
         ensure

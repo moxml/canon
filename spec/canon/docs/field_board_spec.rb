@@ -32,6 +32,14 @@ RSpec.describe "Field board document review" do
     expect(doc.scan(/^\| Document \|/).length).to eq(CompetitorBench::OPERATIONS.length)
   end
 
+  it "documents the small-document C14N fast-parse update (moxml/canon#540)" do
+    expect(doc).to include("Small-document fast parse update (moxml/canon#540)")
+    expect(doc).to include("moxml recover parse + diagnostics gate")
+    expect(doc).to include("strict: false")
+    expect(doc).to include("1.247 ms")
+    expect(doc).to include("0.087 ms")
+  end
+
   it "states a verdict per row (canon leads or the page states why)" do
     expect(doc.scan(/^\* .+: canon (leads|trails)/).length).to be >= 10
     expect(doc).to include("vs best competitor")
