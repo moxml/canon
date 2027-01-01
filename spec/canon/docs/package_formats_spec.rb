@@ -5,6 +5,7 @@ require "openssl"
 require "support/zip_builder"
 require "support/package_fixtures"
 require "support/docx_fixtures"
+require "support/xlsx_fixtures"
 
 # W6.3 review gate for docs/_references/package-formats.adoc: the law
 # tokens asserted here read the implementation's own constants and
@@ -70,6 +71,7 @@ RSpec.describe "package-formats document review" do
       Canon::Package::UnsupportedZipFeatureError
       Canon::Package::UnsafeEntryError Canon::Package::PartParseError
       Canon::Package::InvalidDocxError
+      Canon::Package::InvalidWorkbookError
       Canon::SizeLimitExceededError Canon::CompareFormatMismatchError
     ].each do |token|
       expect(doc).to include(token), "error token #{token} not documented"
@@ -237,6 +239,53 @@ RSpec.describe "package-formats document review" do
       moves_to: 0,
       paragraph_marks: 2,
     )
+
+  end
+
+  it "cites XLSX workbook model and cell-diff tokens" do
+    %w[
+      moxml/canon#535 Canon::Package::Xlsx
+      Canon::Package.xlsx_workbook Canon::Package.xlsx_diff
+      Canon::Package::Xlsx::Workbook Canon::Package::Xlsx::Sheet
+      Canon::Package::Xlsx::Cell Canon::Package::Xlsx::Style
+      Canon::Package::Xlsx::Difference Canon::Package::Xlsx::DiffResult
+      cellXfs shared_strings xlsx_fixtures.rb xlsx_spec.rb
+    ].each do |token|
+      expect(doc).to include(token), "XLSX token #{token} not documented"
+    end
+  end
+
+  it "cites XLSX cell types, fields and diff paths" do
+    %w[
+      :number :shared_string :inline_string :string :boolean :error :date
+      :sheet :cell :value :formula :style :type :state
+      :added :removed :changed Sheet!A1 Sheet!A1/value Sheet!A1/formula
+      Sheet!A1/style Sheet!A1/type summary by_sheet sheet_differences
+      cell_differences sheets_added sheets_removed sheets_changed
+      cells_added cells_removed cells_changed equivalent?
+      num_fmt_id font_id fill_id border_id horizontal vertical wrap_text
+    ].each do |token|
+      expect(doc).to include(token), "XLSX token #{token} not documented"
+    end
+  end
+
+  it "exercises the XLSX cell-diff laws the doc states" do
+    workbook = Canon::Package.xlsx_workbook(XlsxFixtures.base)
+    expect(workbook.sheet_names).to eq(["Summary", "Notes"])
+    expect(workbook.sheet("Summary").cell("C2").value).to eq("Hours worked")
+    result = Canon::Package.xlsx_diff(XlsxFixtures.base, XlsxFixtures.changed)
+    expect(result.equivalent?).to be(false)
+    expect(result.cells_changed)
+      .to eq(["Summary!A1", "Summary!B2", "Summary!B3", "Summary!C3"])
+    expect(result.cells_added).to eq(["Summary!E3"])
+    expect(result.cells_removed).to eq(["Summary!D3"])
+    expect(result.summary).to include(cells_changed: 4, differences: 7)
+    added = Canon::Package.xlsx_diff(XlsxFixtures.base,
+                                     XlsxFixtures.sheet_added)
+    expect(added.sheets_added).to eq(["Appendix"])
+    expect(added.by_sheet.keys).to eq(["Appendix"])
+    same = Canon::Package.xlsx_diff(XlsxFixtures.base, XlsxFixtures.base)
+    expect(same.equivalent?).to be(true)
   end
 
   it "exercises the error and limit laws the doc states" do
