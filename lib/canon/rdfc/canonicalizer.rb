@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "openssl"
+
 module Canon
   module Rdfc
     # An identifier issuer (RDFC-1.0 Section 4.5): maps existing blank
@@ -83,17 +85,24 @@ module Canon
       # @param max_deep_iterations [Integer, nil] Hash N-Degree Quads
       #   work budget; nil caps it at the cube of the number of blank
       #   nodes sharing a first-degree hash
+      # @param digest_algorithm [String] SHA-2 digest name used by the
+      #   algorithm's hashing parameter (default "SHA256" — RDFC-1.0;
+      #   Data Integrity post-quantum suites pass "SHA384"/"SHA512")
       # @return [Array(Array<Quad>, Hash{String => String})] the
       #   relabeled quads and the issued identifiers map
       # @raise [Canon::RdfcError] work budget exhausted
       # @raise [Canon::SizeLimitExceededError] recursion depth exceeded
-      def self.canonicalize_dataset(dataset, max_deep_iterations: nil)
-        new(dataset, max_deep_iterations: max_deep_iterations).canonicalize
+      def self.canonicalize_dataset(dataset, max_deep_iterations: nil,
+                                    digest_algorithm: "SHA256")
+        new(dataset, max_deep_iterations: max_deep_iterations,
+                     digest_algorithm: digest_algorithm).canonicalize
       end
 
       # @param dataset [Dataset] the parsed dataset
       # @param max_deep_iterations [Integer, nil] the work budget
-      def initialize(dataset, max_deep_iterations: nil)
+      # @param digest_algorithm [String] SHA-2 digest name
+      def initialize(dataset, max_deep_iterations: nil,
+                     digest_algorithm: "SHA256")
         unless max_deep_iterations.nil? ||
             (max_deep_iterations.is_a?(Integer) &&
              max_deep_iterations >= 0)
@@ -101,6 +110,7 @@ module Canon
                 "max_deep_iterations must be a non-negative Integer or nil"
         end
 
+        @digest_algorithm = normalize_digest_algorithm(digest_algorithm)
         @quads = dataset.quads
         @max_deep_iterations_option = max_deep_iterations
         @quads_by_blank = {}
@@ -261,7 +271,7 @@ module Canon
             label == reference ? "a" : "z"
           end
         end
-        Rdfc.sha256_hex(nquads.sort.join)
+        digest_hex(nquads.sort.join)
       end
 
       # Section 4.8 Hash N-Degree Quads.
@@ -278,7 +288,21 @@ module Canon
           )
           data_to_hash << chosen_path
         end
-        [Rdfc.sha256_hex(data_to_hash), issuer]
+        [digest_hex(data_to_hash), issuer]
+      end
+
+      def normalize_digest_algorithm(algorithm)
+        name = algorithm.to_s.upcase.delete("-").delete("_")
+        unless %w[SHA256 SHA384 SHA512].include?(name)
+          raise ArgumentError,
+                "unsupported RDFC digest algorithm: #{algorithm.inspect}"
+        end
+
+        name
+      end
+
+      def digest_hex(bytes)
+        OpenSSL::Digest.new(@digest_algorithm).hexdigest(bytes)
       end
 
       def enforce_depth_limit(depth)
