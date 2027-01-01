@@ -27,14 +27,16 @@ end
 # (moxml/conformance#2) when absent, so direct rspec entry points see them
 # before the fixture-backed specs load.
 unless File.exist?(File.expand_path("fixtures/c14n/example-3.1-pis-comments.input.xml", __dir__)) &&
-       File.exist?(File.expand_path("fixtures/jcs_vectors/vectors.json", __dir__)) &&
-       File.exist?(File.expand_path("fixtures/agent_payload/vectors.json", __dir__)) &&
-       File.exist?(File.expand_path("fixtures/rdfc10/manifest.csv", __dir__)) &&
-       File.exist?(File.expand_path("fixtures/jsonld/manifest.json", __dir__)) &&
-       File.exist?(File.expand_path("fixtures/jsonld/draft12/manifest.json", __dir__))
+    File.exist?(File.expand_path("fixtures/jcs_vectors/vectors.json", __dir__)) &&
+    File.exist?(File.expand_path("fixtures/agent_payload/vectors.json", __dir__)) &&
+    File.exist?(File.expand_path("fixtures/rdfc10/manifest.csv", __dir__)) &&
+    File.exist?(File.expand_path("fixtures/jsonld/manifest.json", __dir__)) &&
+    File.exist?(File.expand_path("fixtures/jsonld/draft12/manifest.json", __dir__))
   script = File.expand_path("../scripts/fetch-conformance-views.sh", __dir__)
-  abort("conformance:fetch failed: #{script} could not fetch the corpus-derived " \
-        "fixture views from moxml/conformance (moxml/conformance#2)") unless system("bash", script)
+  unless system("bash", script)
+    abort("conformance:fetch failed: #{script} could not fetch the corpus-derived " \
+          "fixture views from moxml/conformance (moxml/conformance#2)")
+  end
 end
 
 # Ensure file reads use UTF-8 regardless of system locale (LC_ALL/LANG).
