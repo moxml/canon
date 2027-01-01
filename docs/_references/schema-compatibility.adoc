@@ -1,0 +1,190 @@
+= Schema compatibility diff
+
+This document specifies canon's schema-level compatibility diff
+(moxml/canon#544): structural comparison of two schema versions that
+reports granular changes and conservative compatibility verdicts. It is
+reviewed by `spec/canon/docs/schema_compatibility_spec.rb`.
+
+== 1. Boundary and direction
+
+Schema compatibility answers whether instances accepted by one schema
+version remain accepted by another. It is structural/type-level schema
+reasoning, not application policy: producer/consumer direction rules,
+OpenAPI compatibility policies and e-invoice rules belong to
+`Canon::Policy` (moxml/canon#549). The core is direction-neutral: each
+change carries an impact on the set of accepted instances, and callers
+read either verdict:
+
+* backward — old instances validated against the new schema;
+* forward — new instances validated against the old schema.
+
+Impacts are `:widening` (the new schema accepts more instances),
+`:narrowing` (the new schema accepts fewer), `:incompatible` (the
+accepted sets differ in both directions), `:neutral` (same accepted
+set; annotations or identity hints changed) and `:unknown` (not
+decidable soundly). A change is breaking for old instances when
+`:narrowing` or `:incompatible`; breaking for new instances when
+`:widening` or `:incompatible`. Unknown changes are reported as
+unknown, never guessed:
+
+* backward verdict: `:incompatible` if any change is narrowing or
+  incompatible, `:unknown` if any change is unknown, else
+  `:compatible`;
+* forward verdict: `:incompatible` if any change is widening or
+  incompatible, `:unknown` if any change is unknown, else
+  `:compatible`;
+* `equivalent?` is true when every change is neutral (or there are no
+  changes).
+
+== 2. Entry points
+
+`Canon::Schema::Compatibility.diff(old_schema, new_schema,
+dialect: nil)` (alias `Canon::Schema::Compatibility.compare`) loads both schemas into
+`Canon::Schema::IR` and returns a
+`Canon::Schema::Compatibility::Result` with `changes`, `old_schema`,
+`new_schema`, `dialect`, `verdict(direction = :backward)` (accepting
+`:backward`/`:forward`), `backward_verdict`, `forward_verdict`,
+`compatible?`, `incompatible?`, `unknown?`, `equivalent?`,
+`breaking_changes(direction)` and `unknowns`.
+
+Inputs may be `IR`, `Node`, Hash (JSON Schema) or String. Strings are
+detected: an XML document with an XML Schema namespace loads as `:xsd`,
+an XML document with the RELAX NG namespace loads as `:relax_ng`, a
+`<!...>` document loads as `:dtd`, otherwise JSON Schema 2020-12
+(`:json_schema`). `dialect:` may force `:json_schema`, `:xsd`, `:dtd`
+or `:relax_ng`; unsupported values raise
+`Canon::Schema::InvalidSchemaError`.
+`Canon::Schema::Compatibility.load_schema(source, dialect: nil)` is the
+public loader used by the comparer.
+
+`Canon::Schema::Compatibility::Change` carries `kind` (granular change
+kind), `impact`, `path` (instance/schema location), `schema_path`,
+`before`, `after`, `message` and `keyword`, with `widening?`,
+`narrowing?`, `incompatible?`, `neutral?`, `unknown?`,
+`breaking_for_old?` and `breaking_for_new?`.
+
+`Canon::Schema::Compatibility.render(result, format: :unified,
+source_uri: nil)` renders `:unified` text (`Canon::Schema::Compatibility::TextView`),
+JSON-ready Hash (`:json`) or SARIF 2.1.0 log data (`:sarif`,
+`Canon::Schema::Compatibility::SarifView` reusing
+`Canon::Cli::SarifReport`). Unknown formats raise
+`InvalidSchemaError`.
+
+== 3. JSON Schema 2020-12 comparison
+
+`Canon::Schema::Compatibility::JSONSchemaComparer` walks both IRs:
+
+* types: type sets, nullable unions, `number` covering `integer`,
+  unconstrained (`kind: :any`) schemas, `never`: type widened, type
+  narrowed, disjoint `type_changed` (`:incompatible`);
+* values: `enum` and `const` widening/narrowing, added/removed value
+  sets, `const_changed` (`:incompatible`);
+* numeric facets: effective inclusive/exclusive lower and upper bounds
+  (`minimum_tightened`, `minimum_relaxed`, `maximum_tightened`,
+  `maximum_relaxed`), `multipleOf` tightening/relaxing (`multiple_of_tightened`,
+  `multiple_of_relaxed`) when divisible or `multiple_of_changed`
+  (`:unknown`) otherwise;
+* string facets: `minLength`/`maxLength` bounds
+  (`min_length_tightened`, `min_length_relaxed`,
+  `max_length_tightened`, `max_length_relaxed`), `pattern` added
+  (`pattern_tightened`), removed (`pattern_relaxed`) or changed
+  (`pattern_changed` `:unknown`), `format`,
+  `contentEncoding` and `contentMediaType` changes
+  (`format_changed` `:unknown`);
+* objects: `required` added/removed (`required_added`,
+  `required_removed`), properties added/removed/compared
+  (`property_added`, `property_removed`) against effective
+  `additionalProperties`/`unevaluatedProperties`, `patternProperties`
+  added/removed/compared (`pattern_property_added`,
+  `pattern_property_removed`, `pattern_properties_changed`;
+  overlapping pattern languages surface as `:unknown`),
+  `additionalProperties`, `unevaluatedProperties`, `propertyNames`
+  (`property_names_added`, `property_names_removed`),
+  `dependentRequired` (`dependent_required_added`,
+  `dependent_required_removed`), `dependentSchemas`
+  (`dependent_schema_added`, `dependent_schema_removed`),
+  `minProperties`/`maxProperties`;
+* arrays: `items`, `prefixItems` per-position effective schemas,
+  `contains` with `minContains`/`maxContains`, `minItems`, `maxItems`,
+  `uniqueItems`;
+* combinators: `anyOf` (three-valued branch containment:
+  `any_of_widened`, `any_of_narrowed`, incompatible or
+  `any_of_changed` `:unknown`), `oneOf` (branch-set equivalence;
+  changed semantics are `one_of_changed` `:unknown`), `allOf`
+  (`all_of_added`, `all_of_removed`, `all_of_changed`) and `not`
+  (`not_changed`, inverting the target impact);
+* local `$ref` resolution through `$defs`/definitions with cycle-safe
+  recursion; remote or unresolved references become
+  `unresolved_reference` `:unknown` changes rather than network
+  fetches;
+* identity annotations (`x-primary-key`, `x-identities`, ...) are
+  neutral annotation changes (`identity_added`, `identity_removed`,
+  `identity_changed`).
+
+== 4. XML schema comparison (XSD, DTD, RELAX NG)
+
+`Canon::Schema::Compatibility::XMLSchemaComparer` consumes the
+`Canon::Schema::XMLSchema` adapters (moxml/canon#546):
+
+* namespaces: `targetNamespace` changes are incompatible
+  (`namespace_changed`, `element_namespace_changed`,
+  `attribute_namespace_changed`); form-default changes are `:unknown`;
+* elements: occurrence cardinality ranges (`occurrence_widened`,
+  `occurrence_narrowed`, `occurrence_changed` disjoint),
+  `nillable` widening/narrowing, `fixed` added/removed/changed,
+  `default` neutral annotation changes, `mixed` widening/narrowing,
+  `abstract` changes `:unknown`;
+* content models: `sequence` ordered particle matching
+  (`element_order_changed` incompatible when order changes),
+  `interleave`/`all` unordered matching, `element_added` and
+  `element_removed`, `choice` branches (added widening, removed
+  narrowing), `sequence` to `all` widening and `all`
+  to `sequence` narrowing, wildcard particles and `anyAttribute`
+  (`wildcard_added`, `wildcard_removed`, `wildcard_widened`,
+  `wildcard_narrowed`, `wildcard_changed`), `processContents`
+  strict/lax/skip ranking, and nested groups;
+* datatypes and facets: XSD type derivation and built-in hierarchy
+  (`datatype_widened`, `datatype_narrowed`, disjoint
+  `datatype_changed`), `minInclusive`/`maxInclusive`/`minExclusive`/
+  `maxExclusive` bounds, `length`/`minLength`/`maxLength`, `pattern`,
+  `enumeration` (`enum_added`, `enum_removed`, `enum_widened`,
+  `enum_narrowed`), `whiteSpace` `:unknown`, `totalDigits` and
+  `fractionDigits` tightening/relaxing;
+* attributes: occurrence ranges (`attribute_added`,
+  `attribute_removed`, cardinality widening/narrowing), datatypes and
+  facets, fixed/default, wildcard interaction reported `:unknown`;
+* identities: XSD `key`/`unique`/`keyref` and ID/IDREF constraints are
+  validation constraints (`identity_added` narrowing,
+  `identity_removed` widening, changed `:unknown`);
+* substitution groups: joined widening, left narrowing, changed
+  `:unknown`.
+
+RELAX NG schemas compare their start pattern and named definitions;
+DTD schemas compare global elements and their content models and
+attributes, with `root_element_changed` incompatible when the declared
+root element differs.
+
+== 5. CLI: `canon schema-diff`
+
+`canon schema-diff OLD NEW` compares two schema files. Options:
+
+* `--format unified|json|sarif` (`-f`, default `unified`) — unified text,
+  JSON result object, or SARIF 2.1.0 log for code scanning;
+* `--dialect auto|json_schema|xsd|dtd|relax_ng` (default `auto`);
+* `--output FILE` (`-o`) — write the report to a file.
+
+Exit status follows the CLI 2.0 contract: `0` compatible (old instances
+remain valid under the new schema), `1` incompatible or unknown (not
+proven compatible), `2` error (missing or unreadable file, malformed
+schema, unsupported dialect or output format). SARIF results carry
+`canon/schema-compatibility/<kind>` rule ids; neutral changes are
+`note`, unknown changes `warning`, and breaking changes `error`.
+
+== 6. Related work
+
+Schema IR and the typed instance model are defined in
+link:_references/schema-ir[Schema IR and typed instance model]; XML
+schema extraction in link:_references/xml-schema-adapters[XML schema
+adapters]. Schema-aware instance diff/merge is tracked in
+moxml/canon#545 and #550; the application policy layer (OpenAPI
+compatibility example, direction rules) in moxml/canon#549.

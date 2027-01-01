@@ -312,8 +312,10 @@ module Canon
           return schema_ir if reference.is_a?(IR)
 
           local = reference.to_s.split(":").last
-          if schema_ir.definition(local)
-            return schema_ir.definition(local)
+          ["", "group/", "attributeGroup/", "attribute/", "element/"].each do |prefix|
+            key = prefix.empty? ? local : "#{prefix}#{local}"
+            found = schema_ir.definition(key)
+            return found if found
           end
           if schema_ir.root.properties.key?(local)
             return schema_ir.root.properties[local]
