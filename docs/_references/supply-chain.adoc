@@ -1,0 +1,114 @@
+= Supply-chain assurance (moxml/canon#557)
+
+Canon ships per-release CycloneDX SBOMs, a third-party license notice
+bundle with an automated license policy check, and release provenance
+statements. The tooling is pure Ruby and deterministic; no external
+scanner is required to reproduce the committed artifacts.
+
+== 1. Supply-chain script
+
+`scripts/supply_chain.rb` (module `CanonSupplyChain`) provides three
+commands:
+
+[source,sh]
+----
+bundle exec ruby scripts/supply_chain.rb check
+bundle exec ruby scripts/supply_chain.rb notices --write
+bundle exec ruby scripts/supply_chain.rb sbom --output sbom.cdx.json
+----
+
+* `check` — resolves the Ruby bundle from `canon.gemspec` + `Gemfile`
+  (runtime closure and development/build closure separately), checks
+  every gem's license metadata and every crate license expression in
+  `config/rust_licenses.json` against the policy allowlist, verifies the
+  Rust manifest exactly matches `ext/canon_native/Cargo.lock` (no
+  missing or stale entries), and verifies `THIRD_PARTY_NOTICES.md` is in
+  sync with the generated content. Any violation exits non-zero with a
+  diagnostic.
+* `notices` — prints the third-party license notice bundle;
+  `notices --write` regenerates `THIRD_PARTY_NOTICES.md`.
+* `sbom` — prints or writes (`--output PATH`) the deterministic
+  CycloneDX JSON SBOM.
+
+== 2. Third-party license notices
+
+`THIRD_PARTY_NOTICES.md` is the committed notice bundle for canon's
+runtime dependencies, development/build dependencies and the Rust native
+extension crates. It lists each component's license identifiers and
+source URL (Ruby gems) or pinned version and license expression (Rust
+crates). Regenerate it after dependency changes with
+`notices --write`; CI fails if the file is out of date.
+
+The native extension crates are pinned by
+`ext/canon_native/Cargo.lock`; their license expressions are recorded in
+`config/rust_licenses.json` and verified against the lock file by
+`check`. No network access is needed at check time.
+
+== 3. License policy
+
+The allowlist in `scripts/supply_chain.rb` (`ALLOWED_LICENSES`) is:
+
+`MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Ruby`,
+`Unlicense`, `Zlib`, `Unicode-3.0`, `0BSD`, `CC0-1.0`, `BSL-1.0`,
+`Unicode-DFS-2016`, `Artistic-1.0-Perl`.
+
+License expressions are evaluated with SPDX `AND`/`OR` and parentheses
+(slash-separated forms such as `MIT/Apache-2.0` are treated as `OR`).
+Ruby gem `licenses` arrays are OR choices. A dependency is accepted when
+at least one `OR` alternative is allowed (a dual-licensed gem such as
+`diff-lcs` with `MIT`, `Artistic-1.0-Perl` and `GPL-2.0-or-later` passes
+through its MIT choice); every `AND` branch must be allowed. Missing
+license metadata or a disallowed-only license fails the check. New
+engines/crates need policy review before the allowlist or lock file
+changes.
+
+== 4. CycloneDX SBOM
+
+`sbom` emits CycloneDX `specVersion` `1.5` with `bomFormat`
+`"CycloneDX"`, `metadata.component` for `canon` (purl
+`pkg:gems/canon@<version>`, `BSD-2-Clause`), and sorted `components`:
+Ruby runtime gems (`scope: "required"`), development/build gems
+(`scope: "optional"`), and native-extension Rust crates (purl
+`pkg:cargo/<name>@<version>`, license `expression`). Ruby purls use
+`pkg:gems/<name>@<version>`; dependencies list each component's runtime
+dependencies and canon's direct runtime dependencies.
+
+The SBOM is deterministic: components and dependencies are sorted,
+there is no timestamp, and repeated runs on the same resolved bundle
+produce identical bytes. On each GitHub release the `supply-chain`
+workflow (`.github/workflows/supply-chain.yml`) runs
+`scripts/supply_chain.rb sbom`, uploads the `sbom-cyclonedx` artifact
+with `actions/upload-artifact@v4` and attaches `sbom.cdx.json` to the
+release with `gh release upload` (`release-asset` job).
+
+== 5. Provenance, attestation and reproducibility
+
+On release and manual dispatch, the workflow's `provenance` job builds
+the gem from the release tree (`gem build canon.gemspec`) and records
+GitHub OIDC-signed attestations:
+
+* `actions/attest-build-provenance@v2` — SLSA build provenance for the
+  built gem and `sbom.cdx.json`;
+* `actions/attest-sbom@v2` — SBOM attestation binding `sbom.cdx.json`
+  to the gem subject.
+
+Verify an attested release asset with `gh attestation verify`.
+
+Rubygems publication uses RubyGems OIDC trusted publishing (no stored API
+key). Reproducible-build statement: the SBOM and notice bundle are
+deterministic and regenerable from the tagged source tree; the gem
+file set is enumerated from tracked files (`git ls-files` in the
+gemspec) and built from a pinned release tag. Byte-for-byte archive
+reproducibility of `gem build` also depends on RubyGems' own metadata
+handling (for example gem build timestamps), so verification is by
+source tag, dependency set and SBOM/provenance attestation rather than a
+claimed bit-identical `.gem` archive.
+
+== 6. CI and policies
+
+`.github/workflows/supply-chain.yml` runs the license check on pull
+requests, pushes to `main` and version tags, weekly schedule and manual
+dispatch; the SBOM job runs on the same events plus releases.
+
+Related policies: `SECURITY.md` (vulnerability reporting and supported
+versions) and `SUPPORT.md` (support channels and supply-chain links).
