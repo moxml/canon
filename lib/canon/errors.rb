@@ -105,7 +105,8 @@ module Canon
           "XML entity expansion exceeds the engine entity-amplification limit; " \
             "reduce the internal-entity nesting"
         end
-      when :cbor_depth, :cbor_nodes, :toml_depth, :toml_nodes
+      when :cbor_depth, :cbor_nodes, :toml_depth, :toml_nodes,
+           :cborld_depth, :cborld_context_depth
         "#{limit_type} (#{actual}) exceeds limit (#{limit})"
       when :rdfc_quads
         "N-Quads quad count (#{actual}) exceeds the RDFC-1.0 limit (#{limit})"
@@ -253,6 +254,74 @@ module Canon
   # it, or its document is not a valid context. Canon performs no network
   # access.
   class JsonLdRemoteContextError < JsonLdError; end
+
+  # Base error class for the CBOR-LD 1.0 lane (moxml/canon#528).
+  #
+  # `code` carries the specification error code when the failure maps to
+  # one (for example `ERR_UNKNOWN_COMPRESSED_VALUE` or
+  # `ERR_UNSUPPORTED_CODEC`), so callers can dispatch on the code as well
+  # as the Ruby class.
+  class CborLdError < Error
+    attr_reader :code
+
+    # @param message [String] the diagnostic message
+    # @param code [String, nil] the specification error code
+    def initialize(message, code: nil)
+      @code = code
+      super(message)
+    end
+  end
+
+  # Error raised when a CBOR-LD payload is not tagged with tag 51997
+  # (`0xCB1D`) or carries another tag (`ERR_NON_CBOR_LD_TAG`).
+  class CborLdTagError < CborLdError; end
+
+  # Error raised when a CBOR-LD payload's structure or CBOR encoding is
+  # malformed (`ERR_INVALID_PAYLOAD_STRUCTURE`): malformed CBOR, a tag
+  # content that is not `[unsigned integer registry entry ID, document]`,
+  # a non-map/non-array document, a nested CBOR tag, a non-finite number,
+  # or a decoded value with no JSON-LD representation (byte sequences,
+  # non-string map keys).
+  class CborLdMalformedPayloadError < CborLdError; end
+
+  # Error raised when a JSON-LD document passed to {Canon::Cborld.encode}
+  # is not a valid JSON-LD document (`ERR_INVALID_DOCUMENT`): malformed
+  # JSON text, duplicate JSON keys, a scalar top level, or a Ruby value
+  # outside the JSON data model.
+  class CborLdInvalidDocumentError < CborLdError; end
+
+  # Error raised when a CBOR-LD Registry Entry cannot be resolved or
+  # parsed (`ERR_UNKNOWN_REGISTRY_ENTRY`, `ERR_INVALID_REGISTRY_ENTRY`,
+  # `ERR_REGISTRY_ENTRY_MISMATCH`, `ERR_MISSING_TYPE_TABLE`).
+  class CborLdRegistryError < CborLdError; end
+
+  # Error raised when the CBOR-LD Registry Entry ID carried by a payload
+  # (or requested for encoding) is not present in the supplied registry.
+  class CborLdUnknownRegistryEntryError < CborLdRegistryError; end
+
+  # Error raised when a processing model names a codec the implementation
+  # does not support (`ERR_UNSUPPORTED_CODEC`).
+  class CborLdUnsupportedCodecError < CborLdError; end
+
+  # Error raised for context failures: an undefined compressed context
+  # (`ERR_UNDEFINED_COMPRESSED_CONTEXT`), an invalid encoded context
+  # (`ERR_INVALID_ENCODED_CONTEXT`), a refused remote context
+  # (`ERR_REMOTE_CONTEXT_REFUSED`), or a malformed context document.
+  class CborLdInvalidContextError < CborLdError; end
+
+  # Error raised when a payload carries an unknown term identifier
+  # (`ERR_UNKNOWN_CBORLD_TERM_ID`).
+  class CborLdUnknownTermError < CborLdError; end
+
+  # Error raised when a compressed or typed value cannot be decoded or
+  # encoded (`ERR_UNKNOWN_COMPRESSED_VALUE`, `ERR_UNSUPPORTED_JSON_TYPE`,
+  # `ERR_COMPRESSION_VALUE_TOO_LARGE`).
+  class CborLdUnknownValueError < CborLdError; end
+
+  # Error raised for an invalid JSON-LD term definition
+  # (`ERR_INVALID_TERM_DEFINITION`) or a protected term redefinition
+  # (`ERR_PROTECTED_TERM_REDEFINITION`).
+  class CborLdTermDefinitionError < CborLdError; end
   # Base error class for the TOML canonicalization lane (moxml/canon#444).
   class TomlError < Error; end
 
