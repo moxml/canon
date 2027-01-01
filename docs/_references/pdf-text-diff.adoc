@@ -1,0 +1,138 @@
+= PDF text extraction and word-level diff (moxml/canon#537)
+
+Canon provides a pure-Ruby PDF text extraction lane that builds a
+document model and feeds it into the existing redline word-level diff
+machinery. It reads non-encrypted PDF documents directly (stdlib only; no
+third-party PDF library) and refuses malformed, encrypted or
+out-of-scope documents safely.
+
+== 1. Entry points
+
+* `Canon::Pdf.extract(input, max_pdf_bytes:, max_stream_bytes:,
+  max_text_bytes:, max_pages:)` — parse a PDF from bytes, a file path, a
+  `Pathname`, a `StringIO` or an `IO` and return a
+  `Canon::Pdf::Document`.
+* `Canon::Pdf.parse` and `Canon::Pdf.document` — aliases for `extract`.
+* `Canon::Pdf.diff(before, after, **limits)` — extract (or accept)
+  two documents and return a `Canon::Pdf::DiffResult` driven by
+  `Canon::Redline.word_diff`.
+* `Canon::Pdf::Document#word_diff(other)` (alias `#diff`),
+  `#mark_set(other)` and `#redline_html(other)` — document-level
+  convenience wrappers around the same word-level diff.
+
+Default limits: `Canon::Pdf::DEFAULT_MAX_PDF_BYTES` (50 MiB input),
+`Canon::Pdf::DEFAULT_MAX_STREAM_BYTES` (10 MiB decoded stream),
+`Canon::Pdf::DEFAULT_MAX_TEXT_BYTES` (10 MiB extracted text) and
+`Canon::Pdf::DEFAULT_MAX_PAGES` (10,000 pages). All limit values must be
+positive `Integer`s; invalid values raise `ArgumentError`.
+
+== 2. Document model
+
+* `Canon::Pdf::Document` — `pages` (ordered `Canon::Pdf::Page` array),
+  `page_count`, `page(number)` (1-based), `empty?`, `text` (the non-empty
+  page texts joined with a newline), `to_h`, value equality (`==`,
+  `eql?`, `hash`), `word_diff`, `mark_set` and `redline_html`.
+* `Canon::Pdf::Page` — `number` (1-based), `lines` (normalized non-empty
+  text lines), `text` (lines joined with a newline), `line_count`,
+  `empty?`, `to_h`, value equality.
+
+Extracted text is normalized per positioned line: content text strings
+are concatenated in content-stream order, line breaks are taken from text
+state positioning operators (`Td`, `TD`, `Tm`, `T*`, `TL`, `'`, `"` and
+text object boundaries `BT`), horizontal whitespace runs collapse to a
+single space, leading/trailing whitespace is stripped, and empty lines
+are dropped. Pages join with a single newline. Text is extracted in
+content order, not geometrically reflowed: glyph widths are not
+interpreted, so multi-column layout and rotated text are flattened in
+operator order.
+
+== 3. Extraction scope and fonts
+
+Supported PDF structure: indirect objects and dictionaries, streams with
+`FlateDecode` (`/Fl`) or no filter, indirect stream `/Length` references,
+object streams (`/ObjStm`), the page tree (`/Pages`/`/Page` with
+inherited `/Resources`), and page `/Contents` as a single stream or an
+array of streams.
+
+Supported content operators: `BT`, `ET`, `Tf`, `Td`, `TD`, `Tm`, `T*`,
+`TL`, `Tc`, `Tw`, `Tz`, `Ts`, `Tj`, `TJ`, `'` and `"`; inline images
+(`BI ... EI`) are skipped and other operators are ignored. A `TJ`
+numeric adjustment at or below `-200` inserts a word space between
+surrounding strings (`TJ_SPACE_THRESHOLD`).
+
+Font decoding:
+
+* Simple fonts (`Type1`, `TrueType`, `MMType1`) use their `/Encoding`:
+  `WinAnsiEncoding` (including the 0x80-0x9F Windows-1252 table),
+  `MacRomanEncoding`, `StandardEncoding` (ASCII plus Latin-1 high bytes)
+  and `PDFDocEncoding`, with optional `/Differences` glyph-name arrays
+  for the named Latin/ASCII glyph set;
+* A `/ToUnicode` CMap (`beginbfchar`/`endbfchar` and
+  `beginbfrange`/`endbfrange` entries) overrides simple-font decoding;
+  mapped source code bytes decode to UTF-8, missing simple-font codes
+  fall back to the base encoding;
+* Composite `Type0` fonts require a `/ToUnicode` CMap (typically 2-byte
+  codes such as `Identity-H`); unmapped composite codes decode to
+  U+FFFD, and a `Type0` font without `/ToUnicode` raises
+  `Canon::UnsupportedPdfError`.
+
+Out of scope and documented limitations: encrypted PDFs, stream filters
+other than `FlateDecode`/none, `DecodeParms` predictors other than 1,
+cross-reference table reconstruction (objects are discovered by scanning
+the file; object streams are loaded), form XObjects, images, annotations,
+outlines, tagged structure and text rendered as paths are not extracted.
+Only the supported `/Differences` glyph names are decoded; unknown glyph
+names raise `Canon::UnsupportedPdfError`.
+
+== 4. Errors and refusals
+
+* `Canon::PdfError` — base class for the PDF lane.
+* `Canon::MalformedPdfError` — missing or malformed `%PDF-` header,
+  missing `%%EOF`, malformed objects/dictionaries/streams, invalid stream
+  lengths, malformed Flate data, missing catalog/pages tree, malformed
+  page tree nodes or page tree cycles, malformed fonts/content operands
+  and invalid ToUnicode targets.
+* `Canon::EncryptedPdfError` — `/Encrypt` present in a trailer or
+  cross-reference stream dictionary.
+* `Canon::UnsupportedPdfError` — unsupported stream filter, unsupported
+  `DecodeParms` predictor, unsupported font encoding, unknown glyph name
+  or a `Type0` font without `/ToUnicode`.
+* `Canon::PdfSizeLimitError` — input PDF, decoded stream, extracted page
+  count or extracted text exceeds the configured limit.
+* `ArgumentError` — invalid limit arguments or a non-`Document` operand
+  to `Document#word_diff` / `Canon::Pdf::DiffResult.new`.
+
+== 5. Word-level diff result
+
+`Canon::Pdf.diff` and `Document#word_diff` tokenize the two document
+texts with `Canon::Redline` and align them with `Canon::Redline.word_diff`
+(lossless word/whitespace/punctuation tokens, deterministic LCS, coalesced
+segments). `Canon::Pdf::DiffResult` exposes:
+
+* `before`, `after` — the two `Canon::Pdf::Document` models;
+* `segments` — `Canon::Redline::Segment` entries with `operation`
+  (`:equal`, `:delete`, `:insert`) and `text`;
+* `insertions` and `deletions` — changed token run strings;
+* `equivalent?` and `changed?` — whether every segment is `:equal`;
+* `mark_set` — the `Canon::Redline::MarkSet`; `html` — the inline
+  HTML `<del>`/`<ins>` fragment from `MarkSet#to_html` (HTML-escaped);
+* `to_h` — plain hash (`equivalent`, `before`, `after`, `insertions`,
+  `deletions`, `segments`) and value equality (`==`, `eql?`, `hash`).
+
+Repeated diffs of the same input are value-equal; equivalent documents
+produce one equal segment and an unchanged HTML fragment. Diffing is
+over whole-document text, not page-aligned: a word moving across a page
+boundary appears as a token change around the page-joining newline.
+
+== 6. Fixtures and specs
+
+Synthetic PDF fixtures are assembled in memory by
+`spec/support/pdf_fixtures.rb` (`PdfFixtures.simple_pdf`,
+`PdfFixtures.build`, `PdfFixtures.serialize`, `PdfFixtures.text_content`,
+`PdfFixtures.to_unicode_cmap`, `PdfFixtures.to_unicode_range_cmap`);
+fixture values cover multi-page and multi-stream pages, FlateDecode
+streams, object streams, positioning operators, TJ arrays, literal and
+hex strings, inline images, WinAnsi/MacRoman/Differences/ToUnicode/Type0
+fonts, encrypted/malformed documents and limits. The specs are
+`spec/canon/pdf_spec.rb` and the documentation gate in
+`spec/canon/docs/pdf_text_diff_spec.rb`.

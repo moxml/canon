@@ -1,0 +1,260 @@
+= COSE_Sign1, SCITT receipts and C2PA claim signatures
+
+This document specifies canon's COSE, SCITT and C2PA helpers
+(`Canon::Cose` in Ruby) built on RFC 8949 Section 4.2.1 deterministic
+CBOR (moxml/canon#525; Rust core tracked in moxml/canon-rs#64).
+
+== 1. Scope
+
+The 2026 transparency and content-provenance stacks sign CBOR claims
+with `COSE_Sign1`:
+
+* SCITT (RFC 9943) Signed Statements and RFC 9942 inclusion and
+  consistency receipts;
+* C2PA 2.2 claim signatures (Section 10.3.2.4 and Section 13.2).
+
+`Canon::Cose` creates and verifies `COSE_Sign1` messages and exposes
+the exact preimage bytes for each profile:
+
+* `Canon::Cose::Sign1` — RFC 9052 §4.2 / §4.4 `COSE_Sign1` build,
+  create, decode and verify over deterministic CBOR.
+* `Canon::Cose::Scitt` — SCITT Signed Statements, Transparent
+  Statements (`receipts` header label 394), RFC 9162 inclusion and
+  consistency receipts and their signing preimages.
+* `Canon::Cose::C2pa` — C2PA claim payload serialization,
+  `Sig_structure` preimage, detached `COSE_Sign1_Tagged` claim signing
+  and verification.
+* `Canon::Cose::Backend` — the pluggable cryptographic backend seam.
+* `Canon::Cose::Key` — JWK import helpers for Ed25519 and EC
+  (P-256/P-384/P-521) keys.
+
+== 2. COSE_Sign1 and Sig_structure
+
+The RFC 9052 Section 4.4 `Sig_structure` is:
+
+....
+["Signature1", body_protected, external_aad, payload]
+....
+
+encoded with RFC 8949 Section 4.2.1 deterministic CBOR. `payload` is
+always the full payload bytes, even in detached content mode.
+`body_protected` is the exact protected-header byte string carried in
+the message, or the zero-length byte string when the protected header
+is empty.
+
+`Canon::Cose::Sign1` requires `alg` (label 1) in the protected header
+as an integer from the supported registry:
+
+[cols="1,1,1",options="header"]
+|===
+| COSE alg | Name | Signature family
+
+| `-7` | `ES256` | ECDSA P-256 / SHA-256
+| `-8` | `EdDSA` | Ed25519 (RFC 8032)
+| `-35` | `ES384` | ECDSA P-384 / SHA-384
+| `-36` | `ES512` | ECDSA P-521 / SHA-512
+| `-37` | `PS256` | RSASSA-PSS / SHA-256
+| `-38` | `PS384` | RSASSA-PSS / SHA-384
+| `-39` | `PS512` | RSASSA-PSS / SHA-512
+| `-257` | `RS256` | RSASSA-PKCS1-v1_5 / SHA-256
+| `-258` | `RS384` | RSASSA-PKCS1-v1_5 / SHA-384
+| `-259` | `RS512` | RSASSA-PKCS1-v1_5 / SHA-512
+|===
+
+Header labels must be integers or text strings (RFC 9052 Section 1.5)
+and must not appear in both the protected and unprotected buckets.
+Created messages are encoded deterministically and wrapped in CBOR tag
+18 (`COSE_Sign1_Tagged`) by default; `tagged: false` emits untagged
+`COSE_Sign1`. Verification accepts well-formed CBOR from other
+implementations, includes the message's protected header bytes
+verbatim in `Sig_structure`, and returns a
+`Canon::Cose::Sign1::VerificationResult` (`valid?`, `reason`,
+`message`).
+
+`Canon::Cose::Sign1.build` returns a decoded `Canon::Cose::Sign1::Message`
+without encoding it; `Canon::Cose::Sign1.create` returns the encoded
+bytes. `Canon::Cose::Sign1.decode` parses either the tagged or untagged
+form.
+
+[source,ruby]
+----
+require "canon"
+
+bytes = Canon::Cose::Sign1.create(
+  payload: "hello",
+  protected_header: { 1 => -8 },
+  private_key: key,
+)
+result = Canon::Cose::Sign1.verify(bytes, public_key: public_key)
+result.valid? # => true
+
+message = Canon::Cose::Sign1.decode(bytes)
+message.sig_structure # => the ToBeSigned bytes
+Canon::Cose::Sign1.sig_structure(
+  protected_header: { 1 => -8 },
+  payload: "hello",
+)
+----
+
+== 3. Pluggable cryptographic backend
+
+`Canon::Cose::Backend` is the default backend, delegating to
+`Canon::AgentPayload::Jws` over OpenSSL. Any object providing:
+
+* `sign(algorithm_id, data, private_key)` — returning raw signature
+  bytes; and
+* `verify(algorithm_id, data, signature, public_key)` — returning a
+  truthy value when the signature verifies
+
+can be passed as `backend:` to `Sign1.create`, `Sign1.build`,
+`Sign1.verify`, `Scitt` helpers and `C2pa.sign_claim` /
+`C2pa.verify_claim`.
+
+== 4. SCITT (RFC 9942 / RFC 9943)
+
+A SCITT Signed Statement is a `COSE_Sign1_Tagged` whose protected
+header includes:
+
+* `alg` (label 1) — integer COSE algorithm;
+* `CWT_Claims` (label 15) with `iss` (claim 1, 1 to 8192 characters)
+  and `sub` (claim 2) as UTF-8 text strings;
+* `kid` (label 4), or `x5t` (label 34) / `x5chain` (label 33) when no
+  `kid` is present.
+
+A Transparent Statement adds one or more Receipts to the unprotected
+header under `receipts` (label 394), each a `.cbor`-encoded tagged
+`COSE_Sign1_Tagged`. Receipts carry `vds` (label 395) = `1`
+(`RFC9162_SHA256`) and CWT Claims in the protected header, and `vdp`
+(label 396) in the unprotected header with inclusion (`-1`) or
+consistency (`-2`) proof arrays. Proof entries are `.cbor`-encoded
+RFC 9162 content arrays:
+
+....
+Inclusion:   [tree_size, leaf_index, [hash, ...]]
+Consistency: [tree_size_1, tree_size_2, [hash, ...]]
+....
+
+[source,ruby]
+----
+statement = Canon::Cose::Scitt.signed_statement(
+  payload: payload,
+  issuer: "https://issuer.example",
+  subject: "https://subject.example",
+  protected_header: { 1 => -8, 4 => "key-1".b },
+  private_key: key,
+)
+receipt = Canon::Cose::Scitt.inclusion_receipt(
+  root: root,
+  issuer: "https://transparency.example",
+  subject: "https://subject.example",
+  protected_header: { 1 => -8, 4 => "key-1".b },
+  private_key: key,
+  tree_size: 8, leaf_index: 7, inclusion_path: path,
+)
+transparent = Canon::Cose::Scitt.attach_receipts(statement, receipt)
+Canon::Cose::Scitt.receipts(transparent) # => [receipt]
+Canon::Cose::Scitt.verify_signed_statement(
+  transparent, public_key: public_key
+).valid? # => true
+Canon::Cose::Scitt.verify_receipt(
+  receipt, public_key: public_key, root: root
+).valid? # => true
+----
+
+`Scitt.inclusion_receipt_sig_structure` and
+`Scitt.consistency_receipt_sig_structure` return the exact
+deterministic `Sig_structure` preimage; `Scitt.signed_statement_sig_structure`
+does the same for Signed Statements. `Canon::Cose::Scitt.inclusion_receipt`
+and `Canon::Cose::Scitt.consistency_receipt` build and sign the two
+receipt kinds (consistency receipts take `tree_size_1`, `tree_size_2`
+and `consistency_path`). `Scitt.inclusion_proof_content`
+and `Scitt.consistency_proof_content` return the deterministic CBOR
+proof content byte strings. Merkle proof mathematics and X.509 trust
+validation are out of scope for the COSE helper; the envelope
+structure and signature are verified.
+
+The `Canon::Cose` constants for these header labels are `HEADER_ALG`
+(1), `HEADER_CWT_CLAIMS` (15), `HEADER_KID` (4), `HEADER_X5CHAIN`
+(33), `HEADER_X5T` (34), `HEADER_RECEIPTS` (394), `HEADER_VDS` (395)
+and `HEADER_VDP` (396); `VDS_RFC9162_SHA256` is 1, `PROOF_INCLUSION`
+is -1 and `PROOF_CONSISTENCY` is -2.
+
+== 5. C2PA 2.2 claim signatures
+
+`Canon::Cose::C2pa.claim_cbor` serializes a claim document as deterministic CBOR
+(a String input must already be deterministic CBOR and map-shaped).
+`C2pa.sig_structure` builds the exact preimage:
+
+....
+["Signature1", body_protected, h'', claim_cbor]
+....
+
+with an empty `external_aad`. `C2pa.sign_claim` produces a detached
+`COSE_Sign1_Tagged` (payload field `nil`) with `alg` required in the
+protected header as integer label 1, restricted to the C2PA 2.2
+allowed list: `ES256`, `ES384`, `ES512`, `PS256`, `PS384`, `PS512` and
+`EdDSA` (Ed25519 only). `C2pa.verify_claim` verifies the tag 18
+wrapper, detached payload, allowed algorithm and signature, returning
+a `Canon::Cose::C2pa::VerificationResult` (`valid?`, `reason`,
+`message`, `claim`, `claim_bytes`).
+
+[source,ruby]
+----
+signature = Canon::Cose::C2pa.sign_claim(
+  claim,
+  protected_header: { 1 => -8, 33 => certificate_bytes },
+  private_key: key,
+)
+result = Canon::Cose::C2pa.verify_claim(
+  claim, signature, public_key: public_key
+)
+result.valid? # => true
+Canon::Cose::C2pa.sig_structure(
+  claim, protected_header: { 1 => -8, 33 => certificate_bytes }
+)
+----
+
+Signer identity credentials (`x5chain` / `x5t`), certificate trust
+chains and trusted timestamps are out of scope.
+
+== 6. Refusals
+
+Structural failures raise `Canon::Cose::Error` with a `reason` symbol:
+`:invalid_input`, `:invalid_cbor`, `:malformed_cbor`,
+`:malformed_structure`, `:invalid_tag`, `:invalid_header`,
+`:invalid_header_label`, `:duplicate_header_label`,
+`:missing_algorithm`, `:invalid_algorithm`, `:unsupported_algorithm`,
+`:alg_mismatch`, `:missing_payload`, `:payload_mismatch`,
+`:missing_key`, `:invalid_key`, `:unsupported_key`, `:crypto_error`,
+`:invalid_claim`, `:missing_cwt_claims`, `:invalid_cwt_claims`,
+`:invalid_issuer_length`, `:missing_key_identifier`,
+`:invalid_key_identifier`, `:missing_vds`, `:unsupported_vds`,
+`:missing_vdp`, `:invalid_vdp`, `:invalid_proof`, `:invalid_receipt`,
+`:invalid_receipts`.
+
+Cryptographic and structural verification failures do not raise:
+`Sign1.verify`, `Scitt.verify_signed_statement`,
+`Scitt.verify_receipt` and `C2pa.verify_claim` return result objects
+with `valid? == false` and a `reason` such as `:invalid_signature`,
+`:missing_key`, `:missing_payload`, `:payload_mismatch`,
+`:attached_payload`, `:untagged` or `:malformed_cbor`.
+
+== 7. Conformance vectors
+
+The spec suite drives vendored COSE Working Group examples
+(`spec/fixtures/cose/`; see `PROVENANCE.md` beside them):
+
+* `eddsa-sig-01.json` — EdDSA (Ed25519) `COSE_Sign1_Tagged` with
+  `ToBeSign` preimage bytes; canon reproduces the exact output bytes
+  and signature.
+* `ecdsa-sig-01.json` and `rfc8152-appendix-c-2-1.json` — ES256
+  (P-256) `COSE_Sign1_Tagged` vectors; canon reproduces the
+  `Sig_structure` and verifies the signatures.
+* `scitt-c2pa-vectors.json` — independent-encoder SCITT Signed
+  Statement, RFC 9162 inclusion receipt and C2PA 2.2 claim signature
+  vectors (standalone Python CBOR encoder and OpenSSL CLI Ed25519
+  signing), matched byte-for-byte by canon.
+
+Related: moxml/canon#524 (A2A envelopes), moxml/canon#523 (W3C Data
+Integrity proofs), moxml/canon#527 (`canon verify` CLI),
+moxml/canon#516 umbrella.

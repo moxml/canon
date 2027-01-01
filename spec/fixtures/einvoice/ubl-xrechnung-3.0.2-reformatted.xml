@@ -1,0 +1,105 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!-- Synthetic fixture variant (XRechnung 3.0.2): reformatted, alternate prefixes, hoisted/relocated declarations, reordered attributes. -->
+<inv:Invoice xmlns:xs="http://www.w3.org/2001/XMLSchema-instance" xmlns:agg="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:inv="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:bas="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2" xs:schemaLocation="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2 UBL-Invoice-2.1.xsd" xml:lang="en">
+  <bas:CustomizationID>urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0</bas:CustomizationID>
+  <bas:ProfileID>urn:fdc:peppol.eu:2017:poacc:billing:01:1.0</bas:ProfileID>
+  <bas:ID>INV-2027-0001</bas:ID>
+  <bas:IssueDate>2027-01-15</bas:IssueDate>
+  <bas:DueDate>2027-02-14</bas:DueDate>
+  <bas:InvoiceTypeCode>380</bas:InvoiceTypeCode>
+  <bas:Note>Synthetic test invoice.</bas:Note>
+  <bas:DocumentCurrencyCode>EUR</bas:DocumentCurrencyCode>
+  <bas:BuyerReference>991-12345-67</bas:BuyerReference>
+  <agg:AccountingSupplierParty>
+    <agg:Party>
+      <bas:EndpointID schemeID="0088">4000001123452</bas:EndpointID>
+      <agg:PartyIdentification>
+        <bas:ID>SUP-001</bas:ID>
+      </agg:PartyIdentification>
+      <agg:PartyName>
+        <bas:Name>Acme Example Supplies GmbH</bas:Name>
+      </agg:PartyName>
+      <agg:PostalAddress>
+        <bas:StreetName>Example Street 1</bas:StreetName>
+        <bas:CityName>Exampletown</bas:CityName>
+        <bas:PostalZone>10115</bas:PostalZone>
+        <agg:Country>
+          <bas:IdentificationCode>DE</bas:IdentificationCode>
+        </agg:Country>
+      </agg:PostalAddress>
+      <agg:PartyLegalEntity>
+        <bas:RegistrationName>Acme Example Supplies GmbH</bas:RegistrationName>
+        <bas:CompanyID>HRB 12345</bas:CompanyID>
+      </agg:PartyLegalEntity>
+    </agg:Party>
+  </agg:AccountingSupplierParty>
+  <agg:AccountingCustomerParty>
+    <agg:Party>
+      <bas:EndpointID schemeID="0088">4000001999999</bas:EndpointID>
+      <agg:PartyIdentification>
+        <bas:ID>CUST-001</bas:ID>
+      </agg:PartyIdentification>
+      <agg:PostalAddress>
+        <bas:StreetName>Buyer Road 9</bas:StreetName>
+        <bas:CityName>Othertown</bas:CityName>
+        <bas:PostalZone>20095</bas:PostalZone>
+        <agg:Country>
+          <bas:IdentificationCode>DE</bas:IdentificationCode>
+        </agg:Country>
+      </agg:PostalAddress>
+      <agg:PartyLegalEntity>
+        <bas:RegistrationName>Buyer Example AG</bas:RegistrationName>
+        <bas:CompanyID>HRB 67890</bas:CompanyID>
+      </agg:PartyLegalEntity>
+    </agg:Party>
+  </agg:AccountingCustomerParty>
+  <agg:TaxTotal>
+    <bas:TaxAmount currencyID="EUR">26.60</bas:TaxAmount>
+  </agg:TaxTotal>
+  <agg:LegalMonetaryTotal>
+    <bas:LineExtensionAmount currencyID="EUR">140.00</bas:LineExtensionAmount>
+    <bas:TaxExclusiveAmount currencyID="EUR">140.00</bas:TaxExclusiveAmount>
+    <bas:TaxInclusiveAmount currencyID="EUR">166.60</bas:TaxInclusiveAmount>
+    <bas:PayableAmount currencyID="EUR">166.60</bas:PayableAmount>
+  </agg:LegalMonetaryTotal>
+  <agg:InvoiceLine>
+    <bas:ID>1</bas:ID>
+    <bas:InvoicedQuantity unitCode="EA">2</bas:InvoicedQuantity>
+    <bas:LineExtensionAmount currencyID="EUR">100.00</bas:LineExtensionAmount>
+    <agg:Item>
+      <bas:Name>Widget</bas:Name>
+      <bas:Description>Example widget</bas:Description>
+      <agg:SellersItemIdentification>
+        <bas:ID>W-1</bas:ID>
+      </agg:SellersItemIdentification>
+      <agg:ClassifiedTaxCategory>
+        <bas:ID>S</bas:ID>
+        <bas:Percent>19</bas:Percent>
+      </agg:ClassifiedTaxCategory>
+    </agg:Item>
+    <agg:Price>
+      <bas:PriceAmount currencyID="EUR">50.00</bas:PriceAmount>
+      <bas:BaseQuantity unitCode="EA">1</bas:BaseQuantity>
+    </agg:Price>
+  </agg:InvoiceLine>
+  <agg:InvoiceLine>
+    <bas:ID>2</bas:ID>
+    <bas:InvoicedQuantity unitCode="EA">1</bas:InvoicedQuantity>
+    <bas:LineExtensionAmount currencyID="EUR">40.00</bas:LineExtensionAmount>
+    <agg:Item>
+      <bas:Name>Installation</bas:Name>
+      <bas:Description>Example installation service</bas:Description>
+      <agg:SellersItemIdentification>
+        <bas:ID>S-2</bas:ID>
+      </agg:SellersItemIdentification>
+      <agg:ClassifiedTaxCategory>
+        <bas:ID>S</bas:ID>
+        <bas:Percent>19</bas:Percent>
+      </agg:ClassifiedTaxCategory>
+    </agg:Item>
+    <agg:Price>
+      <bas:PriceAmount currencyID="EUR">40.00</bas:PriceAmount>
+      <bas:BaseQuantity unitCode="EA">1</bas:BaseQuantity>
+    </agg:Price>
+  </agg:InvoiceLine>
+</inv:Invoice>

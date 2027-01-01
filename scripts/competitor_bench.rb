@@ -303,8 +303,42 @@ class CompetitorBench
     lines << ""
     lines.concat(reference_run(result))
     result["tables"].each { |table| lines.concat(adoc_table(table)) }
+    lines.concat(competitor_availability(result))
     lines.concat(commands)
     "#{lines.join("\n").rstrip}\n"
+  end
+
+  def competitor_availability(result)
+    tools = result["tools"] || {}
+    xmldiff = tools.fetch("xmldiff", "not installed")
+    suture = tools.fetch("suture", "not installed")
+    graphtage = tools.fetch("graphtage", "not installed")
+    [
+      "== Competitor availability (moxml/canon#542)",
+      "",
+      "The board records every comparator and merge baseline that can be",
+      "installed in the reference harness; unavailable tools are stated",
+      "here so a missing row is explicit provenance, not an omission.",
+      "",
+      "* xmldiff (Python): #{xmldiff}. Measured at the fixture and 100 KB.",
+      "  At 1 MB the identical pair completes slowly; similar and different",
+      "  1 MB pairs are omitted because xmldiff's edit matching is quadratic",
+      "  and exceeds minutes per call (the same reason canon semantic is n/a",
+      "  there). Reproduce a 1 MB row with `CANON_FIELD_RUN_TIME` and the",
+      "  `xmldiff` Python script in `scripts/competitor_bench.rb`.",
+      "* Suture (Rust semantic merge): #{suture}. When installed, its",
+      "  version is recorded in the reference-run Tools row; no merge row is",
+      "  reported while it is absent, and the compare/merge sections state",
+      "  their canon-only status.",
+      "* Graphtage (Python tree diff): #{graphtage}. When installed, its",
+      "  version is recorded in the reference-run Tools row; no row is",
+      "  reported while it is absent.",
+      "",
+      "No OSS structural three-way merge baseline (Suture or otherwise) is",
+      "installable in the reference harness; merge rows therefore remain",
+      "canon-only with the stated provenance.",
+      "",
+    ]
   end
 
   private
@@ -1111,11 +1145,22 @@ class CompetitorBench
       "python" => python_version,
       "lxml" => python_module_version("lxml.etree"),
       "xmldiff" => python_module_version("xmldiff"),
+      "graphtage" => python_module_version("graphtage"),
+      "suture" => command_version("suture"),
       "jcs" => python_module_version("jcs"),
       "canonicaljson" => python_module_version("canonicaljson"),
       "cbor2" => python_module_version("cbor2"),
       "toml" => python_module_version("toml"),
     }
+  end
+
+  def command_version(command)
+    out, err, status = Open3.capture3(command, "--version")
+    return "not installed" unless status.success?
+
+    (out.strip.empty? ? err.strip : out.strip).lines.first.to_s.strip
+  rescue Errno::ENOENT
+    "not installed"
   end
 
   def xmllint_version

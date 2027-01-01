@@ -166,4 +166,25 @@ RSpec.describe "agent-payload-canonicalization document review" do
       expect(doc).to include(entry["sha256"]), "digest for #{entry['id']}"
     end
   end
+
+  it "documents the A2A receipt, JWS, Agent Card and PQ delegation API" do
+    %w[
+      Canon::AgentPayload::SignedReceipt
+      Canon::AgentPayload::AgentCard
+      Canon::AgentPayload::Jws
+      Canon::AgentPayload::PqDelegation
+      Canon::AgentPayload::Sha3
+      signed_receipts_vectors.json
+      delegation_vectors.json
+      PQ-AGENTIC-DELEGATION-V1
+      UNVERIFIABLE_KEY
+      shake256:
+      AgentCardSignature
+      ML-DSA-65
+      PS512
+      moxml/canon#524
+    ].each do |token|
+      expect(doc).to include(token), "new entry point #{token} not documented"
+    end
+  end
 end

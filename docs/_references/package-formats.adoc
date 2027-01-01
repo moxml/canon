@@ -232,3 +232,346 @@ The canonical digest of the reference OOXML fixture built by
   `08519024035ec89390ee462ed9832ffa20f191c923b0677f647fe6db94144fd3`
 * EPUB (`PackageFixtures.epub`) —
   `7f3afa92d416eac353497293ad153ee9019702f34ab338d4fbcce5c69268146a`
+
+== 7. DOCX tracked changes (moxml/canon#533)
+
+`Canon::Package::Docx` renders the difference between two DOCX packages
+as Office tracked changes (`w:ins` / `w:del`) in a valid DOCX package.
+The entry points are:
+
+* `Canon::Package.docx_tracked_changes(before, after, author:, date:, **limits)`
+  (alias `Canon::Package::Docx.tracked_changes`) — opens both DOCX
+  packages, compares their `word/document.xml` body paragraphs and
+  returns a `Canon::Package::Docx::TrackedChanges`;
+* `Canon::Package::Docx.accept(input, **limits)` and
+  `Canon::Package::Docx.reject(input, **limits)` — resolve a DOCX
+  package containing tracked changes to the accepted or rejected DOCX;
+* `Canon::Package::Docx.resolve_tracked_xml(xml, mode: :accept | :reject)`
+  — resolve the tracked changes in a document part XML string;
+* `Canon::Package::Docx.document_xml(input, **limits)` and
+  `Canon::Package::Docx.paragraphs(input, **limits)` — extract the main
+  document part XML / parsed body paragraphs.
+
+A `TrackedChanges` object exposes `document_xml` (the tracked
+`word/document.xml`), `accepted_document_xml`, `rejected_document_xml`,
+`summary`, `to_h`, `to_docx`, `accept` and `reject` (DOCX package
+bytes), `author`, `date`, `before_paragraphs` and `after_paragraphs`.
+`to_docx`, `accept` and `reject` use the after package's parts as the
+base container, replacing only `word/document.xml`.
+
+=== 7.1 Tracked markup
+
+Paragraphs are aligned with the deterministic LCS engine
+(`Canon::Redline::SequenceDiff`); within a changed paragraph the
+word-level diff (`Canon::Redline.word_diff`) produces `w:ins` and
+`w:del` runs. The emitted WordprocessingML shape is pinned by
+`spec/canon/package/docx_spec.rb`:
+
+* unchanged content is a clean `w:p`/`w:r`/`w:t` paragraph (with
+  `xml:space="preserve"`);
+* inserted text is `<w:ins w:id="N" w:author="..." w:date="..."><w:r><w:t ...>text</w:t></w:r></w:ins>`;
+* deleted text is `<w:del w:id="N" w:author="..." w:date="..."><w:r><w:delText ...>text</w:delText></w:r></w:del>`;
+* inserted paragraphs carry a `<w:ins>` paragraph-mark revision in
+  `<w:pPr><w:rPr>` and the text in a `<w:ins>` run;
+* deleted paragraphs carry a `<w:del>` paragraph-mark revision in
+  `<w:pPr><w:rPr>` and the text in a `<w:del>` run with `w:delText`.
+
+`w:id` values are sequential deterministic integers starting at 1 in
+document order; every `w:ins` and `w:del` carries `w:author` and
+`w:date`. `DEFAULT_AUTHOR` is `"Canon"` and `DEFAULT_DATE` is
+`"2000-01-01T00:00:00Z"` — no clock is read, so identical inputs and
+arguments always produce identical XML and package bytes. Attribute
+and text content is XML-escaped.
+
+`summary` is a deterministic hash with `paragraphs_before`,
+`paragraphs_after`, `inserted_paragraphs`, `deleted_paragraphs`,
+`changed_paragraphs`, `insertions` and `deletions` (each counts every
+`w:ins` or `w:del` element emitted, including paragraph-mark
+revisions).
+
+=== 7.2 Accept / reject semantics
+
+Accepting keeps clean runs and `w:ins` content, drops `w:del` content,
+and drops paragraphs whose paragraph mark is deleted and whose text is
+empty. Rejecting keeps clean runs and `w:del` content (converted back
+to `w:t`), drops `w:ins` content, and drops paragraphs whose paragraph
+mark is inserted and whose text is empty. Accepted output therefore
+parses to the after document's paragraphs; rejected output parses to
+the before document's paragraphs; resolving an already resolved
+package is idempotent. The synthetic contract fixtures in
+`spec/support/docx_fixtures.rb` exercise changed, inserted, deleted and
+unchanged paragraphs; the spec also verifies that the generated
+tracked, accepted and rejected packages open in `python-docx` when it
+is installed (optional external check; LibreOffice is compatible by
+construction of the OOXML parts).
+
+=== 7.3 Deterministic DOCX output and ZIP writer
+
+`Canon::Package::ZipWriter` is the pure-Ruby deterministic ZIP writer
+used for DOCX output (`build(entries, compress: true)`): entries are
+sorted by path byte order, timestamps are fixed, names are validated
+against unsafe, duplicate and non-UTF-8 values (raising
+`Canon::Package::UnsafeEntryError`,
+`Canon::Package::MalformedPackageError` and
+`Canon::Package::UnsupportedZipFeatureError`), and entries are
+deflated with deterministic zlib settings. The generated package
+retains the base package's `[Content_Types].xml`, relationships,
+styles and other parts.
+
+=== 7.4 Scope and refusals
+
+The tracked-changes lane covers body-level `w:p` paragraphs and their
+plain text runs; paragraph style (`w:pStyle`) is preserved, while
+inline run formatting, tables, headers/footers, fields, drawings and
+comments are not diffed or rendered as revisions. Non-DOCX packages
+and packages without `word/document.xml` raise
+`Canon::Package::InvalidDocxError`; malformed WordprocessingML raises
+`Canon::Package::PartParseError`; an unknown resolution mode raises
+`ArgumentError`. Creating a `TrackedChanges` directly from document
+XML without base package parts supports `document_xml`,
+`accepted_document_xml` and `rejected_document_xml`, while `to_docx`,
+`accept` and `reject` require a base package. The specs are
+`spec/canon/package/docx_spec.rb` and
+`spec/canon/package/zip_writer_spec.rb`.
+
+== 8. Reading DOCX tracked changes (moxml/canon#534)
+
+`Canon::Package::Docx.tracked_entries(input, **limits)` (also exposed
+as `Canon::Package.docx_tracked_entries`) reads a DOCX package
+containing Office tracked changes and returns an ordered array of
+`Canon::Package::Docx::TrackedChange` entries with stable paths. The
+parser covers `w:ins`, `w:del`, `w:moveFrom` and `w:moveTo` revisions
+(both text runs and paragraph-mark revisions).
+
+Each `TrackedChange` exposes:
+
+* `path` — a stable structural path. Run revisions use
+  `/w:document/w:body/w:p[N]/w:<element>[M]` (1-based paragraph index
+  and per-kind occurrence within the paragraph); paragraph-mark
+  revisions use
+  `/w:document/w:body/w:p[N]/w:pPr/w:rPr/w:<element>[M]`;
+* `kind` — `:insert`, `:delete`, `:move_from` or `:move_to` (with the
+  `insert?`, `delete?`, `move_from?`, `move_to?` and `moved?`
+  predicates);
+* `text` — the revision text (for `w:del` and `w:moveFrom`, text is
+  read from `w:delText` as well as `w:t`; paragraph-mark revisions have
+  `nil` text);
+* `author`, `date` — the `w:author` / `w:date` attributes;
+* `revision_id` — the numeric `w:id` value (or the raw value when it is
+  not numeric), `paragraph_index` — the 1-based body paragraph index,
+  `scope` — `:run` or `:paragraph_mark`;
+* `name` — the `w:name` attribute when present (move metadata).
+
+Entries are emitted in document order (paragraph-mark revisions before
+the paragraph's run revisions) and expose `to_h`, value equality
+(`==`, `eql?`, `hash`) and the CSV-friendly fields for reporting.
+`Canon::Package::Docx.tracked_change_summary(entries)` returns a
+deterministic count hash: `total`, `insertions`, `deletions`,
+`moves_from`, `moves_to` and `paragraph_marks`. An unknown `kind` or
+`scope` raises `ArgumentError`. Non-DOCX packages or packages without
+`word/document.xml` raise `Canon::Package::InvalidDocxError`; malformed
+WordprocessingML raises `Canon::Package::PartParseError`; malformed
+ZIP containers raise `Canon::Package::MalformedPackageError`.
+
+=== 8.1 CLI: `canon tracked`
+
+`canon tracked FILE [--json]` lists the tracked changes in a DOCX file
+(exit status 0 on success, 2 on missing, malformed or non-DOCX input).
+Text output prints one line per entry with tab-separated fields: kind,
+author, date, path, text (empty fields for absent values). With
+`--json` the command prints a JSON report:
+
+----
+{ "path": "contract.docx",
+  "entries": [{ "path": "/w:document/w:body/w:p[3]/w:ins[1]",
+                "kind": "insert", "text": "...", "author": "A. Reviewer",
+                "date": "2027-01-15T00:00:00Z", "revision_id": 1,
+                "paragraph_index": 3, "scope": "run", "name": null }],
+  "summary": { "total": 7, "insertions": 4, "deletions": 3,
+               "moves_from": 0, "moves_to": 0, "paragraph_marks": 2 } }
+----
+
+The CLI implementation is `Canon::Commands::TrackedCommand` (autoloaded
+under `Canon::Commands`) and the command is registered in
+`Canon::Cli`. The specs are
+`spec/canon/package/docx_tracked_input_spec.rb` and
+`spec/canon/commands/tracked_command_spec.rb`.
+
+== 9. XLSX workbook model and cell-level diff (moxml/canon#535)
+
+`Canon::Package::Xlsx` parses XLSX workbook packages through the package
+model and compares them cell by cell. Entry points:
+`Canon::Package.xlsx_workbook` / `Canon::Package::Xlsx.parse` return a
+`Canon::Package::Xlsx::Workbook`; `Canon::Package.xlsx_diff` /
+`Canon::Package::Xlsx.diff` / `Workbook#diff` return a
+`Canon::Package::Xlsx::DiffResult`.
+
+=== 9.1 Workbook model
+
+The parser opens the package with `Canon::Package.open` (requiring
+OOXML subtype `:xlsx`) and reads `xl/workbook.xml`,
+`xl/_rels/workbook.xml.rels`, `xl/sharedStrings.xml`, `xl/styles.xml`
+and the worksheet parts resolved through the workbook relationships.
+
+* `Canon::Package::Xlsx::Workbook` — `sheets` (in workbook order), `shared_strings`, `styles`,
+  `sheet(name)`, `sheet_names`, `to_h`, value equality.
+* `Canon::Package::Xlsx::Sheet` — `name`, `state` (`visible`, `hidden` or `veryHidden`),
+  `path`, `cells` (ordered by row then column), `cell(ref)` (case
+  insensitive), `cell_count`, `summary` (`{name:, state:, path:,
+  cell_count:}`).
+* `Canon::Package::Xlsx::Cell` — `ref` (A1 reference), `row`, `column` (1-based), `column_name`,
+  `type` (`:number`, `:shared_string`, `:inline_string`, `:string`,
+  `:boolean`, `:error` or `:date`), `value`, `formula` and `style`.
+* `Canon::Package::Xlsx::Style` — resolved from the `cellXfs` table: `num_fmt_id`, `font_id`,
+  `fill_id`, `border_id`, `horizontal`, `vertical` and `wrap_text`
+  (`wrap_text?`). Cells without an `s` attribute use the default style;
+  a style index that is out of range or undefined raises
+  `Canon::Package::InvalidWorkbookError`.
+
+Parsing details: shared strings concatenate plain `t` children and rich
+text `r/t` runs (other children such as phonetic runs are ignored);
+`inlineStr` cells use the same rich-text rules; numeric values are
+canonicalized to exact decimal strings (`100.0` and `100` both become
+`100`, `2.50` becomes `2.5`, exponents and signs are normalized, with
+`1e3` becoming `1000` and `-0.0` becoming `0`; values outside ±400
+decimal positions are refused); booleans are `true` or `false`; formula
+text is stored without a leading `=` together with the cached `<v>`
+value. Missing `r` attributes on rows and cells are derived from
+document order (1-based row and column). Formula recalculation is not
+performed — cached values are compared — and shared-formula followers
+that carry no formula text expose nil `formula`. Styles are compared by
+resolved `cellXfs` attributes, not by raw style index.
+
+=== 9.2 Cell-level difference model
+
+`Canon::Package::Xlsx::DiffResult` exposes `differences` (ordered `Canon::Package::Xlsx::Difference` entries),
+`equivalent?`, `by_sheet`, `sheet_differences`, `cell_differences`,
+`sheets_added`, `sheets_removed`, `sheets_changed`, `cells_added`,
+`cells_removed`, `cells_changed`, `summary` (counts:
+`sheets_added`, `sheets_removed`, `sheets_changed`, `cells_added`,
+`cells_removed`, `cells_changed`, `differences`), `to_h` and value
+equality. `Canon::Package::Xlsx::Difference` exposes `path`, `kind` (`:added`, `:removed` or
+`:changed`), `scope` (`:sheet` or `:cell`), `sheet`, `cell`, `field`,
+`before` and `after`.
+
+Sheets are matched by name: a sheet only in the first workbook is a
+`:removed` sheet entry; a sheet only in the second is an `:added` sheet
+entry with the sheet `summary` in `after`/`before` and no separate cell
+entries; a changed sheet `state` is a `:changed` entry with field
+`:state`. Reordering sheets is not reported.
+
+For common sheets, cells are compared by reference in row/column order.
+A cell only in the second workbook is an `:added` cell entry at path
+`Sheet!A1` with the full `Cell#to_h` in `after`; a cell only in the
+first is a `:removed` cell entry with `before`. A cell present in both
+is compared field by field in the order `:value`, `:formula`, `:style`,
+`:type`; each differing field produces a `:changed` entry at path
+`Sheet!A1/value`, `Sheet!A1/formula`, `Sheet!A1/style` or
+`Sheet!A1/type`, with `field` set and the scalar `before`/`after`
+values (style values are resolved `Style#to_h` hashes). The result is
+deterministic: repeated diffs are value-equal and equivalent workbooks
+produce no differences.
+
+=== 9.3 Refusals and specs
+
+Non-XLSX packages, a missing `xl/workbook.xml`, wrong workbook or
+worksheet root elements/namespaces, duplicate sheet names, invalid
+sheet states, unresolved sheet relationships, missing sheet parts,
+duplicate relationship ids, duplicate cell references, invalid cell
+references, unknown cell types, out-of-range shared-string indexes,
+invalid or out-of-range numeric values and undefined cell styles raise
+`Canon::Package::InvalidWorkbookError`. Undecodable or malformed XML
+parts (workbook, relationships, shared strings, styles, worksheets)
+raise `Canon::Package::PartParseError`; malformed ZIP containers raise
+`Canon::Package::MalformedPackageError`. Invalid `Difference` kinds,
+scopes or missing cell references and non-`Workbook` inputs to
+`Differ.diff` raise `ArgumentError`.
+
+Synthetic workbook fixtures live in `spec/support/xlsx_fixtures.rb`
+(values, shared and inline strings, rich text, formulas, booleans,
+errors, styles, sheet states and malformed variants); the specs are
+`spec/canon/package/xlsx_spec.rb` and the documentation gate in
+`spec/canon/docs/package_formats_spec.rb`.
+
+== 10. Package part-diff depth (moxml/canon#536)
+
+`Canon::Package.diff` classifies every part into a stable family and
+reports leaf-level `Canon::Package::PartDetail` differences for the
+structured part families.
+
+=== 10.1 Part families
+
+`Canon::Package::PartFamilies.family_for(path, content_type = nil)`
+returns one of `Canon::Package::PartFamilies::FAMILIES`:
+`:content_types` (`[Content_Types].xml`), `:relationships` (`*.rels`),
+`:embedded` (`/embeddings/`, `/objects/`, `Object *`, `.bin`, `.ole`,
+`.doc`/`.docx`, `.xls`/`.xlsx`, `.ppt`/`.pptx`, `.pdf`, OLE-object
+MIME types), `:font` (`/fonts/`, `.ttf`, `.otf`, `.woff`, `.woff2`,
+`.ttc`, `.eot`, `font/*` or `x-font` MIME types), `:media`
+(`/media/`, `/pictures/`, image/audio/video extensions or MIME types),
+`:document` (main document/workbook/presentation parts and `.xhtml`),
+`:styles` (`*styles.xml`, `.css`), `:metadata` (`docProps/*`,
+`meta.xml`, `mimetype`, `.opf`, `.ncx`) and `:other`.
+
+Every `Canon::Package::PartDiff` exposes `family` and includes it in
+`to_h`, equality and `hash`. `Canon::Package::DiffResult#by_family`
+groups changed/added/removed parts by family (keys are the families
+present in the diff, in part path byte order within each family), and
+`Canon::Package::DiffResult#family_counts` returns an entry for every
+member of `FAMILIES` with `added`, `removed`, `changed` and `total`
+counts.
+
+=== 10.2 Relationships
+
+For `:relationships` parts, `Canon::Package::PartDetails` parses
+`Relationship` elements (attributes `Id`, `Type`, `Target`,
+`TargetMode`) and compares entries by `Id` with stable paths:
+
+* added/removed entries: `<part>#/Relationship[@Id='<id>']`, with the
+  entry hash `{id:, type:, target:, target_mode:}` in `after`/`before`;
+* changed fields: `<part>#/Relationship[@Id='<id>']/type`,
+  `/target` or `/target_mode`, with `field` set to `:type`, `:target`
+  or `:target_mode` and scalar `before`/`after` values.
+
+Entry and field digests are computed with the package digest algorithm
+(default `sha256`) over the RFC 8785 canonical JSON
+(`Canon::Json::JCS.serialize`) of the value: `digest_b` for added
+entries, `digest_a` for removed entries, and both for changed fields.
+Details are sorted by report path and kind.
+
+=== 10.3 Content types
+
+For `:content_types` parts, `Default` and `Override` entries are
+compared by lowercased `Extension` / `PartName` with paths:
+
+* `<part>#/Default[@Extension='<extension>']` and
+  `<part>#/Override[@PartName='<part-name>']` for added/removed entries,
+  with entry hashes `{extension:, content_type:}` and
+  `{part_name:, content_type:}`;
+* `<part>#/Default[@Extension='...']/content_type` or
+  `<part>#/Override[@PartName='...']/content_type` for changed content
+  types, with `field: :content_type` and scalar `before`/`after`.
+
+Entry and field digests follow the same canonical-JSON rule as
+relationships.
+
+=== 10.4 Media, fonts and embedded parts
+
+For `:media`, `:font` and `:embedded` parts, each `PartDetail` uses the
+part path with the part-level `kind` (`:added`, `:removed` or
+`:changed`), `before`/`after` snapshots `{size:, digest:}` (absent side
+`nil`) and `digest_a`/`digest_b` equal to the part digests. Parts in
+`:document`, `:styles`, `:metadata` and `:other` families carry no
+leaf details (`details` is `[]`); changed XML/HTML parts keep their
+semantic comparison.
+
+=== 10.5 Refusals and specs
+
+Malformed relationships or content types raise
+`Canon::Package::PartParseError`: wrong root element or namespace,
+missing/duplicate relationship `Id`, missing or empty `Default`
+`Extension`/`ContentType`, missing or empty `Override`
+`PartName`/`ContentType`, and duplicate content-type entries. An
+unknown `PartDetail` kind raises `ArgumentError`. The specs are
+`spec/canon/package/part_diff_depth_spec.rb` and the documentation
+gate in `spec/canon/docs/package_formats_spec.rb`.

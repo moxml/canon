@@ -99,6 +99,65 @@ module JsonldSuiteGate
   end
 end
 
+# Gate for the vendored JSON-LD 1.2 draft toRdf delta subset
+# (moxml/canon#529): open W3C draft PR cases alongside the 1.1 fixtures.
+# Draft tests without a ledger family must pass; tests with a ledger
+# family must reproduce their recorded divergence (a stale ledger entry
+# fails this gate).
+module Jsonld12DraftGate
+  ROOT = File.expand_path("../fixtures/jsonld/draft12", __dir__).freeze
+
+  module_function
+
+  def manifest
+    @manifest ||= Canon::JsonParsing.parse(
+      File.read(File.join(ROOT, "manifest.json")),
+    )
+  end
+
+  def kwargs_for(entry)
+    option = entry["option"] || {}
+    {
+      base: option["base"] || "#{manifest.fetch('baseIri')}#{entry['input']}",
+    }
+  end
+
+  def outcome(entry)
+    input = File.read(File.join(ROOT, entry.fetch("input")))
+    expected_raw = File.read(File.join(ROOT, entry.fetch("expect")))
+    expected = expected_raw.strip.empty? ? "" : Canon::Rdfc.canonicalize(expected_raw)
+    canonical = Canon::Jsonld.canonical_rdf(input, **kwargs_for(entry))
+    canonical == expected ? :passed : :failed
+  rescue StandardError
+    :failed
+  end
+
+  def ledger_counts
+    manifest.fetch("tests").each_with_object({}) do |entry, counts|
+      family = entry["ledger_family"]
+      next unless family && outcome(entry) == :failed
+
+      counts[family] = counts.fetch(family, 0) + 1
+    end
+  end
+
+  def record_conformance
+    tests = manifest.fetch("tests")
+    passed = tests.count { |entry| outcome(entry) == :passed }
+    ledger = ledger_counts
+    ledger_summary = ledger.map { |family, count| "#{family}: #{count}" }.join(", ")
+    ConformanceRegistry.record(
+      suite: "W3C JSON-LD 1.2 draft toRdf delta subset",
+      lane: "jsonld: Canon::Jsonld",
+      total: tests.length,
+      passed: passed,
+      ledger: ledger,
+      notes: "#{passed} draft tests pass, #{tests.length - passed} ledgered " \
+             "(#{ledger_summary}); open W3C PR drafts #770, #585, #720, #721",
+    )
+  end
+end
+
 RSpec.describe Canon::Jsonld do
   def fixture_dir
     File.join(__dir__, "../fixtures/jsonld")
@@ -149,6 +208,41 @@ RSpec.describe Canon::Jsonld do
     it "records the W3C JSON-LD toRdf conformance matrix row" do
       expect(JsonldSuiteGate.manifest.fetch("tests").length).to eq(78)
       JsonldSuiteGate.record_conformance if ConformanceRegistry.enabled?
+    end
+  end
+
+  describe "W3C JSON-LD 1.2 draft toRdf delta subset" do
+    it "passes the draft12 expected-pass tests" do
+      tests = Jsonld12DraftGate.manifest.fetch("tests")
+        .reject { |entry| entry["ledger_family"] }
+      expect(tests.map { |entry| entry["id"] })
+        .to contain_exactly("#tc039", "#tc040", "#tpr44")
+      failures = tests.reject do |entry|
+        Jsonld12DraftGate.outcome(entry) == :passed
+      end
+      expect(failures.map { |entry| "#{entry['id']} #{entry['name']}" })
+        .to be_empty
+    end
+
+    it "ledgers the known draft12 divergences without stale entries" do
+      tests = Jsonld12DraftGate.manifest.fetch("tests")
+      ledgered = tests.select { |entry| entry["ledger_family"] }
+      expect(ledgered.map { |entry| entry["ledger_family"] }.tally).to eq(
+        "container_null" => 1,
+        "graph_container_array" => 4,
+      )
+      unexpected = tests.reject { |entry| entry["ledger_family"] }
+        .reject { |entry| Jsonld12DraftGate.outcome(entry) == :passed }
+      expect(unexpected).to be_empty
+      stale = ledgered.select do |entry|
+        Jsonld12DraftGate.outcome(entry) == :passed
+      end
+      expect(stale.map { |entry| entry["id"] }).to be_empty
+    end
+
+    it "records the W3C JSON-LD 1.2 draft conformance matrix row" do
+      expect(Jsonld12DraftGate.manifest.fetch("tests").length).to eq(8)
+      Jsonld12DraftGate.record_conformance if ConformanceRegistry.enabled?
     end
   end
 

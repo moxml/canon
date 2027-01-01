@@ -129,7 +129,7 @@ matching as `canon digest --tree`)
 
 |`--profile PROFILE`
 |E-invoicing profile for faceted compare: `auto`, `ubl`, `ubl-invoice`,
-`ubl-credit-note`, `cii`, `facturx`
+`ubl-credit-note`, `cii`, `facturx`, `ksef-fa3`
 
 |`--tolerance AMOUNT`
 |Monetary tolerance for `--profile` compare (e.g. `0.01`)
@@ -253,7 +253,7 @@ case-insensitive), `1` when it differs; `--json` adds `expected` and `match`
 
 |`--profile PROFILE`
 |E-invoicing profile: `auto`, `ubl`, `ubl-invoice`, `ubl-credit-note`,
-`cii`, `facturx`
+`cii`, `facturx`, `ksef-fa3`
 
 |`--schematron-result FILE`
 |Schematron SVRL result file to ingest with `--profile`
@@ -264,6 +264,61 @@ case-insensitive), `1` when it differs; `--json` adds `expected` and `match`
 |`--validator-command CMD`
 |External validator command for `--profile` (XML on stdin)
 |===
+
+=== `verify` command
+
+Verify an offline signing envelope or inspect its canonical preimage
+(JCS, JWS, A2A Agent Card, Data Integrity proof, COSE_Sign1, SCITT
+Signed Statement or receipt, C2PA claim signature).
+
+[source,bash]
+----
+canon verify FILE [OPTIONS]
+----
+
+[cols="2,3"]
+|===
+|Option |Description
+
+|`--type TYPE`
+|Envelope type: `auto` (default), `jcs`, `jws`, `data-integrity`,
+`agent-card`, `cose`, `scitt-statement`, `scitt-receipt`, `c2pa`
+
+|`--key FILE`
+|Public key file: PEM or DER (`OpenSSL::PKey`), raw Ed25519 key bytes, or
+a Multibase / `did:key:` text key
+
+|`--key-hex HEX`
+|Public key as hexadecimal raw bytes (alternative to `--key`)
+
+|`--payload FILE`
+|Detached payload, SCITT receipt Merkle Tree Hash (root), or C2PA claim
+document; a `.json` claim file is canonicalized with
+`Canon::Cose::C2pa.claim_cbor` before verification
+
+|`--json`
+|Emit the machine-readable verification report, including `verified`,
+`reason`, decoded envelope fields, and the signing preimage
+(`preimage_hex`) where applicable
+|===
+
+Auto-detection reads the file content: JSON objects with `proof` are
+Data Integrity proofs, objects with a `signatures` array are Agent Cards,
+detached or flattened JWS objects are JWS, compact JWS strings are JWS,
+and other JSON objects are JCS. CBOR tag 18 messages with `vds`/`vdp`
+headers are SCITT receipts, messages with CWT Claims are SCITT Signed
+Statements, detached messages with an allowed C2PA algorithm and a
+CBOR-map or JSON claim payload are C2PA claim signatures, and all other
+COSE messages are `cose`.
+
+[source,bash]
+----
+canon verify signed-statement.json
+canon verify signed.cose --type cose --key public.pem
+canon verify claim.c2pa --type c2pa --payload claim.cbor --key public.pem
+canon verify receipt.cbor --type scitt-receipt --payload root.bin --json
+canon verify envelope.json --type jws --key key.pem --payload payload.bin
+----
 
 === `explain` command
 
@@ -295,6 +350,24 @@ returned narrative
 |`--redact VALUE`
 |Mask every occurrence of VALUE as `[REDACTED]` before the payload is sent
 or printed (repeatable)
+|===
+
+=== `tracked` command
+
+List Office tracked changes (`w:ins`, `w:del`, `w:moveFrom`, `w:moveTo`) in
+a DOCX file, including paragraph-mark revisions.
+
+[source,bash]
+----
+canon tracked FILE [OPTIONS]
+----
+
+[cols="2,3"]
+|===
+|Option |Description
+
+|`--json`
+|Emit the structured report `{ "path", "entries", "summary" }`
 |===
 
 === `merge` command
@@ -775,16 +848,19 @@ Every command follows one exit-status contract:
 |`0`
 |Success: documents are equivalent (`diff`), input is canonical
 (`format --check`), the merge is clean (`merge`), the digest matches
-(`digest --check`), `format`/`patch`/`apply`/`digest`/`version` completed
+(`digest --check`), an envelope verifies (`verify`),
+`format`/`patch`/`apply`/`digest`/`verify`/`version` completed
 
 |`1`
 |The command's negative result: documents differ (`diff`, unless
 `--no-exit-code`), a file is not in canonical form (`format --check`),
-conflicts remain (`merge`), the digest does not match (`digest --check`)
+conflicts remain (`merge`), the digest does not match (`digest --check`),
+or a signature or payload is invalid (`verify`)
 
 |`2`
 |Error occurred: usage errors (unknown command or option, invalid option
-combination), invalid arguments, file not found, parse or size failures
+combination), invalid arguments, file not found, parse or size failures,
+or an unsupported or malformed envelope (`verify`)
 |===
 
 Per-command negative result (`1`):
@@ -804,6 +880,10 @@ Per-command negative result (`1`):
 
 |`canon digest --check`
 |The computed digest does not match the expected digest
+
+|`canon verify`
+|The envelope signature or payload is invalid (tampered); malformed or
+unsupported inputs exit `2`
 |===
 
 == See also

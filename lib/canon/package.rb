@@ -112,16 +112,24 @@ module Canon
     autoload :Archive, "canon/package/archive"
     autoload :Diff, "canon/package/diff"
     autoload :DiffResult, "canon/package/diff"
+    autoload :Docx, "canon/package/docx"
+    autoload :InvalidDocxError, "canon/package/errors"
+    autoload :InvalidWorkbookError, "canon/package/errors"
     autoload :MalformedPackageError, "canon/package/errors"
     autoload :Manifest, "canon/package/manifest"
     autoload :Part, "canon/package/archive"
+    autoload :PartDetail, "canon/package/part_details"
+    autoload :PartDetails, "canon/package/part_details"
     autoload :PartDiff, "canon/package/diff"
+    autoload :PartFamilies, "canon/package/part_families"
     autoload :PartParseError, "canon/package/errors"
     autoload :Parts, "canon/package/parts"
     autoload :UnsafeEntryError, "canon/package/errors"
     autoload :UnsupportedPackageError, "canon/package/errors"
     autoload :UnsupportedZipFeatureError, "canon/package/errors"
+    autoload :Xlsx, "canon/package/xlsx"
     autoload :Zip, "canon/package/zip"
+    autoload :ZipWriter, "canon/package/zip_writer"
 
     class << self
       # Open a package for repeated inspection.
@@ -208,6 +216,36 @@ module Canon
         Diff.between(first_archive, second_archive, algorithm: algorithm,
                                                     ignore: ignore,
                                                     semantic: semantic)
+      end
+
+      # Tracked-changes DOCX rendering of two DOCX packages: see
+      # {Canon::Package::Docx.tracked_changes}.
+      def docx_tracked_changes(before, after, **options)
+        Docx.tracked_changes(before, after, **options)
+      end
+
+      # Tracked changes read from a DOCX package: see
+      # {Canon::Package::Docx.tracked_entries}.
+      def docx_tracked_entries(input, **limits)
+        Docx.tracked_entries(input, **limits)
+      end
+
+      # Parse an XLSX workbook package into its cell-level model
+      # (sheets, shared strings, styles, cells and formulas).
+      #
+      # @param input [String, Pathname, StringIO, IO] the workbook package
+      # @return [Xlsx::Workbook] the parsed workbook
+      def xlsx_workbook(input, **limits)
+        Xlsx.parse(input, **limits)
+      end
+
+      # Cell-level semantic diff of two XLSX workbook packages.
+      #
+      # @param first [String, Pathname, StringIO, IO] the first workbook
+      # @param second [String, Pathname, StringIO, IO] the second workbook
+      # @return [Xlsx::DiffResult] structured sheet/cell differences
+      def xlsx_diff(first, second, **limits)
+        Xlsx.diff(first, second, **limits)
       end
     end
   end

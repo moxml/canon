@@ -42,7 +42,8 @@ separately.
 | CBOR deterministic encoding (RFC 8949) | cbor: Canon::Cbor | 83 | 83 | — | 35/35 (36 pending) | RFC 8949 Appendix A: 64 deterministic fixed points, 7 non-preferred float normalizations, 11 indefinite-length normalizations, 1 map-key ordering example
 | W3C RDFC-1.0 test suite (rdf-canon) | rdf: Canon::Rdfc | 84 | 84 | — | 34/34 (7 pending) | test075 skipped (SHA384 in the suite manifest; RDFC-1.0 specifies SHA-256); 63 SHA-256 eval vectors, 1 poison-graph negative and 20 issued-identifier maps
 | toml-test corpus | toml: Canon::Toml | 39 | 39 | — | 33/33 | 26 valid vectors (fixed point, equivalent to the source and accepted by a strict TOML 1.0 parser) and 13 invalid vectors (refused)
-| W3C JSON-LD 1.1 toRdf suite subset | jsonld: Canon::Jsonld | 78 | 78 | — | 26/26 | 64 positive and 14 negative evaluation tests; expected outputs compared as RDFC-1.0 canonical N-Quads
+| W3C JSON-LD 1.1 toRdf suite subset | jsonld: Canon::Jsonld | 78 | 78 | — | 29/29 | 64 positive and 14 negative evaluation tests; expected outputs compared as RDFC-1.0 canonical N-Quads
+| W3C JSON-LD 1.2 draft toRdf delta subset | jsonld: Canon::Jsonld | 8 | 3 | container_null: 1; graph_container_array: 4 | 29/29 | 3 open-PR draft tests pass, 5 ledgered (W3C PR drafts #770, #585, #720, #721); 1.1 suite unchanged and green
 | agent-payload canonicalization vectors | agent-payload: Canon::AgentPayload | 75 | 75 | — | 25/25 | shared canon/canon-rs vectors: RFC 8785 JCS, RFC 7638 JWK thumbprints, JWS signing inputs and deterministic CBOR claims
 | multi-document streams (canon-rs identity vectors) | multidoc: Canon::Multidoc | 12 | 12 | — | 36/36 | YAML multi-document and JSON Lines canonical form, digest and per-document digest vectors pinned against canon-rs tests/multidoc.rs
 | RFC 8785 (JCS) vectors | — | 37 | 37 | — | 37/37 (5 pending) | example-counted gate; 5 pending
@@ -63,6 +64,8 @@ finding beyond the ledger and on any stale entry.
 | yaml-test-suite | validator_rejected | engine-dependent validator coverage: Psych rejects suite-valid directive variants that yeptris accepts — informational family, not a product gate
 | yaml-test-suite | non_idempotent | spec-strict: a canonical form that is not a fixed point is a canon defect — ledgered by case id at the current engine, hard gate for anything new
 | yaml-test-suite | inequivalent | engine-dependent: yaml-test-suite's ambiguous constructs (flow collections, anchors, directive forms) where the resolved engine's canonical form normalizes beyond the source comparison — ledgered by case id, hard gate for anything new
+| W3C JSON-LD 1.2 draft toRdf delta subset | container_null | draft delta: W3C PR #770 (`@container: null`) — canon's context validator still rejects null as a container mapping instead of treating it as no container mapping; ledgered until the JSON-LD 1.2 draft surface lands
+| W3C JSON-LD 1.2 draft toRdf delta subset | graph_container_array | draft delta: W3C PR #585 (`@graph` container with plain-literal arrays) — canon aggregates the values into blank-node graph objects where the draft expects them dropped (empty N-Quads); ledgered until the JSON-LD 1.2 draft surface lands
 |===
 
 == Provenance
@@ -75,7 +78,8 @@ finding beyond the ledger and on any stale entry.
   (`spec/fixtures/jcs_vectors/`), the W3C RDFC-1.0 test suite
   (`spec/fixtures/rdfc10/`), the toml-test corpus
   (`spec/fixtures/toml/toml-test/`), the W3C JSON-LD 1.1 toRdf
-  suite subset (`spec/fixtures/jsonld/`), the shared agent-payload
+  suite subset (`spec/fixtures/jsonld/`) and the JSON-LD 1.2 draft
+  toRdf delta subset (`spec/fixtures/jsonld/draft12/`), the shared agent-payload
   vectors (`spec/fixtures/agent_payload/`), and the RFC 8949
   Appendix A CBOR vectors and canon-rs multi-document identity
   vectors carried in the gate specs. Licence files are vendored
