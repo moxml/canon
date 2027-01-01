@@ -75,11 +75,17 @@ module Canon
       attr_reader :properties
       # @return [Array<TypedViolation>] local validity annotations
       attr_reader :violations
+      # @return [String, nil] native YAML resolved tag (e.g. "!!int")
+      attr_reader :yaml_tag
+      # @return [String, nil] YAML anchor name (presentation metadata)
+      attr_reader :yaml_anchor
 
+      # rubocop:disable-next Metrics/ParameterLists
       def initialize(path:, schema_node:, value:, present: true,
                      defaulted: false, tag: nil, datatype: nil,
                      value_space: nil, ordering: nil, children: [],
-                     properties: {}, violations: [], raw_value: UNDEFINED)
+                     properties: {}, violations: [], raw_value: UNDEFINED,
+                     yaml_tag: nil, yaml_anchor: nil)
         @path = path.to_s
         @schema_node = schema_node
         @value = value
@@ -93,6 +99,8 @@ module Canon
         @children = children.dup.freeze
         @properties = properties.dup.freeze
         @violations = violations.dup.freeze
+        @yaml_tag = yaml_tag
+        @yaml_anchor = yaml_anchor
         freeze
       end
 
@@ -123,6 +131,8 @@ module Canon
           violations: Array(value[:violations]).map do |item|
             violation_from_h(item)
           end,
+          yaml_tag: value[:yaml_tag],
+          yaml_anchor: value[:yaml_anchor],
         )
       end
 
@@ -203,7 +213,7 @@ module Canon
 
       # @return [Hash] JSON-ready typed node with schema declarations
       def to_h
-        {
+        hash = {
           path: @path,
           schema_node: @schema_node.to_h,
           value: @value,
@@ -220,6 +230,9 @@ module Canon
             out[key] = node.to_h
           end,
         }
+        hash[:yaml_tag] = @yaml_tag unless @yaml_tag.nil?
+        hash[:yaml_anchor] = @yaml_anchor unless @yaml_anchor.nil?
+        hash
       end
 
       def ==(other)
@@ -271,7 +284,7 @@ module Canon
       # @param schema [IR, Node, Hash, String] schema IR/node/document
       # @param format [Symbol] :json, :yaml or :toml
       # @return [TypedDocument]
-      def self.build(document, schema, format: :json)
+      def self.build(document, schema, format: :json, yaml_meta: nil)
         format = format.to_s.downcase.to_sym
         unless %i[json yaml toml].include?(format)
           raise InvalidSchemaError,
@@ -279,10 +292,14 @@ module Canon
         end
 
         ir = coerce_schema(schema)
+        if format == :yaml && document.is_a?(String) && yaml_meta.nil?
+          return YAMLNative.typed_document(document, ir)
+        end
+
         data = parse_document(document, format)
-        root = Builder.new(ir, format).build(data, ir.root, path: "",
-                                                            present: true,
-                                                            defaulted: false)
+        root = Builder.new(ir, format, yaml_meta: yaml_meta).build(
+          data, ir.root, path: "", present: true, defaulted: false
+        )
         new(schema: ir, format: format, root: root)
       end
 
@@ -354,9 +371,10 @@ module Canon
 
       # Builds a TypedNode tree from a Ruby value and a Schema IR node.
       class Builder
-        def initialize(schema_ir, format)
+        def initialize(schema_ir, format, yaml_meta: nil)
           @ir = schema_ir
           @format = format
+          @yaml_meta = yaml_meta || {}
         end
 
         def build(value, schema_node, path:, present:, defaulted:,
@@ -374,6 +392,7 @@ module Canon
                         end
           validate_node(value, node, path, violations)
           build_children(value, node, path, violations)
+          meta = defaulted ? nil : @yaml_meta[path]
           node_result = TypedNode.new(
             path: path,
             schema_node: node,
@@ -388,6 +407,8 @@ module Canon
             children: @children || [],
             properties: @properties || {},
             violations: violations,
+            yaml_tag: meta&.fetch(:tag, nil),
+            yaml_anchor: meta&.fetch(:anchor, nil),
           )
           @children = nil
           @properties = nil

@@ -1,0 +1,4 @@
+count: !!str 1
+label: "1"
+issued: !!timestamp 2024-01-02
+custom: !Bar bar

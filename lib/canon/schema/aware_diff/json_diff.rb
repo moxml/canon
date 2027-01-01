@@ -19,6 +19,7 @@ module Canon
 
         JOIN_KEY_SEPARATOR = "\u0000"
         IDENTITY_KINDS = %i[key_hint unique_hint key unique id xml_id].freeze
+        ANCHOR_IDENTITY_FIELDS = %w[$anchor @anchor].freeze
 
         def initialize(options)
           @options = options
@@ -31,15 +32,91 @@ module Canon
         end
 
         def compare_documents(expected, received, differences)
-          compare_nodes(expected.root, received.root, path: "",
-                                                      differences: differences,
-                                                      identity_key: nil)
+          if expected.format == :yaml &&
+              (yaml_stream?(expected) || yaml_stream?(received))
+            compare_yaml_streams(expected, received, differences)
+          else
+            compare_nodes(expected.root, received.root, path: "",
+                                                        differences: differences,
+                                                        identity_key: nil)
+          end
+        end
+
+        def yaml_stream?(document)
+          document.is_a?(Canon::Schema::YAMLNative::TypedStream)
+        end
+
+        def yaml_documents(document)
+          yaml_stream?(document) ? document.documents : [document]
+        end
+
+        def compare_yaml_streams(expected, received, differences)
+          left_docs = yaml_documents(expected)
+          right_docs = yaml_documents(received)
+          schema_node = expected.schema.root
+          if left_docs.length != right_docs.length
+            differences << make_diff(
+              path: "/",
+              dimension: :document_count,
+              reason: "YAML stream document count differs " \
+                      "(#{left_docs.length} vs #{right_docs.length})",
+              before: left_docs.length,
+              after: right_docs.length,
+              schema_node: schema_node,
+              change_kind: :document_count,
+              node1: expected,
+              node2: received,
+            )
+          end
+          max = [left_docs.length, right_docs.length].max
+          (0...max).each do |index|
+            left_doc = left_docs[index]
+            right_doc = right_docs[index]
+            prefix = yaml_document_prefix(index, left_docs.length,
+                                          right_docs.length)
+            if left_doc && right_doc
+              compare_nodes(left_doc.root, right_doc.root, path: prefix,
+                                                           differences: differences,
+                                                           identity_key: nil)
+            elsif left_doc
+              emit_document_orphan(left_doc, nil, prefix, differences,
+                                   schema_node, :missing_document)
+            else
+              emit_document_orphan(nil, right_doc, prefix, differences,
+                                   schema_node, :unexpected_document)
+            end
+          end
+        end
+
+        def yaml_document_prefix(index, left_count, right_count)
+          return "" if left_count == 1 && right_count == 1
+
+          "/documents/#{index}"
+        end
+
+        def emit_document_orphan(left_doc, right_doc, path, differences,
+                                 schema_node, kind)
+          direction = kind == :missing_document ? "expected" : "received"
+          differences << make_diff(
+            path: path,
+            dimension: :document,
+            reason: "YAML #{direction} document is missing",
+            before: left_doc&.root&.value,
+            after: right_doc&.root&.value,
+            schema_node: schema_node,
+            schema_required: false,
+            change_kind: kind,
+            node1: left_doc,
+            node2: right_doc,
+          )
         end
 
         private
 
         def compare_nodes(left, right, path:, differences:, identity_key:)
           schema = left.schema_node || right.schema_node
+          compare_yaml_tag(left, right, path, differences, identity_key,
+                           schema)
           left_value = left.value
           right_value = right.value
 
@@ -63,6 +140,34 @@ module Canon
 
         def container?(value)
           value.is_a?(Hash) || value.is_a?(Array)
+        end
+
+        def compare_yaml_tag(left, right, path, differences, identity_key,
+                             schema)
+          left_tag = left.yaml_tag
+          right_tag = right.yaml_tag
+          return if left_tag.nil? || right_tag.nil?
+          return if yaml_tags_equivalent?(left_tag, right_tag)
+
+          differences << make_diff(
+            path: path,
+            dimension: :yaml_tag,
+            reason: "YAML tag differs (#{left_tag} vs #{right_tag})",
+            before: left_tag,
+            after: right_tag,
+            schema_node: schema,
+            identity_key: identity_key,
+            change_kind: :yaml_tag,
+            node1: left,
+            node2: right,
+          )
+        end
+
+        def yaml_tags_equivalent?(left_tag, right_tag)
+          return true if left_tag == right_tag
+
+          numeric = %w[!!int !!float]
+          numeric.include?(left_tag) && numeric.include?(right_tag)
         end
 
         def compare_nil(left, right, path, differences, identity_key, schema)
@@ -281,7 +386,14 @@ module Canon
           value = node.value
           return nil unless value.is_a?(Hash)
 
-          values = fields.map { |segments| field_value(value, segments) }
+          values = fields.map do |segments|
+            field = segments.is_a?(Array) ? segments.join("/") : segments.to_s
+            if ANCHOR_IDENTITY_FIELDS.include?(field)
+              node.yaml_anchor
+            else
+              field_value(value, segments)
+            end
+          end
           return nil if values.any?(&:nil?)
 
           key = values.map { |item| identity_scalar_key(item) }.join(JOIN_KEY_SEPARATOR)

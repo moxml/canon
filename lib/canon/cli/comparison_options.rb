@@ -39,6 +39,9 @@ module Canon
         if options[:unicode_normalization]
           opts[:unicode_normalization] = options[:unicode_normalization].to_sym
         end
+        if options[:yaml_schema]
+          opts[:yaml_schema] = options[:yaml_schema].to_sym
+        end
         opts[:ignore_attr_order] = options.fetch(:ignore_attr_order, true)
         # Always request verbose comparison to get the ComparisonResult
         # carrying the differences; the CLI --verbose flag only affects

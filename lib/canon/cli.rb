@@ -393,6 +393,12 @@ module Canon
                   enum: %w[none nfc nfd nfkc nfkd],
                   desc: "Unicode normalization override for schema-aware " \
                         "typed string values"
+    method_option :yaml_schema,
+                  type: :string,
+                  enum: %w[core json failsafe],
+                  default: "core",
+                  desc: "YAML scalar tag resolution schema for schema-aware " \
+                        "YAML comparison: core, json or failsafe"
     method_option :preprocessing,
                   type: :string,
                   enum: %w[none c14n normalize format],
