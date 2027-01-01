@@ -139,6 +139,7 @@ Choose your interface:
 * link:_references/schema-compatibility[Schema compatibility diff] - Structural schema-version comparison, conservative compatibility verdicts and `canon schema-diff`
 * link:_references/schema-aware-diff[Schema-aware diff] - Schema-driven ordering, identity, typed value spaces, DiffNode annotations and `canon diff --schema` (L3)
 * link:_references/yaml-schema-aware-diff[YAML schema-aware diff] - Native YAML tags, anchors/aliases, merge keys, multi-document streams and JSON Schema 2020-12 binding
+* link:_references/toml-schema-aware-diff[TOML schema-aware diff] - Native TOML 1.1 types, tables/inline tables/dotted keys, arrays of tables and JSON Schema 2020-12 mapping (no null)
 * link:_references/cose-scitt-c2pa[COSE_Sign1, SCITT and C2PA] - Deterministic CBOR preimages, receipts and claim signatures for transparency and content provenance
 * link:features/configuration-profiles/[Configuration Profiles] - YAML presets with element-level whitespace control
 * link:understanding/architecture/#match-profiles[Match Profiles] - Pre-configured comparison strategies

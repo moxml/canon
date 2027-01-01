@@ -197,7 +197,9 @@ result.differences.first.identity_key # => "no=1"
 ----
 
 TOML with native temporal types (offset date-time compares by instant;
-local versus offset is a difference):
+local versus offset is a difference; see
+link:_references/toml-schema-aware-diff[TOML schema-aware diff] for the
+native TOML 1.1 model and JSON Schema 2020-12 mapping):
 
 [source,ruby]
 ----

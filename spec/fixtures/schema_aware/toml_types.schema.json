@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["count", "ratio", "enabled", "label", "when", "day", "at", "items"],
+  "properties": {
+    "count": {"type": "integer", "minimum": 0},
+    "ratio": {"type": "number"},
+    "enabled": {"type": "boolean"},
+    "label": {"type": "string", "minLength": 1},
+    "when": {"type": "string", "format": "date-time"},
+    "day": {"type": "string", "format": "date"},
+    "at": {"type": "string", "format": "time"},
+    "meta": {
+      "type": "object",
+      "required": ["owner", "tags"],
+      "properties": {
+        "owner": {"type": "string"},
+        "tags": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "qty"],
+        "x-key": {"name": "item-key", "fields": ["id"]},
+        "properties": {
+          "id": {"type": "string"},
+          "qty": {"type": "integer"},
+          "amount": {"type": "number"}
+        }
+      }
+    }
+  }
+}

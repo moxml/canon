@@ -1,0 +1,19 @@
+count = 9007199254740993
+ratio = 1.50
+enabled = true
+label = "alpha"
+when = 2027-01-01T10:00:00Z
+day = 2027-01-01
+at = 10:00:00
+meta.owner = "ops"
+meta.tags = ["a", "b"]
+
+[[items]]
+id = "a"
+qty = 1
+amount = 1.0
+
+[[items]]
+id = "b"
+qty = 2
+amount = 2.00
