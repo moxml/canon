@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+# rubocop:disable Naming/VariableNumber -- EN 16931 editions are named 2017/2026
+
 require "openssl"
 
 module Canon
@@ -105,6 +107,67 @@ module Canon
       FACTURX_URN_PREFIX =
         "urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:"
       FACTURX_LEVELS = %w[minimum basicwl basic en16931 extended].freeze
+
+      # EN 16931 edition URN roots carried in BT-24 (UBL
+      # `cbc:CustomizationID` / CII guideline `ram:ID`). The edition
+      # cannot be inferred from XML namespaces (identical across CII
+      # D16B/D22B/D25A and UBL 2.x); the URN root is the discriminator.
+      EN16931_2017_URN = "urn:cen.eu:en16931:2017"
+      EN16931_2026_URN = "urn:cen.eu:en16931:2026"
+      EN16931_VERSIONS = %w[2017 2026].freeze
+      EN16931_EDITIONS = {
+        "2017" => :en16931_2017,
+        "2026" => :en16931_2026,
+      }.freeze
+      # Commission Implementing Decision (EU) 2026/2692 dual-version
+      # window (both 2017 and 2026 invoices must be accepted).
+      EN16931_DUAL_VERSION_WINDOW = {
+        from: "2027-10-01",
+        to: "2028-09-30",
+      }.freeze
+
+      # Factur-X 1.10 / ZUGFeRD 2.6 (UN/CEFACT CII D25A-1, effective
+      # 2027-01-04). The guideline identifiers did not change from
+      # Factur-X 1.09 / ZUGFeRD 2.5: the spec states BT-24 and fx:Version
+      # do not identify a specific Factur-X release. The tables below
+      # are the official identifier forms recognized by 1.10 / 2.6.
+      FACTURX_1_10_RELEASE = {
+        facturx: "1.10",
+        zugferd: "2.6",
+        cii: "D25A-1",
+        effective: "2027-01-04",
+      }.freeze
+      FACTURX_STANDALONE_PREFIX = "urn:factur-x.eu:1p0:"
+      FACTURX_COMPLIANT_PREFIX =
+        "urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:"
+      FACTURX_CONFORMANT_PREFIX =
+        "urn:cen.eu:en16931:2017#conformant#urn:factur-x.eu:1p0:"
+      ZUGFERD_COMPLIANT_PREFIX =
+        "urn:cen.eu:en16931:2017#compliant#urn:zugferd.de:2p0:"
+      ZUGFERD_CONFORMANT_PREFIX =
+        "urn:cen.eu:en16931:2017#conformant#urn:zugferd.de:2p0:"
+      FACTURX_IDENTIFIER_PREFIXES = [
+        FACTURX_URN_PREFIX,
+        FACTURX_CONFORMANT_PREFIX,
+        FACTURX_STANDALONE_PREFIX,
+        ZUGFERD_COMPLIANT_PREFIX,
+        ZUGFERD_CONFORMANT_PREFIX,
+      ].freeze
+      FACTURX_1_10_IDENTIFIERS = {
+        "minimum" => "urn:factur-x.eu:1p0:minimum",
+        "basicwl" => "urn:factur-x.eu:1p0:basicwl",
+        "basic" =>
+          "urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:basic",
+        "en16931" => "urn:cen.eu:en16931:2017",
+        "extended" =>
+          "urn:cen.eu:en16931:2017#conformant#urn:factur-x.eu:1p0:extended",
+      }.freeze
+      ZUGFERD_2_6_IDENTIFIERS = {
+        "basic" =>
+          "urn:cen.eu:en16931:2017#compliant#urn:zugferd.de:2p0:basic",
+        "extended" =>
+          "urn:cen.eu:en16931:2017#conformant#urn:zugferd.de:2p0:extended",
+      }.freeze
 
       # Semantic facet field orders. These are part of the comparison
       # report contract: FieldChange entries and flat Difference entries
@@ -313,15 +376,85 @@ module Canon
         # (minimum, basicwl, basic, en16931, extended), or nil.
         def facturx_level(guideline_id)
           return nil unless guideline_id.is_a?(String)
-          return nil unless guideline_id.start_with?(FACTURX_URN_PREFIX)
 
-          level = guideline_id.delete_prefix(FACTURX_URN_PREFIX)
-          FACTURX_LEVELS.include?(level) ? level : nil
+          FACTURX_IDENTIFIER_PREFIXES.each do |prefix|
+            next unless guideline_id.start_with?(prefix)
+
+            level = guideline_id.delete_prefix(prefix)
+            return level if FACTURX_LEVELS.include?(level)
+          end
+          nil
         end
 
-        # True when a guideline URN is a Factur-X (ZUGFeRD 2.x) URN.
+        # True when a guideline URN is a Factur-X or ZUGFeRD guideline
+        # URN.
         def facturx_guideline?(guideline_id)
           !facturx_level(guideline_id).nil?
+        end
+
+        # The Factur-X guideline family for a guideline URN: `:facturx`
+        # (`urn:factur-x.eu:1p0:` forms) or `:zugferd` (the legacy
+        # `urn:zugferd.de:2p0:` forms accepted by Factur-X 1.10 /
+        # ZUGFeRD 2.6), or nil.
+        def facturx_family(guideline_id)
+          return nil unless guideline_id.is_a?(String)
+          return :facturx if guideline_id.start_with?(
+            FACTURX_STANDALONE_PREFIX, FACTURX_COMPLIANT_PREFIX,
+            FACTURX_CONFORMANT_PREFIX
+          )
+          return :zugferd if guideline_id.start_with?(
+            ZUGFERD_COMPLIANT_PREFIX, ZUGFERD_CONFORMANT_PREFIX
+          )
+
+          nil
+        end
+
+        # The EN 16931 edition encoded in a BT-24 guideline identifier:
+        # `"2017"` or `"2026"`, or nil for non-EN-16931 guidelines
+        # (including standalone Factur-X MINIMUM and BASIC WL).
+        def en16931_version(guideline_id)
+          return nil unless guideline_id.is_a?(String)
+
+          return "2026" if guideline_urn?(guideline_id, EN16931_2026_URN)
+          return "2017" if guideline_urn?(guideline_id, EN16931_2017_URN)
+
+          family = facturx_family(guideline_id)
+          level = facturx_level(guideline_id)
+          return nil unless family && level
+          return nil if ["minimum", "basicwl"].include?(level)
+
+          "2017"
+        end
+
+        # The EN 16931 edition symbol (`:en16931_2017` or
+        # `:en16931_2026`), or nil.
+        def en16931_edition(guideline_id)
+          version = en16931_version(guideline_id)
+          version && EN16931_EDITIONS[version]
+        end
+
+        # The EN 16931 edition of an invoice document (`"2017"`,
+        # `"2026"` or nil).
+        def detect_en16931_version(input)
+          coerce_document(input).en16931_version
+        end
+
+        # Version and flavour metadata for a document: EN 16931 edition
+        # and Factur-X/ZUGFeRD identifiers.
+        def detect_version(input)
+          doc = coerce_document(input)
+          {
+            en16931_version: doc.en16931_version,
+            en16931_edition: doc.en16931_edition,
+            facturx: doc.facturx?,
+            facturx_level: doc.facturx_level,
+            facturx_family: doc.facturx_family,
+          }
+        end
+
+        def guideline_urn?(guideline_id, root)
+          guideline_id == root ||
+            guideline_id.start_with?("#{root}#", "#{root}:")
         end
 
         # The syntax family for a concrete profile.
@@ -440,3 +573,5 @@ module Canon
     end
   end
 end
+
+# rubocop:enable Naming/VariableNumber

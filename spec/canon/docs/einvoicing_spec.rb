@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+# rubocop:disable Naming/VariableNumber -- EN 16931 editions are named 2017/2026
+
 require "spec_helper"
 require "canon/cli"
 
@@ -35,6 +37,11 @@ RSpec.describe "e-invoicing document review" do
       Canon::Profiles::Einvoice.document
       Canon::Profiles::Einvoice.facturx_level
       Canon::Profiles::Einvoice.facturx_guideline?
+      Canon::Profiles::Einvoice.facturx_family
+      Canon::Profiles::Einvoice.en16931_version
+      Canon::Profiles::Einvoice.en16931_edition
+      Canon::Profiles::Einvoice.detect_en16931_version
+      Canon::Profiles::Einvoice.detect_version
       Canon::Profiles::Einvoice.normalize_profile
       Canon::Profiles::Einvoice.syntax_for
     ].each do |token|
@@ -77,6 +84,66 @@ RSpec.describe "e-invoicing document review" do
       expect(doc).to include("`#{level}`")
     end
     expect(doc).to include("digest(canonical_form(x)) == digest(x)")
+  end
+
+  it "cites EN 16931 2026 and Factur-X 1.10 / ZUGFeRD 2.6 detection tokens" do
+    %w[
+      EN16931_2017_URN EN16931_2026_URN EN16931_VERSIONS EN16931_EDITIONS
+      EN16931_DUAL_VERSION_WINDOW FACTURX_1_10_RELEASE
+      FACTURX_1_10_IDENTIFIERS ZUGFERD_2_6_IDENTIFIERS
+      urn:cen.eu:en16931:2026
+      urn:cen.eu:en16931:2017#conformant#urn:factur-x.eu:1p0:extended
+      urn:cen.eu:en16931:2017#compliant#urn:zugferd.de:2p0:basic
+      urn:factur-x.eu:1p0:minimum
+      urn:factur-x.eu:1p0:basicwl D25A
+    ].each do |token|
+      expect(doc).to include(token), "detection token #{token} not documented"
+    end
+    expect(doc).to include(einvoice::EN16931_2017_URN)
+    expect(doc).to include(einvoice::EN16931_2026_URN)
+    expect(doc).to include("2027-10-01")
+    expect(doc).to include("2028-09-30")
+    expect(doc).to include("2027-01-04")
+    expect(einvoice::EN16931_DUAL_VERSION_WINDOW).to eq(
+      from: "2027-10-01", to: "2028-09-30",
+    )
+    expect(einvoice::FACTURX_1_10_RELEASE).to include(
+      facturx: "1.10", zugferd: "2.6", cii: "D25A-1",
+    )
+  end
+
+  it "exercises EN 16931 2026 and Factur-X 1.10 detection on fixtures" do
+    ubl_2026 = einvoice.document(fixture("ubl-invoice-2026.xml"))
+    cii_2026 = einvoice.document(fixture("cii-invoice-2026.xml"))
+    expect(ubl_2026.metadata).to include(
+      en16931_version: "2026", en16931_edition: :en16931_2026,
+    )
+    expect(cii_2026.metadata).to include(
+      en16931_version: "2026", en16931_edition: :en16931_2026,
+    )
+    expect(einvoice.detect_en16931_version(fixture("ubl-invoice.xml")))
+      .to eq("2017")
+    expect(einvoice.detect_version(fixture("cii-invoice-2026.xml")))
+      .to include(en16931_version: "2026", facturx: false)
+    facturx = einvoice.document(
+      fixture("cii-facturx-1.10-extended.xml"),
+    )
+    expect(facturx.metadata).to include(
+      facturx: true, facturx_level: "extended",
+      facturx_family: :facturx, en16931_version: "2017"
+    )
+    expect(einvoice.facturx_guideline?(
+             einvoice::FACTURX_1_10_IDENTIFIERS.fetch("minimum"),
+           )).to be(true)
+    expect(einvoice.facturx_family(
+             einvoice::ZUGFERD_2_6_IDENTIFIERS.fetch("extended"),
+           )).to eq(:zugferd)
+    expect(einvoice.compare(
+      fixture("ubl-invoice.xml"),
+      fixture("ubl-invoice-2026.xml"),
+    ).differences.map(&:field)).to eq([:customization_id])
+    expect(einvoice.metadata(fixture("ubl-invoice-2026.xml")))
+      .to include(en16931_version: "2026")
   end
 
   it "cites every facet field and exercises extraction on both syntaxes" do
@@ -265,3 +332,5 @@ RSpec.describe "e-invoicing document review" do
       .to have_attributes(length: 128)
   end
 end
+
+# rubocop:enable Naming/VariableNumber

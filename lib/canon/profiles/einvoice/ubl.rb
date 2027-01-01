@@ -33,7 +33,9 @@ module Canon
               Query.text(root, [CBC, "PaymentDueDate"]),
             currency: Query.text(root, [CBC, "DocumentCurrencyCode"]),
             tax_currency: Query.text(root, [CBC, "TaxCurrencyCode"]),
-            buyer_reference: Query.text(root, [CBC, "BuyerReference"]),
+            buyer_reference: Query.text(root, [CBC, "BuyerReference"]) ||
+              Query.text(root, [CAC, "BuyerAssignedReference"],
+                         [CBC, "BuyerReference"]),
             customization_id: Query.text(root, [CBC, "CustomizationID"]),
             profile_id: Query.text(root, [CBC, "ProfileID"]),
             notes: Query.texts(root, CBC, "Note"),

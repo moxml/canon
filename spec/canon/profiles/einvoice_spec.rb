@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+# rubocop:disable Naming/VariableNumber -- EN 16931 editions are named 2017/2026
+
 require "spec_helper"
 require "openssl"
 
@@ -140,6 +142,124 @@ RSpec.describe Canon::Profiles::Einvoice do
         .to eq(described_class.canonical_form(ubl))
       expect(described_class.digest(doc)).to eq(described_class.digest(ubl))
       expect(described_class.detect_profile(doc)).to eq(:ubl_invoice)
+    end
+
+    it "detects EN 16931 2017 and 2026 editions from the BT-24 URN" do
+      ubl_2026 = fixture("ubl-invoice-2026.xml")
+      cii_2026 = fixture("cii-invoice-2026.xml")
+      expect(described_class.metadata(ubl)).to include(
+        en16931_version: "2017", en16931_edition: :en16931_2017,
+        facturx_family: nil
+      )
+      expect(described_class.metadata(ubl_2026)).to include(
+        profile: :ubl_invoice, en16931_version: "2026",
+        en16931_edition: :en16931_2026, facturx: false
+      )
+      expect(described_class.metadata(cii_2026)).to include(
+        profile: :cii, en16931_version: "2026",
+        en16931_edition: :en16931_2026, facturx: false
+      )
+      expect(described_class.detect_en16931_version(ubl)).to eq("2017")
+      expect(described_class.detect_en16931_version(ubl_2026)).to eq("2026")
+      expect(described_class.detect_en16931_version(cii_2026)).to eq("2026")
+      expect(described_class.detect_version(cii_2026)).to eq(
+        en16931_version: "2026", en16931_edition: :en16931_2026,
+        facturx: false, facturx_level: nil, facturx_family: nil
+      )
+      expect(described_class.document(ubl_2026)
+        .facets[:header][:buyer_reference]).to eq("PO-4711")
+      expect(described_class.document(cii_2026)
+        .facets[:header][:buyer_reference]).to eq("PO-4711")
+      expect(described_class::EN16931_DUAL_VERSION_WINDOW).to eq(
+        from: "2027-10-01", to: "2028-09-30",
+      )
+    end
+
+    it "pins the dual-version compare and digest behaviour deterministically" do
+      ubl_2026 = fixture("ubl-invoice-2026.xml")
+      cii_2026 = fixture("cii-invoice-2026.xml")
+      first = described_class.compare(ubl, ubl_2026)
+      second = described_class.compare(ubl, ubl_2026)
+      expect(first.equivalent?).to be(false)
+      expect(first.differences.map do |diff|
+        [diff.facet, diff.kind, diff.field,
+         diff.before, diff.after]
+      end)
+        .to eq([[:header, :changed, :customization_id,
+                 "urn:cen.eu:en16931:2017", "urn:cen.eu:en16931:2026"]])
+      expect(second.differences.map(&:to_h))
+        .to eq(first.differences.map(&:to_h))
+      expect(described_class.digest(ubl))
+        .not_to eq(described_class.digest(ubl_2026))
+      digest_2026 = described_class.digest(ubl_2026)
+      form_2026 = described_class.canonical_form(ubl_2026)
+      expect(described_class.digest(ubl_2026)).to eq(digest_2026)
+      expect(described_class.canonical_form(ubl_2026)).to eq(form_2026)
+      cii_diff = described_class.compare(cii, cii_2026)
+      expect(cii_diff.differences.map do |diff|
+        [diff.facet, diff.kind,
+         diff.field, diff.after]
+      end)
+        .to eq([[:header, :changed, :customization_id,
+                 "urn:cen.eu:en16931:2026"]])
+    end
+
+    it "detects Factur-X 1.10 and ZUGFeRD 2.6 identifiers" do
+      doc = described_class.document(
+        fixture("cii-facturx-1.10-extended.xml"),
+      )
+      expect(doc.metadata).to include(
+        profile: :cii, number: "FX-2027-0110",
+        en16931_version: "2017", facturx: true,
+        facturx_level: "extended", facturx_family: :facturx
+      )
+      expect(described_class::FACTURX_1_10_RELEASE).to eq(
+        facturx: "1.10", zugferd: "2.6", cii: "D25A-1",
+        effective: "2027-01-04"
+      )
+      expect(described_class.facturx_level(
+               "urn:factur-x.eu:1p0:minimum",
+             )).to eq("minimum")
+      expect(described_class.facturx_family(
+               "urn:factur-x.eu:1p0:minimum",
+             )).to eq(:facturx)
+    end
+
+    it "recognizes the Factur-X 1.10 and ZUGFeRD 2.6 identifier tables" do
+      described_class::FACTURX_1_10_IDENTIFIERS.each do |level, identifier|
+        if level == "en16931"
+          expect(described_class.facturx_guideline?(identifier)).to be(false)
+        else
+          expect(described_class.facturx_level(identifier)).to eq(level)
+          expect(described_class.facturx_family(identifier)).to eq(:facturx)
+        end
+      end
+      %w[minimum basicwl].each do |level|
+        identifier = described_class::FACTURX_1_10_IDENTIFIERS.fetch(level)
+        expect(described_class.en16931_version(identifier)).to be_nil
+      end
+      %w[basic extended].each do |level|
+        identifier = described_class::FACTURX_1_10_IDENTIFIERS.fetch(level)
+        expect(described_class.en16931_version(identifier)).to eq("2017")
+      end
+      described_class::ZUGFERD_2_6_IDENTIFIERS.each do |level, identifier|
+        expect(described_class.facturx_level(identifier)).to eq(level)
+        expect(described_class.facturx_family(identifier)).to eq(:zugferd)
+        expect(described_class.en16931_version(identifier)).to eq("2017")
+      end
+      expect(described_class.facturx_guideline?(
+               "urn:cen.eu:en16931:2017",
+             )).to be(false)
+      expect(described_class.en16931_version(
+               "urn:cen.eu:en16931:2017",
+             )).to eq("2017")
+      expect(described_class.en16931_version(
+               "urn:cen.eu:en16931:2026#conformant#urn:aeat.es:spfe:1.0.0:extended",
+             )).to eq("2026")
+      expect(described_class.en16931_version("not-a-guideline")).to be_nil
+      expect(described_class.en16931_edition(
+               "urn:cen.eu:en16931:2026",
+             )).to eq(:en16931_2026)
     end
   end
 
@@ -313,3 +433,5 @@ RSpec.describe Canon::Profiles::Einvoice do
     end
   end
 end
+
+# rubocop:enable Naming/VariableNumber

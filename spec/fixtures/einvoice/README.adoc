@@ -27,6 +27,9 @@ validator).
 | `cii-invoice-reformatted.xml` | Same content: reformatted, alternate prefixes, reordered declarations |
 | `cii-invoice-changed.xml` | Line 1 quantity/amount changed, totals updated |
 | `cii-facturx.xml` | CII with a Factur-X 1.0 `en16931` guideline URN |
+| `ubl-invoice-2026.xml` | Dual-version counterpart of `ubl-invoice.xml`: EN 16931:2026 URN, UBL 2.5 `cac:BuyerAssignedReference/cbc:BuyerReference` |
+| `cii-invoice-2026.xml` | Dual-version counterpart of `cii-invoice.xml`: EN 16931:2026 URN, CII D25A `ram:BuyerReferenceID` |
+| `cii-facturx-1.10-extended.xml` | CII with the Factur-X 1.10 / ZUGFeRD 2.6 EXTENDED guideline URN (`#conformant#urn:factur-x.eu:1p0:extended`) |
 | `schematron-failed.svrl.xml` | SVRL result: one fatal, one warning assertion, one informational report |
 | `schematron-pass.svrl.xml` | SVRL result with no assertions |
 | `xsd-errors.json` | Structured XSD error result |

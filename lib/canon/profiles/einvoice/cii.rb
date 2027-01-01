@@ -42,7 +42,8 @@ module Canon
             due_date: due_date(settlement),
             currency: Query.text(settlement, [RAM, "InvoiceCurrencyCode"]),
             tax_currency: Query.text(settlement, [RAM, "TaxCurrencyCode"]),
-            buyer_reference: Query.text(agreement, [RAM, "BuyerReference"]),
+            buyer_reference: Query.text(agreement, [RAM, "BuyerReference"]) ||
+              Query.text(agreement, [RAM, "BuyerReferenceID"]),
             customization_id: Query.text(
               context, [RAM, "GuidelineSpecifiedDocumentContextParameter"],
               [RAM, "ID"]
