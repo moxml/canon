@@ -232,3 +232,104 @@ The canonical digest of the reference OOXML fixture built by
   `08519024035ec89390ee462ed9832ffa20f191c923b0677f647fe6db94144fd3`
 * EPUB (`PackageFixtures.epub`) —
   `7f3afa92d416eac353497293ad153ee9019702f34ab338d4fbcce5c69268146a`
+
+== 7. DOCX tracked changes (moxml/canon#533)
+
+`Canon::Package::Docx` renders the difference between two DOCX packages
+as Office tracked changes (`w:ins` / `w:del`) in a valid DOCX package.
+The entry points are:
+
+* `Canon::Package.docx_tracked_changes(before, after, author:, date:, **limits)`
+  (alias `Canon::Package::Docx.tracked_changes`) — opens both DOCX
+  packages, compares their `word/document.xml` body paragraphs and
+  returns a `Canon::Package::Docx::TrackedChanges`;
+* `Canon::Package::Docx.accept(input, **limits)` and
+  `Canon::Package::Docx.reject(input, **limits)` — resolve a DOCX
+  package containing tracked changes to the accepted or rejected DOCX;
+* `Canon::Package::Docx.resolve_tracked_xml(xml, mode: :accept | :reject)`
+  — resolve the tracked changes in a document part XML string;
+* `Canon::Package::Docx.document_xml(input, **limits)` and
+  `Canon::Package::Docx.paragraphs(input, **limits)` — extract the main
+  document part XML / parsed body paragraphs.
+
+A `TrackedChanges` object exposes `document_xml` (the tracked
+`word/document.xml`), `accepted_document_xml`, `rejected_document_xml`,
+`summary`, `to_h`, `to_docx`, `accept` and `reject` (DOCX package
+bytes), `author`, `date`, `before_paragraphs` and `after_paragraphs`.
+`to_docx`, `accept` and `reject` use the after package's parts as the
+base container, replacing only `word/document.xml`.
+
+=== 7.1 Tracked markup
+
+Paragraphs are aligned with the deterministic LCS engine
+(`Canon::Redline::SequenceDiff`); within a changed paragraph the
+word-level diff (`Canon::Redline.word_diff`) produces `w:ins` and
+`w:del` runs. The emitted WordprocessingML shape is pinned by
+`spec/canon/package/docx_spec.rb`:
+
+* unchanged content is a clean `w:p`/`w:r`/`w:t` paragraph (with
+  `xml:space="preserve"`);
+* inserted text is `<w:ins w:id="N" w:author="..." w:date="..."><w:r><w:t ...>text</w:t></w:r></w:ins>`;
+* deleted text is `<w:del w:id="N" w:author="..." w:date="..."><w:r><w:delText ...>text</w:delText></w:r></w:del>`;
+* inserted paragraphs carry a `<w:ins>` paragraph-mark revision in
+  `<w:pPr><w:rPr>` and the text in a `<w:ins>` run;
+* deleted paragraphs carry a `<w:del>` paragraph-mark revision in
+  `<w:pPr><w:rPr>` and the text in a `<w:del>` run with `w:delText`.
+
+`w:id` values are sequential deterministic integers starting at 1 in
+document order; every `w:ins` and `w:del` carries `w:author` and
+`w:date`. `DEFAULT_AUTHOR` is `"Canon"` and `DEFAULT_DATE` is
+`"2000-01-01T00:00:00Z"` — no clock is read, so identical inputs and
+arguments always produce identical XML and package bytes. Attribute
+and text content is XML-escaped.
+
+`summary` is a deterministic hash with `paragraphs_before`,
+`paragraphs_after`, `inserted_paragraphs`, `deleted_paragraphs`,
+`changed_paragraphs`, `insertions` and `deletions` (each counts every
+`w:ins` or `w:del` element emitted, including paragraph-mark
+revisions).
+
+=== 7.2 Accept / reject semantics
+
+Accepting keeps clean runs and `w:ins` content, drops `w:del` content,
+and drops paragraphs whose paragraph mark is deleted and whose text is
+empty. Rejecting keeps clean runs and `w:del` content (converted back
+to `w:t`), drops `w:ins` content, and drops paragraphs whose paragraph
+mark is inserted and whose text is empty. Accepted output therefore
+parses to the after document's paragraphs; rejected output parses to
+the before document's paragraphs; resolving an already resolved
+package is idempotent. The synthetic contract fixtures in
+`spec/support/docx_fixtures.rb` exercise changed, inserted, deleted and
+unchanged paragraphs; the spec also verifies that the generated
+tracked, accepted and rejected packages open in `python-docx` when it
+is installed (optional external check; LibreOffice is compatible by
+construction of the OOXML parts).
+
+=== 7.3 Deterministic DOCX output and ZIP writer
+
+`Canon::Package::ZipWriter` is the pure-Ruby deterministic ZIP writer
+used for DOCX output (`build(entries, compress: true)`): entries are
+sorted by path byte order, timestamps are fixed, names are validated
+against unsafe, duplicate and non-UTF-8 values (raising
+`Canon::Package::UnsafeEntryError`,
+`Canon::Package::MalformedPackageError` and
+`Canon::Package::UnsupportedZipFeatureError`), and entries are
+deflated with deterministic zlib settings. The generated package
+retains the base package's `[Content_Types].xml`, relationships,
+styles and other parts.
+
+=== 7.4 Scope and refusals
+
+The tracked-changes lane covers body-level `w:p` paragraphs and their
+plain text runs; paragraph style (`w:pStyle`) is preserved, while
+inline run formatting, tables, headers/footers, fields, drawings and
+comments are not diffed or rendered as revisions. Non-DOCX packages
+and packages without `word/document.xml` raise
+`Canon::Package::InvalidDocxError`; malformed WordprocessingML raises
+`Canon::Package::PartParseError`; an unknown resolution mode raises
+`ArgumentError`. Creating a `TrackedChanges` directly from document
+XML without base package parts supports `document_xml`,
+`accepted_document_xml` and `rejected_document_xml`, while `to_docx`,
+`accept` and `reject` require a base package. The specs are
+`spec/canon/package/docx_spec.rb` and
+`spec/canon/package/zip_writer_spec.rb`.

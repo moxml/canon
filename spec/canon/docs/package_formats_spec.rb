@@ -4,6 +4,7 @@ require "spec_helper"
 require "openssl"
 require "support/zip_builder"
 require "support/package_fixtures"
+require "support/docx_fixtures"
 
 # W6.3 review gate for docs/_references/package-formats.adoc: the law
 # tokens asserted here read the implementation's own constants and
@@ -68,6 +69,7 @@ RSpec.describe "package-formats document review" do
       Canon::Package::MalformedPackageError
       Canon::Package::UnsupportedZipFeatureError
       Canon::Package::UnsafeEntryError Canon::Package::PartParseError
+      Canon::Package::InvalidDocxError
       Canon::SizeLimitExceededError Canon::CompareFormatMismatchError
     ].each do |token|
       expect(doc).to include(token), "error token #{token} not documented"
@@ -149,6 +151,51 @@ RSpec.describe "package-formats document review" do
       },
     )
     expect(Canon::Package.diff(reference, formatted)).to be_equivalent
+  end
+
+  it "cites DOCX tracked-changes tokens" do
+    %w[
+      moxml/canon#533 Canon::Package::Docx Canon::Package::ZipWriter
+      Canon::Package.docx_tracked_changes Docx.tracked_changes
+      Docx.accept Docx.reject Docx.resolve_tracked_xml
+      Docx.document_xml Docx.paragraphs TrackedChanges
+      w:ins w:del w:delText w:author w:date w:id w:p w:r w:t
+      w:pPr w:pStyle w:rPr DEFAULT_AUTHOR DEFAULT_DATE
+      paragraphs_before paragraphs_after inserted_paragraphs
+      deleted_paragraphs changed_paragraphs insertions deletions
+      document_xml accepted_document_xml rejected_document_xml
+      to_docx summary python-docx docx_fixtures.rb
+      docx_spec.rb zip_writer_spec.rb
+    ].each do |token|
+      expect(doc).to include(token), "DOCX token #{token} not documented"
+    end
+    expect(doc).to include("2000-01-01T00:00:00Z")
+  end
+
+  it "exercises the DOCX tracked-changes laws the doc states" do
+    before = DocxFixtures.before_docx
+    after = DocxFixtures.after_docx
+    tracked = Canon::Package.docx_tracked_changes(
+      before, after, author: "A. Reviewer",
+                     date: "2027-01-15T00:00:00Z"
+    )
+    expect(tracked.document_xml).to include(
+      "<w:ins", "<w:del", "w:delText", 'w:author="A. Reviewer"'
+    )
+    expect(tracked.summary).to include(
+      inserted_paragraphs: 1, deleted_paragraphs: 1,
+      changed_paragraphs: 2
+    )
+    expect(tracked.accepted_document_xml).not_to include("<w:ins", "<w:del")
+    docx = Canon::Package::Docx
+    expect(docx.paragraphs(tracked.accept).map(&:text)).to eq(
+      DocxFixtures::AFTER_PARAGRAPHS.map { |p| p[:text] },
+    )
+    expect(docx.paragraphs(tracked.reject).map(&:text)).to eq(
+      DocxFixtures::BEFORE_PARAGRAPHS.map { |p| p[:text] },
+    )
+    expect(Canon::Package.open(tracked.to_docx).subtype).to eq(:docx)
+    expect(docx.accept(tracked.to_docx)).to eq(tracked.accept)
   end
 
   it "exercises the error and limit laws the doc states" do
