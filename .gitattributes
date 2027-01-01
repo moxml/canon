@@ -1,0 +1,5 @@
+# Normalize text files to LF in the repository and on every platform
+# checkout (Windows Git defaults to core.autocrlf CRLF, which changes
+# byte-exact fixtures such as the embedded Factur-X XML files).
+* text=auto eol=lf
+*.pdf binary
