@@ -51,6 +51,19 @@ module Canon
   # tree, because the binding's Ruby object graph is lossy for local
   # times and fractional date-times (see {Reader}).
   #
+  # The canon-rs native engine ({Canon::Native.toml_canonical_form},
+  # {Canon::Native.toml_canonical_digest}, {Canon::Native.toml_equivalent})
+  # serves as the fast path for {canonical_form}, {canonical_digest} and
+  # {equivalent?} when the magnus extension is loaded and the inputs are
+  # Strings: `native: false` forces the pure-Ruby lane, `native: true`
+  # forces the native lane, and `native: :auto` (the default) uses native
+  # when available. Any native failure falls back to the pure-Ruby lane
+  # for `:auto`, so refusals keep this library's exception classes and
+  # messages exactly. {diff} stays on the pure-Ruby comparison because
+  # canon-rs's TOML diff carries raw `DiffValue` entries while
+  # {Difference} carries canonical TOML spellings ({Canon::Native.toml_diff}
+  # exposes the native structured diff directly).
+  #
   # == Hazard limits
   #
   # Nesting deeper than {MAX_DEPTH} (512, the engine's limit) raises
@@ -136,8 +149,14 @@ module Canon
     # The canonical TOML form of a document.
     #
     # @param source [String] the TOML document
+    # @param native [Symbol, Boolean] :auto, true or false
     # @return [String] canonical TOML
-    def canonical_form(source)
+    def canonical_form(source, native: :auto)
+      ok, value = native_attempt(native, native_eligible?(source)) do
+        Canon::Native.toml_canonical_form(source)
+      end
+      return value if ok
+
       Emitter.emit(parse(source))
     end
 
@@ -145,9 +164,18 @@ module Canon
     #
     # @param source [String] the TOML document
     # @param algorithm [String, Symbol] any OpenSSL digest name
+    # @param native [Symbol, Boolean] :auto, true or false
     # @return [String] the hex digest
-    def canonical_digest(source, algorithm: DEFAULT_ALGORITHM)
-      OpenSSL::Digest.new(algorithm.to_s).hexdigest(canonical_form(source))
+    def canonical_digest(source, algorithm: DEFAULT_ALGORITHM,
+                         native: :auto)
+      digest = OpenSSL::Digest.new(algorithm.to_s)
+      if sha256_digest?(digest)
+        ok, value = native_attempt(native, native_eligible?(source)) do
+          Canon::Native.toml_canonical_digest(source)
+        end
+        return value if ok
+      end
+      digest.hexdigest(canonical_form(source, native: native))
     end
 
     # True when two TOML documents share one canonical form (data-model
@@ -155,9 +183,16 @@ module Canon
     #
     # @param first [String] the first TOML document
     # @param second [String] the second TOML document
+    # @param native [Symbol, Boolean] :auto, true or false
     # @return [Boolean]
-    def equivalent?(first, second)
-      canonical_form(first) == canonical_form(second)
+    def equivalent?(first, second, native: :auto)
+      eligible = native_eligible?(first) && native_eligible?(second)
+      ok, value = native_attempt(native, eligible) do
+        Canon::Native.toml_equivalent(first, second)
+      end
+      return value if ok
+
+      canonical_form(first, native: native) == canonical_form(second, native: native)
     end
 
     # Structured data-model diff of two TOML documents.
@@ -214,5 +249,38 @@ module Canon
 
       TomlParseError.new(error.message)
     end
+
+    # True when +source+ is a String whose bytes are valid UTF-8 (the
+    # native binding reads raw UTF-8 bytes).
+    def native_eligible?(source)
+      return false unless source.is_a?(String)
+      return source.valid_encoding? if source.encoding == Encoding::UTF_8
+
+      source.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+    end
+
+    # Runs the native block when the engine option selects it and the
+    # input is eligible. Returns `[true, result]` on success; on a
+    # native failure returns `[false, nil]` for `:auto` (the caller
+    # falls back to the pure-Ruby lane for exact Ruby error semantics)
+    # and re-raises for explicit `native: true`.
+    def native_attempt(native, eligible)
+      enabled = Canon::Native.enabled?(native)
+      return [false, nil] unless eligible && enabled
+
+      begin
+        [true, yield]
+      rescue StandardError
+        raise if native == true
+
+        [false, nil]
+      end
+    end
+
+    def sha256_digest?(digest)
+      digest.name.to_s.downcase.delete("-") == "sha256"
+    end
+
+    private_class_method :native_eligible?, :native_attempt, :sha256_digest?
   end
 end

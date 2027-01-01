@@ -32,7 +32,7 @@
     },
     {
       "name": "canon-rs",
-      "version": "0.1.11",
+      "version": "0.1.13",
       "license": "MIT"
     },
     {
@@ -304,6 +304,11 @@
       "name": "syn",
       "version": "3.0.12",
       "license": "MIT OR Apache-2.0"
+    },
+    {
+      "name": "teptris",
+      "version": "0.4.11",
+      "license": "MIT"
     },
     {
       "name": "tokio",

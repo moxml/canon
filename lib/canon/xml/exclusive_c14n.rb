@@ -14,11 +14,14 @@ module Canon
     #     ExclusiveC14n.canonicalize(xml, xpath: "(//. | //@*)
     #                                            [ancestor-or-self::x]")
     #
-    # The leptris native exclusive lane is not adopted yet: the engine
-    # lacks InclusiveNamespaces handling and a node-set selection seam
-    # (leptris/leptris#2499). This reference processor is the byte gate
-    # the engine's acceptance protocol runs against
-    # (spec/canon/xml/exclusive_c14n_spec.rb).
+    # The canon-rs native engine ({Canon::Native.xml_excl_c14n}, canon-rs
+    # 0.1.13) serves as the fast path when the magnus extension is
+    # loaded and +xml+ is a String; `native: false` forces the pure-Ruby
+    # lane and `native: true` forces the native lane. Any native failure
+    # falls back to the pure-Ruby lane for `:auto`, so refusals keep this
+    # library's exception classes and messages exactly. This reference
+    # processor remains the byte gate the engine's acceptance protocol
+    # runs against (spec/canon/xml/exclusive_c14n_spec.rb).
     class ExclusiveC14n
       # Canonicalize a document (or an XPath-selected subset)
       # @param xml [String] XML document as string
@@ -27,9 +30,27 @@ module Canon
       #        PrefixList tokens (`#default`, bare prefixes)
       # @param xpath [String, nil] subset selection (C14N node-set
       #        semantics); nil canonicalizes the whole document
+      # @param native [Symbol, Boolean] engine selection: `:auto`
+      #        (default), `true` or `false`
       # @return [String] Canonical form in UTF-8
       def self.canonicalize(xml, with_comments: false,
-                            inclusive_ns_prefixes: [], xpath: nil)
+                            inclusive_ns_prefixes: [], xpath: nil,
+                            native: :auto)
+        Canon::Limits.check_xml_input!(xml, format: :xml)
+        enabled = Canon::Native.enabled?(native)
+        eligible = enabled && Canon::XmlBackend.moxml? && native_utf8?(xml) &&
+          inclusive_ns_prefixes.is_a?(Array) &&
+          (xpath.nil? || xpath.is_a?(String)) &&
+          [true, false].include?(with_comments)
+        ok, value = native_attempt(native, eligible) do
+          Canon::Native.xml_excl_c14n(
+            xml, with_comments: with_comments,
+                 inclusive_ns_prefixes: inclusive_ns_prefixes,
+                 xpath: xpath
+          )
+        end
+        return value if ok
+
         # REC-xml-exc-c14n keeps all character-content whitespace (no
         # whitespace-only text trimming) and resolves DTD default
         # attributes, like libxml2's test harness.
@@ -63,6 +84,36 @@ module Canon
         )
         processor.process(root_node)
       end
+
+      # Runs the native block when the engine option selects it. Returns
+      # `[true, result]` on success; on a native failure returns
+      # `[false, nil]` for `:auto` (the caller falls back to the
+      # pure-Ruby lane for exact Ruby error semantics) and re-raises for
+      # explicit `native: true`.
+      def self.native_attempt(native, eligible)
+        enabled = Canon::Native.enabled?(native)
+        return [false, nil] unless eligible && enabled
+
+        begin
+          [true, yield]
+        rescue StandardError
+          raise if native == true
+
+          [false, nil]
+        end
+      end
+      private_class_method :native_attempt
+
+      # True when +value+ is a String whose bytes are valid UTF-8 (the
+      # native binding reads raw UTF-8 bytes; other encodings ride the
+      # pure-Ruby lane's transcoding).
+      def self.native_utf8?(value)
+        return false unless value.is_a?(String)
+        return value.valid_encoding? if value.encoding == Encoding::UTF_8
+
+        value.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+      end
+      private_class_method :native_utf8?
 
       # The C14N selection idiom the suite drives:
       #   (//. | //@* | //namespace::*)[predicate]

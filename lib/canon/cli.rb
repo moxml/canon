@@ -778,9 +778,10 @@ module Canon
       Structurally merge two divergent edits of a common base document at
       the data-model level — not textually, so reformatting, key/attribute
       reordering and other canonical-equivalent differences are never
-      conflicts. JSON and YAML are merged over RFC 6901 JSON Pointers;
-      XML and HTML are merged over the element tree, with conflict paths
-      as XPath/selector paths (`doc/item[2]/@status`, `doc/a/text()[1]`).
+      conflicts. JSON, YAML and TOML are merged over RFC 6901 JSON
+      Pointers; XML and HTML are merged over the element tree, with
+      conflict paths as XPath/selector paths (`doc/item[2]/@status`,
+      `doc/a/text()[1]`).
       XML and HTML inputs are normalized through the format's canonical
       form first (C14N 1.1 with comments for XML, the HTML canonical form
       for HTML), elements align by an identity attribute (`xml:id` for
@@ -797,8 +798,9 @@ module Canon
       choice/substitution conflicts, typed scalar comparison and
       defaults/fixed/required/nil handling. Conflicts carry schema_path,
       schema_type, schema_required, schema_change_kind and identity_key
-      annotations (and a schema object in --conflict-style json). TOML
-      requires --schema; schema-less merge is unchanged.
+      annotations (and a schema object in --conflict-style json). Schema-
+      less TOML merge is supported too (it requires the TOML engine:
+      the teptris gem or the native extension).
 
       Conflict styles:
       - report (default): the canonical merged document; conflicts are
@@ -837,8 +839,7 @@ module Canon
                   type: :string,
                   enum: %w[json yaml toml xml html],
                   desc: "Format type (json, yaml, toml, xml or html; " \
-                        "toml requires --schema; auto-detected from " \
-                        "the file extension)"
+                        "auto-detected from the file extension)"
     method_option :output,
                   aliases: "-o",
                   type: :string,

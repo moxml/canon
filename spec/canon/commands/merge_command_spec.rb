@@ -194,9 +194,9 @@ RSpec.describe Canon::Commands::MergeCommand do
 
     it "aborts on an unsupported merge format" do
       files = base_files('{"a":1}', '{"a":2}', '{"a":3}')
-      _stdout, stderr, status = invoke(files.merge(format: "toml"))
+      _stdout, stderr, status = invoke(files.merge(format: "string"))
       expect(status).to eq(2)
-      expect(stderr).to include("Unsupported merge format: toml")
+      expect(stderr).to include("Unsupported merge format: string")
     end
 
     it "aborts when the format cannot be detected" do

@@ -54,7 +54,16 @@ namespace :native do
     require "rbconfig"
 
     ext_dir = File.expand_path("ext/canon_native", __dir__)
-    Dir.chdir(ext_dir) { sh "cargo", "build", "--release", "--locked" }
+    # rustc < 1.98's debuginfo strip leaves a misaligned LINKEDIT string
+    # pool on macOS 27 that dyld rejects (rust-lang/rust#157750); build
+    # with stripping disabled unless the caller sets the variable.
+    build_env = {
+      "CARGO_PROFILE_RELEASE_STRIP" =>
+        ENV.fetch("CARGO_PROFILE_RELEASE_STRIP", "none"),
+    }
+    Dir.chdir(ext_dir) do
+      sh build_env, "cargo", "build", "--release", "--locked"
+    end
 
     profile_dir = File.join(ext_dir, "target", "release")
     candidates = %w[dylib so dll].map do |ext|

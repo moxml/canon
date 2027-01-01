@@ -611,8 +611,8 @@ RSpec.describe Canon::Merge do
 
     it "refuses unknown formats" do
       expect do
-        described_class.merge("a = 1", "a = 2", "a = 3", format: :toml, native: false)
-      end.to raise_error(Canon::Error, /Unsupported merge format: toml/)
+        described_class.merge('{"a":1}', '{"a":2}', '{"a":3}', format: :string, native: false)
+      end.to raise_error(Canon::Error, /Unsupported merge format: string/)
     end
 
     it "raises Canon::Error for malformed JSON" do
@@ -776,6 +776,44 @@ RSpec.describe Canon::Merge do
       html_native = described_class.merge(html_base, html_ours, html_theirs,
                                           format: :html, native: true)
       expect(html_native.report).to eq(html_ruby.report)
+    end
+
+    it "merges TOML through the native automatic lane" do
+      base = "a = 1\nb = 2\n"
+      ours = "a = 9\nb = 2\n"
+      theirs = "a = 1\nb = 8\n"
+      auto = described_class.merge(base, ours, theirs, format: :toml)
+      expect(auto.merged).to eq("a = 9\nb = 8\n")
+      expect(auto.clean?).to be(true)
+      forced = described_class.merge(base, ours, theirs, format: :toml,
+                                                         native: true)
+      expect(forced.report).to eq(auto.report)
+    end
+
+    it "matches the pure TOML lane when the TOML engine gem is available" do
+      skip "pure-Ruby TOML engine not available" unless Canon::Toml.available?
+
+      toml_parity_cases = [
+        ["a = 1\nb = 2\n", "a = 9\nb = 2\n", "a = 1\nb = 8\n"],
+        ["a = 1\n", "a = 2\n", "a = 3\n"],
+        ["", "x = 1\n", "x = 2\n"],
+        ["a = [1, 2]\n", "a = [1, 9, 2]\n", "a = [1, 8, 2]\n"],
+        ["a = [1, 2]\n", "a = [1, 2, 3]\n", "a = [1, 2, 4]\n"],
+        ["[t]\nx = 1\ny = 2\n", "[t]\nx = 9\ny = 2\n", "[t]\nx = 1\ny = 8\n"],
+        ["t = 1979-05-27\n", "t = 1980-01-01\n", "t = 1979-05-27\n"],
+        ["t = 1979-05-27\n", "t = 1980-01-01\n", "t = 1981-01-01\n"],
+        ["a = {x = 1, y = 2}\n", "a = {x = 9, y = 2}\n",
+         "a = {x = 1, y = 8}\n"],
+      ]
+      toml_parity_cases.each do |base, ours, theirs|
+        native = described_class.merge(base, ours, theirs,
+                                       format: :toml, native: true)
+        ruby = described_class.merge(base, ours, theirs,
+                                     format: :toml, native: false)
+        auto = described_class.merge(base, ours, theirs, format: :toml)
+        expect(native.report).to eq(ruby.report)
+        expect(auto.report).to eq(ruby.report)
+      end
     end
   end
 end

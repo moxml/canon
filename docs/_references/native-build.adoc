@@ -12,7 +12,7 @@ The ordinary `canon` gem is the pure-Ruby ruby-platform gem and remains
 the fallback: every feature works without the native extension (see
 `Canon::Native` build instructions for local development). The optional
 native engine is the magnus 0.9.5 Rust extension in `ext/canon_native`
-(`canon_native` crate, canon-rs 0.1.11 vendored engines).
+(`canon_native` crate, canon-rs 0.1.13 vendored engines).
 
 A precompiled platform gem is the same canon gem with:
 
@@ -51,6 +51,11 @@ tag, and `CANON_NATIVE_SKIP_BUILD=1` skips the cargo build when the
 library at `lib/canon/native/canon_native.<dlext>` is already present.
 The package output path is `pkg/canon-<version>-<platform>.gem`
 (`Canon::NativePackaging.package_output_path`).
+
+`rake native:build` builds with `CARGO_PROFILE_RELEASE_STRIP=none`: on
+macOS 27 with rustc < 1.98 the default debuginfo strip leaves a
+misaligned LINKEDIT string pool that dyld rejects (rust-lang/rust#157750).
+Pass the same variable for a manual `cargo build --release`.
 
 `rake native:verify` (and `scripts/verify_native_gem.rb`) extracts the
 built gem into a temporary directory, loads `canon` from the extracted

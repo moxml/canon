@@ -1,11 +1,14 @@
 //! magnus 0.9.5 native Rust engine behind the Canon Ruby API.
 //!
-//! The processing model is `canon-rs` 0.1.11 (the Rust runtime of the
-//! canon contract): canonical forms (inclusive C14N 1.1, RFC 8785 JCS,
-//! YAML, HTML), deterministic CBOR (RFC 8949 Section 4.2.1), RDF Dataset
-//! Canonicalization 1.0 (RDFC-1.0) for N-Quads, canonical digests,
+//! The processing model is `canon-rs` 0.1.13 (the Rust runtime of the
+//! canon contract): canonical forms (inclusive C14N 1.1, exclusive C14N
+//! and C14N 1.1 node-set subsets, RFC 8785 JCS, YAML, HTML, TOML),
+//! deterministic CBOR (RFC 8949 Section 4.2.1), RDF Dataset
+//! Canonicalization 1.0 (RDFC-1.0) for N-Quads, JSON-LD 1.1 expansion to
+//! RDF, YAML multi-document streams and JSON Lines, canonical digests,
 //! equivalence, structured differences, the semantic tree diff, the RFC
-//! 6902/7396/5261 patch formats, and the three-way structural merge.
+//! 6902/7396/5261 patch formats, and the three-way structural merge
+//! (JSON, YAML, TOML, XML, HTML).
 //! The streaming digest and canonical form ride canon-rs's chunk-fed
 //! `DigestStream` / `CanonicalStream` state machines (one owned engine
 //! per Ruby stream object; nothing is shared between streams). Every
@@ -23,12 +26,12 @@ use magnus::{
 };
 
 use canon_rs::{
-    merge::{Conflict, MergeResult},
+    merge::{Conflict, MergeOptions, MergeResult},
     patch::GeneratedPatch,
     semantic::{MatchBy, SemanticDiffOptions},
     CanonicalStream, CanonicalizeOptions, CborDiffResult, ComparisonResult, DiffCode, DiffValue,
-    Difference, DigestStream, Error as CanonRsError, Format, JsonNumber, JsonValue, PatchValue,
-    Profile, RdfcDiffResult,
+    Difference, DigestStream, Error as CanonRsError, ExclusiveC14nOptions, Format, JsonNumber,
+    JsonValue, JsonlOptions, PatchValue, Profile, RdfcDiffResult,
 };
 
 extern "C" {
@@ -116,6 +119,41 @@ fn canon_error(ruby: &Ruby, error: CanonRsError) -> Error {
         CanonRsError::Rdfc(message) => {
             Error::new(exception_class(ruby, "Canon::RdfcError"), message)
         }
+        CanonRsError::TomlParse(message) => {
+            let class = exception_class(ruby, "Canon::TomlParseError");
+            let (line, column) = toml_position(&message);
+            let line: Value = match line {
+                Some(number) => ruby.into_value(number).as_value(),
+                None => ruby.qnil().as_value(),
+            };
+            let column: Value = match column {
+                Some(number) => ruby.into_value(number).as_value(),
+                None => ruby.qnil().as_value(),
+            };
+            let keywords = kwargs!(ruby, "line" => line, "column" => column);
+            match class.new_instance((message.clone(), keywords)) {
+                Ok(instance) => Error::from(instance),
+                Err(_) => Error::new(class, message),
+            }
+        }
+        CanonRsError::JsonlParse { line, message } => {
+            let class = exception_class(ruby, "Canon::JsonlParseError");
+            let number = ruby.into_value(line as i64);
+            match class.new_instance((number, message.clone())) {
+                Ok(instance) => Error::from(instance),
+                Err(_) => Error::new(
+                    class,
+                    format!("JSON Lines parse error on line {line}: {message}"),
+                ),
+            }
+        }
+        CanonRsError::JsonLd(message) => {
+            Error::new(exception_class(ruby, "Canon::JsonLdError"), message)
+        }
+        CanonRsError::JsonLdRemoteContext(message) => Error::new(
+            exception_class(ruby, "Canon::JsonLdRemoteContextError"),
+            message,
+        ),
         CanonRsError::SizeLimitExceeded {
             kind,
             actual,
@@ -149,6 +187,27 @@ fn nquads_position(message: &str) -> (Option<i64>, Option<i64>) {
         return (None, None);
     };
     let Some((column, _)) = rest.split_once(':') else {
+        return (None, None);
+    };
+    match (line.parse::<i64>(), column.parse::<i64>()) {
+        (Ok(line), Ok(column)) => (Some(line), Some(column)),
+        _ => (None, None),
+    }
+}
+
+/// The 1-based `line` and `column` carried by a TOML parse error message
+/// ("... (line N, column M)"), when present.
+fn toml_position(message: &str) -> (Option<i64>, Option<i64>) {
+    let Some(start) = message.rfind(" (line ") else {
+        return (None, None);
+    };
+    let Some(rest) = message[start..].strip_prefix(" (line ") else {
+        return (None, None);
+    };
+    let Some((line, rest)) = rest.split_once(", column ") else {
+        return (None, None);
+    };
+    let Some((column, _)) = rest.split_once(')') else {
         return (None, None);
     };
     match (line.parse::<i64>(), column.parse::<i64>()) {
@@ -192,6 +251,41 @@ fn parse_format(ruby: &Ruby, value: Value) -> Result<Format, Error> {
     let name = value_to_string(ruby, value)?;
     name.parse::<Format>()
         .map_err(|error| canon_error(ruby, error))
+}
+
+/// An optional Ruby Array of Strings (nil or absent yields an empty
+/// Vector); entries follow the `value_to_string` coercion rules.
+fn string_array_argument(
+    ruby: &Ruby,
+    value: Option<Value>,
+    name: &str,
+) -> Result<Vec<String>, Error> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    if value.is_nil() {
+        return Ok(Vec::new());
+    }
+    let Some(array) = RArray::from_value(value) else {
+        return Err(Error::new(
+            ruby.exception_arg_error(),
+            format!("{name} must be an Array of Strings"),
+        ));
+    };
+    let mut items = Vec::with_capacity(array.len());
+    for index in 0..array.len() {
+        let entry = array.entry(index as isize)?;
+        items.push(value_to_string(ruby, entry)?);
+    }
+    Ok(items)
+}
+
+fn string_array_to_ruby(ruby: &Ruby, items: &[String]) -> Result<RArray, Error> {
+    let array = ruby.ary_new_capa(items.len());
+    for item in items {
+        array.push(ruby.str_new(item))?;
+    }
+    Ok(array)
 }
 
 fn parse_profile_name(ruby: &Ruby, name: &str, format: Format) -> Result<Profile, Error> {
@@ -881,13 +975,25 @@ fn native_merge_patch_generate(ruby: &Ruby, args: &[Value]) -> Result<Value, Err
 }
 
 fn native_merge(ruby: &Ruby, args: &[Value]) -> Result<RHash, Error> {
-    let args = scan_args::<(Value, Value, Value, Value), (), (), (), (), ()>(args)?;
+    let args = scan_args::<(Value, Value, Value, Value), (), (), (), RHash, ()>(args)?;
     let (format, base, ours, theirs) = args.required;
+    let kw = get_kwargs::<_, (), (Option<Value>,), ()>(
+        args.keywords,
+        &[],
+        &["identity_attribute"],
+    )?;
+    let (identity_attribute,) = kw.optional;
     let format = parse_format(ruby, format)?;
     let base = value_to_string(ruby, base)?;
     let ours = value_to_string(ruby, ours)?;
     let theirs = value_to_string(ruby, theirs)?;
-    let result = canon_rs::merge::merge(format, &base, &ours, &theirs)
+    let mut options = MergeOptions::default();
+    if let Some(value) = identity_attribute {
+        if !value.is_nil() {
+            options.identity_attribute = Some(value_to_string(ruby, value)?);
+        }
+    }
+    let result = canon_rs::merge::merge_with_options(format, &base, &ours, &theirs, &options)
         .map_err(|error| canon_error(ruby, error))?;
     merge_result_to_ruby(ruby, &result)
 }
@@ -954,6 +1060,222 @@ fn native_rdfc_diff(ruby: &Ruby, args: &[Value]) -> Result<Value, Error> {
     let second = value_to_string(ruby, second)?;
     let result = canon_rs::rdfc_diff(&first, &second).map_err(|error| canon_error(ruby, error))?;
     rdfc_diff_to_ruby(ruby, &result)
+}
+
+// ---------------------------------------------------------------------------
+// Exclusive C14N and C14N 1.1 node-set subsets (canon-rs 0.1.13)
+// ---------------------------------------------------------------------------
+
+fn native_xml_excl_c14n(ruby: &Ruby, args: &[Value]) -> Result<String, Error> {
+    let args = scan_args::<(Value,), (), (), (), RHash, ()>(args)?;
+    let (xml,) = args.required;
+    let kw = get_kwargs::<_, (), (Option<bool>, Option<Value>, Option<Value>), ()>(
+        args.keywords,
+        &[],
+        &["with_comments", "inclusive_ns_prefixes", "xpath"],
+    )?;
+    let (with_comments, inclusive_ns_prefixes, xpath) = kw.optional;
+    let xml = value_to_string(ruby, xml)?;
+    let inclusive_ns_prefixes =
+        string_array_argument(ruby, inclusive_ns_prefixes, "inclusive_ns_prefixes")?;
+    let xpath = match xpath {
+        Some(value) if !value.is_nil() => Some(value_to_string(ruby, value)?),
+        _ => None,
+    };
+    let options = ExclusiveC14nOptions {
+        with_comments: with_comments.unwrap_or(false),
+        inclusive_ns_prefixes,
+        xpath,
+    };
+    canon_rs::canonicalize_exclusive_with(&xml, &options)
+        .map_err(|error| canon_error(ruby, error))
+}
+
+fn native_xml_c14n_subset(ruby: &Ruby, args: &[Value]) -> Result<String, Error> {
+    let args = scan_args::<(Value, Value), (), (), (), RHash, ()>(args)?;
+    let (xml, xpath) = args.required;
+    let kw = get_kwargs::<_, (), (Option<bool>,), ()>(args.keywords, &[], &["with_comments"])?;
+    let (with_comments,) = kw.optional;
+    let xml = value_to_string(ruby, xml)?;
+    let xpath = value_to_string(ruby, xpath)?;
+    canon_rs::canonicalize_subset(&xml, &xpath, with_comments.unwrap_or(false))
+        .map_err(|error| canon_error(ruby, error))
+}
+
+// ---------------------------------------------------------------------------
+// TOML 1.1 (canon-rs 0.1.13): canonical form, digest, equivalence, diff
+// ---------------------------------------------------------------------------
+
+fn native_toml_canonical_form(ruby: &Ruby, args: &[Value]) -> Result<String, Error> {
+    let args = scan_args::<(Value,), (), (), (), (), ()>(args)?;
+    let (content,) = args.required;
+    let content = value_to_string(ruby, content)?;
+    canon_rs::toml_canonical_form(&content).map_err(|error| canon_error(ruby, error))
+}
+
+fn native_toml_canonical_digest(ruby: &Ruby, args: &[Value]) -> Result<String, Error> {
+    let args = scan_args::<(Value,), (), (), (), (), ()>(args)?;
+    let (content,) = args.required;
+    let content = value_to_string(ruby, content)?;
+    canon_rs::toml_canonical_digest(&content).map_err(|error| canon_error(ruby, error))
+}
+
+fn native_toml_equivalent(ruby: &Ruby, args: &[Value]) -> Result<bool, Error> {
+    let args = scan_args::<(Value, Value), (), (), (), (), ()>(args)?;
+    let (first, second) = args.required;
+    let first = value_to_string(ruby, first)?;
+    let second = value_to_string(ruby, second)?;
+    canon_rs::toml_equivalent(&first, &second).map_err(|error| canon_error(ruby, error))
+}
+
+fn native_toml_diff(ruby: &Ruby, args: &[Value]) -> Result<RHash, Error> {
+    let args = scan_args::<(Value, Value), (), (), (), RHash, ()>(args)?;
+    let (first, second) = args.required;
+    let kw = get_kwargs::<_, (), (Option<bool>,), ()>(
+        args.keywords,
+        &[],
+        &["strict_key_order"],
+    )?;
+    let (strict_key_order,) = kw.optional;
+    let first = value_to_string(ruby, first)?;
+    let second = value_to_string(ruby, second)?;
+    let result = if strict_key_order.unwrap_or(false) {
+        canon_rs::diff_with_profile(Format::Toml, &first, &second, Profile::Strict)
+    } else {
+        canon_rs::toml_diff(&first, &second)
+    }
+    .map_err(|error| canon_error(ruby, error))?;
+    comparison_result_to_ruby(ruby, &result)
+}
+
+// ---------------------------------------------------------------------------
+// JSON-LD 1.1 to RDF (canon-rs 0.1.13)
+// ---------------------------------------------------------------------------
+
+/// Malformed JSON input is a `Canon::JsonLdError` on the JSON-LD surface
+/// (the pure-Ruby lane wraps the JSON parser refusal), not a bare
+/// `Canon::Error`.
+fn jsonld_error(ruby: &Ruby, error: CanonRsError) -> Error {
+    match error {
+        CanonRsError::JsonParse(message) => Error::new(
+            exception_class(ruby, "Canon::JsonLdError"),
+            format!("invalid JSON-LD document: {message}"),
+        ),
+        CanonRsError::JsonDuplicateKey(key) => Error::new(
+            exception_class(ruby, "Canon::JsonLdError"),
+            format!("invalid JSON-LD document: duplicate key \"{key}\""),
+        ),
+        other => canon_error(ruby, other),
+    }
+}
+
+fn native_jsonld_canonical_rdf(ruby: &Ruby, args: &[Value]) -> Result<String, Error> {
+    let args = scan_args::<(Value,), (), (), (), (), ()>(args)?;
+    let (input,) = args.required;
+    let input = value_to_string(ruby, input)?;
+    canon_rs::jsonld_canonical_rdf(&input).map_err(|error| jsonld_error(ruby, error))
+}
+
+fn native_jsonld_canonical_digest(ruby: &Ruby, args: &[Value]) -> Result<String, Error> {
+    let args = scan_args::<(Value,), (), (), (), (), ()>(args)?;
+    let (input,) = args.required;
+    let input = value_to_string(ruby, input)?;
+    canon_rs::jsonld_canonical_digest(&input).map_err(|error| jsonld_error(ruby, error))
+}
+
+fn native_jsonld_equivalent(ruby: &Ruby, args: &[Value]) -> Result<bool, Error> {
+    let args = scan_args::<(Value, Value), (), (), (), (), ()>(args)?;
+    let (first, second) = args.required;
+    let first = value_to_string(ruby, first)?;
+    let second = value_to_string(ruby, second)?;
+    canon_rs::jsonld_equivalent(&first, &second).map_err(|error| jsonld_error(ruby, error))
+}
+
+// ---------------------------------------------------------------------------
+// YAML multi-document streams (canon-rs 0.1.13)
+// ---------------------------------------------------------------------------
+
+fn native_yaml_multidoc_canonical_form(ruby: &Ruby, args: &[Value]) -> Result<String, Error> {
+    let args = scan_args::<(Value,), (), (), (), (), ()>(args)?;
+    let (input,) = args.required;
+    let input = value_to_string(ruby, input)?;
+    canon_rs::yaml_multidoc_canonical_form(&input).map_err(|error| stream_error(ruby, error))
+}
+
+fn native_yaml_multidoc_canonical_digest(ruby: &Ruby, args: &[Value]) -> Result<String, Error> {
+    let args = scan_args::<(Value,), (), (), (), (), ()>(args)?;
+    let (input,) = args.required;
+    let input = value_to_string(ruby, input)?;
+    canon_rs::yaml_multidoc_canonical_digest(&input).map_err(|error| stream_error(ruby, error))
+}
+
+fn native_yaml_multidoc_digests(ruby: &Ruby, args: &[Value]) -> Result<RArray, Error> {
+    let args = scan_args::<(Value,), (), (), (), (), ()>(args)?;
+    let (input,) = args.required;
+    let input = value_to_string(ruby, input)?;
+    let digests =
+        canon_rs::yaml_multidoc_digests(&input).map_err(|error| stream_error(ruby, error))?;
+    string_array_to_ruby(ruby, &digests)
+}
+
+fn native_yaml_multidoc_equivalent(ruby: &Ruby, args: &[Value]) -> Result<bool, Error> {
+    let args = scan_args::<(Value, Value), (), (), (), (), ()>(args)?;
+    let (first, second) = args.required;
+    let first = value_to_string(ruby, first)?;
+    let second = value_to_string(ruby, second)?;
+    canon_rs::yaml_multidoc_equivalent(&first, &second).map_err(|error| stream_error(ruby, error))
+}
+
+// ---------------------------------------------------------------------------
+// JSON Lines / NDJSON (canon-rs 0.1.13)
+// ---------------------------------------------------------------------------
+
+fn jsonl_options(keywords: RHash) -> Result<bool, Error> {
+    let kw = get_kwargs::<_, (), (Option<bool>,), ()>(keywords, &[], &["sorted"])?;
+    let (sorted,) = kw.optional;
+    Ok(sorted.unwrap_or(false))
+}
+
+fn native_jsonl_canonical_form(ruby: &Ruby, args: &[Value]) -> Result<String, Error> {
+    let args = scan_args::<(Value,), (), (), (), RHash, ()>(args)?;
+    let (input,) = args.required;
+    let sorted = jsonl_options(args.keywords)?;
+    let input = value_to_string(ruby, input)?;
+    let options = JsonlOptions { sorted };
+    canon_rs::jsonl_canonical_form_with(&input, &options)
+        .map_err(|error| canon_error(ruby, error))
+}
+
+fn native_jsonl_canonical_digest(ruby: &Ruby, args: &[Value]) -> Result<String, Error> {
+    let args = scan_args::<(Value,), (), (), (), RHash, ()>(args)?;
+    let (input,) = args.required;
+    let sorted = jsonl_options(args.keywords)?;
+    let input = value_to_string(ruby, input)?;
+    let options = JsonlOptions { sorted };
+    canon_rs::jsonl_canonical_digest_with(&input, &options)
+        .map_err(|error| canon_error(ruby, error))
+}
+
+fn native_jsonl_digests(ruby: &Ruby, args: &[Value]) -> Result<RArray, Error> {
+    let args = scan_args::<(Value,), (), (), (), RHash, ()>(args)?;
+    let (input,) = args.required;
+    let sorted = jsonl_options(args.keywords)?;
+    let input = value_to_string(ruby, input)?;
+    let options = JsonlOptions { sorted };
+    let digests = canon_rs::jsonl_digests_with(&input, &options)
+        .map_err(|error| canon_error(ruby, error))?;
+    string_array_to_ruby(ruby, &digests)
+}
+
+fn native_jsonl_equivalent(ruby: &Ruby, args: &[Value]) -> Result<bool, Error> {
+    let args = scan_args::<(Value, Value), (), (), (), RHash, ()>(args)?;
+    let (first, second) = args.required;
+    let sorted = jsonl_options(args.keywords)?;
+    let first = value_to_string(ruby, first)?;
+    let second = value_to_string(ruby, second)?;
+    let options = JsonlOptions { sorted };
+    canon_rs::jsonl_equivalent_with(&first, &second, &options)
+        .map_err(|error| canon_error(ruby, error))
 }
 
 // ---------------------------------------------------------------------------
@@ -1156,6 +1478,56 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     )?;
     native.define_module_function("rdfc_equivalent", function!(native_rdfc_equivalent, -1))?;
     native.define_module_function("rdfc_diff", function!(native_rdfc_diff, -1))?;
+    native.define_module_function("xml_excl_c14n", function!(native_xml_excl_c14n, -1))?;
+    native.define_module_function("xml_c14n_subset", function!(native_xml_c14n_subset, -1))?;
+    native.define_module_function(
+        "toml_canonical_form",
+        function!(native_toml_canonical_form, -1),
+    )?;
+    native.define_module_function(
+        "toml_canonical_digest",
+        function!(native_toml_canonical_digest, -1),
+    )?;
+    native.define_module_function("toml_equivalent", function!(native_toml_equivalent, -1))?;
+    native.define_module_function("toml_diff", function!(native_toml_diff, -1))?;
+    native.define_module_function(
+        "jsonld_canonical_rdf",
+        function!(native_jsonld_canonical_rdf, -1),
+    )?;
+    native.define_module_function(
+        "jsonld_canonical_digest",
+        function!(native_jsonld_canonical_digest, -1),
+    )?;
+    native.define_module_function(
+        "jsonld_equivalent",
+        function!(native_jsonld_equivalent, -1),
+    )?;
+    native.define_module_function(
+        "yaml_multidoc_canonical_form",
+        function!(native_yaml_multidoc_canonical_form, -1),
+    )?;
+    native.define_module_function(
+        "yaml_multidoc_canonical_digest",
+        function!(native_yaml_multidoc_canonical_digest, -1),
+    )?;
+    native.define_module_function(
+        "yaml_multidoc_digests",
+        function!(native_yaml_multidoc_digests, -1),
+    )?;
+    native.define_module_function(
+        "yaml_multidoc_equivalent",
+        function!(native_yaml_multidoc_equivalent, -1),
+    )?;
+    native.define_module_function(
+        "jsonl_canonical_form",
+        function!(native_jsonl_canonical_form, -1),
+    )?;
+    native.define_module_function(
+        "jsonl_canonical_digest",
+        function!(native_jsonl_canonical_digest, -1),
+    )?;
+    native.define_module_function("jsonl_digests", function!(native_jsonl_digests, -1))?;
+    native.define_module_function("jsonl_equivalent", function!(native_jsonl_equivalent, -1))?;
 
     let digest_stream_class = native.define_class("DigestStream", ruby.class_object())?;
     let _ = <RubyDigestStream as magnus::TypedData>::class(ruby);

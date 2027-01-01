@@ -443,11 +443,16 @@ RSpec.describe Canon::Schema::AwareMerge do
       expect(conflict["schema"]["schema_change_kind"]).to eq("typed_value")
     end
 
-    it "keeps schema-less merge conflict shape and TOML refusal unchanged" do
+    it "keeps schema-less merge conflict shape and merges TOML" do
       plain = Canon.merge('{"a":1}', '{"a":2}', '{"a":3}')
       expect(plain.conflicts.first.keys).to eq(%i[path base ours theirs reason])
-      expect { Canon.merge("a = 1", "a = 2", "a = 3", format: :toml) }
-        .to raise_error(Canon::Error, /Unsupported merge format: toml/)
+      if Canon::Native.available? || Canon::Toml.available?
+        toml = Canon.merge("a = 1\n", "a = 2\n", "a = 3\n", format: :toml)
+        expect(toml.conflicts.first.keys).to eq(%i[path base ours theirs reason])
+        expect(toml.conflicts.first[:path]).to eq("/a")
+        expect(toml.conflicts.first[:reason]).to eq(:value)
+        expect(toml.conflicts.first[:ours]).to eq(2)
+      end
     end
   end
 end

@@ -43,7 +43,7 @@ RSpec.describe "Schema-aware merge document review" do
       match_by yaml_schema schema_dialect
       xs:sequence xs:all xs:choice xs:key xs:unique xml:id xsi:type
       xsi:nil x-key x-primary-key x-identity x-identities x-unique
-      Unsupported merge format: toml
+      schema-less TOML merge
       --schema --schema-dialect --numeric-tolerance
       --unicode-normalization --yaml-schema --match-by --conflict-style
       --format toml --base --ours --theirs

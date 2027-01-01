@@ -38,6 +38,18 @@ module Canon
     # Hazard limits: more than {Canon::Multidoc::MAX_RECORDS} records
     # raises {Canon::SizeLimitExceededError} (`limit_type: :jsonl_lines`);
     # override per call with `max_records:`.
+    #
+    # The canon-rs native engine ({Canon::Native.jsonl_canonical_form},
+    # {Canon::Native.jsonl_canonical_digest}, {Canon::Native.jsonl_digests},
+    # {Canon::Native.jsonl_equivalent}) serves the whole-stream surface
+    # as the fast path when the magnus extension is loaded, the inputs
+    # are Strings and `max_records:` is the default; the per-record JCS
+    # lane (used by the streaming IO methods and by non-default limits)
+    # keeps its own JCS native routing. `native: false` forces the
+    # pure-Ruby lane, `native: true` forces the native lane, and
+    # `native: :auto` (the default) uses native when available. Any
+    # native failure falls back to the pure-Ruby lane for `:auto`, so
+    # refusals keep this library's exception classes and messages.
     module Jsonl
       # Default chunk size for the streaming lanes (bytes per io read).
       DEFAULT_CHUNK_SIZE = 65_536
@@ -59,6 +71,13 @@ module Canon
       # @raise [Canon::SizeLimitExceededError] past max_records
       def canonical_form(input, sorted: false, max_records: MAX_RECORDS,
                          native: :auto)
+        ok, value = native_attempt(
+          native, native_eligible?(input, sorted, max_records)
+        ) do
+          Canon::Native.jsonl_canonical_form(input, sorted: sorted)
+        end
+        return value if ok
+
         records = canonical_records(input, sorted: sorted,
                                            max_records: max_records,
                                            native: native)
@@ -84,6 +103,15 @@ module Canon
       # @raise [Canon::SizeLimitExceededError] past max_records
       def canonical_digest(input, sorted: false, algorithm: DEFAULT_ALGORITHM,
                            max_records: MAX_RECORDS, native: :auto)
+        digest = OpenSSL::Digest.new(algorithm.to_s)
+        if sha256_digest?(digest)
+          ok, value = native_attempt(
+            native, native_eligible?(input, sorted, max_records)
+          ) do
+            Canon::Native.jsonl_canonical_digest(input, sorted: sorted)
+          end
+          return value if ok
+        end
         records = canonical_records(input, sorted: sorted,
                                            max_records: max_records,
                                            native: native)
@@ -106,6 +134,14 @@ module Canon
       def digests(input, sorted: false, algorithm: DEFAULT_ALGORITHM,
                   max_records: MAX_RECORDS, native: :auto)
         digest = OpenSSL::Digest.new(algorithm.to_s)
+        if sha256_digest?(digest)
+          ok, value = native_attempt(
+            native, native_eligible?(input, sorted, max_records)
+          ) do
+            Canon::Native.jsonl_digests(input, sorted: sorted)
+          end
+          return value if ok
+        end
         canonical_records(input, sorted: sorted, max_records: max_records,
                                  native: native)
           .map { |record| digest.hexdigest(record) }
@@ -126,6 +162,13 @@ module Canon
       # @raise [Canon::SizeLimitExceededError] past max_records
       def equivalent?(first, second, sorted: false, max_records: MAX_RECORDS,
                       native: :auto)
+        eligible = native_eligible?(first, sorted, max_records) &&
+          native_eligible?(second, sorted, max_records)
+        ok, value = native_attempt(native, eligible) do
+          Canon::Native.jsonl_equivalent(first, second, sorted: sorted)
+        end
+        return value if ok
+
         canonical_records(first, sorted: sorted, max_records: max_records,
                                  native: native) ==
           canonical_records(second, sorted: sorted, max_records: max_records,
@@ -206,6 +249,52 @@ module Canon
         sorted ? records.sort : records
       end
       private_class_method :canonical_records
+
+      # True when the whole-stream native lane can serve +input+: a valid
+      # UTF-8 String, a Boolean +sorted+ flag and the default record
+      # limit.
+      # @api private
+      def native_eligible?(input, sorted, max_records)
+        native_utf8?(input) &&
+          [true, false].include?(sorted) &&
+          max_records == MAX_RECORDS
+      end
+      private_class_method :native_eligible?
+
+      # True when +value+ is a String whose bytes are valid UTF-8 (the
+      # native binding reads raw UTF-8 bytes).
+      # @api private
+      def native_utf8?(value)
+        return false unless value.is_a?(String)
+        return value.valid_encoding? if value.encoding == Encoding::UTF_8
+
+        value.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+      end
+      private_class_method :native_utf8?
+
+      # Runs the native block when the engine option selects it. Returns
+      # `[true, result]` on success; on a native failure returns
+      # `[false, nil]` for `:auto` (the caller falls back to the
+      # pure-Ruby lane for exact Ruby error semantics) and re-raises for
+      # explicit `native: true`.
+      def native_attempt(native, eligible)
+        enabled = Canon::Native.enabled?(native)
+        return [false, nil] unless eligible && enabled
+
+        begin
+          [true, yield]
+        rescue StandardError
+          raise if native == true
+
+          [false, nil]
+        end
+      end
+      private_class_method :native_attempt
+
+      def sha256_digest?(digest)
+        digest.name.to_s.downcase.delete("-") == "sha256"
+      end
+      private_class_method :sha256_digest?
 
       # Canonicalize one record (raw line text, with or without its line
       # ending). A trailing `\r` (the CR of CRLF) is stripped first.

@@ -41,6 +41,24 @@ module Canon
   #   Canon::Native.rdfc_canonical_digest(nquads)
   #   Canon::Native.rdfc_equivalent(first, second)
   #   Canon::Native.rdfc_diff(first, second)
+  #   Canon::Native.xml_excl_c14n(xml, with_comments: false,
+  #                               inclusive_ns_prefixes: [], xpath: nil)
+  #   Canon::Native.xml_c14n_subset(xml, xpath, with_comments: false)
+  #   Canon::Native.toml_canonical_form(content)
+  #   Canon::Native.toml_canonical_digest(content)
+  #   Canon::Native.toml_equivalent(first, second)
+  #   Canon::Native.toml_diff(first, second, strict_key_order: false)
+  #   Canon::Native.jsonld_canonical_rdf(input)
+  #   Canon::Native.jsonld_canonical_digest(input)
+  #   Canon::Native.jsonld_equivalent(first, second)
+  #   Canon::Native.yaml_multidoc_canonical_form(input)
+  #   Canon::Native.yaml_multidoc_canonical_digest(input)
+  #   Canon::Native.yaml_multidoc_digests(input)
+  #   Canon::Native.yaml_multidoc_equivalent(first, second)
+  #   Canon::Native.jsonl_canonical_form(input, sorted: false)
+  #   Canon::Native.jsonl_canonical_digest(input, sorted: false)
+  #   Canon::Native.jsonl_digests(input, sorted: false)
+  #   Canon::Native.jsonl_equivalent(first, second, sorted: false)
   #
   # Streaming (chunk-fed) canonicalization and canonical digest:
   #
@@ -56,10 +74,11 @@ module Canon
   # engine state; nothing is shared between streams) and exist only
   # when the compiled extension is loaded. `Canon::Native.enabled?`
   # resolves the `native:` engine option (`:auto`, `true`, `false`)
-  # accepted by the Canon JSON/JCS, CBOR, RDFC-1.0 and streaming
-  # entry points, mirroring `Canon::Merge`.
+  # accepted by the Canon JSON/JCS, CBOR, RDFC-1.0, JSON-LD, TOML,
+  # multi-document, XML C14N and streaming entry points, mirroring
+  # `Canon::Merge`.
   #
-  # The CBOR entry points follow canon-rs 0.1.11's deterministic CBOR
+  # The CBOR entry points follow canon-rs 0.1.13's deterministic CBOR
   # face (RFC 8949 Section 4.2.1) and mirror {Canon::Cbor}: inputs are
   # Strings of bytes (read as bytes regardless of encoding; a non-String
   # raises ArgumentError), `cbor_canonical_form` returns the canonical
@@ -72,7 +91,7 @@ module Canon
   # `"value_mismatch"`; `value_a` / `value_b` are diagnostic-notation
   # Strings or nil).
   #
-  # The RDFC entry points follow canon-rs 0.1.11's RDF Dataset
+  # The RDFC entry points follow canon-rs 0.1.13's RDF Dataset
   # Canonicalization 1.0 face and mirror {Canon::Rdfc}: N-Quads inputs
   # are UTF-8 Strings, `rdfc_canonicalize` returns the canonical
   # N-Quads String, `rdfc_canonical_digest` the lowercase SHA-256 hex
@@ -93,19 +112,44 @@ module Canon
   # `{ key: "id" }`), `rename_detection`, `rename_threshold`,
   # `move_matching`, `max_node_count`.
   #
-  # Patch entry points follow canon-rs 0.1.11: `patch_generate` returns
+  # Patch entry points follow canon-rs 0.1.13: `patch_generate` returns
   # the RFC 6902 operations as an Array of String-keyed Hashes for JSON
   # and YAML, and the RFC 5261 `<diff>` document text for XML;
   # `patch_apply` and `merge_patch` take the patch document text and
   # return the patched canonical form; `merge_patch_generate` returns
   # the RFC 7396 merge patch value.
   #
-  # `merge` is the structural three-way merge for JSON and YAML
-  # (XML/HTML raise Canon::Error): it returns a Symbol-keyed Hash
-  # `{ merged:, conflicts:, clean: }` where each conflict is a
-  # Symbol-keyed Hash `{ path:, base:, ours:, theirs:, reason: }` with
-  # `reason` one of `:value`, `:add_add`, `:modify_delete`,
-  # `:sequence_overlap`.
+  # `merge` is the structural three-way merge for JSON, YAML, TOML, XML
+  # and HTML (canon-rs 0.1.13; `string` raises Canon::Error): it returns
+  # a Symbol-keyed Hash `{ merged:, conflicts:, clean: }` where each
+  # conflict is a Symbol-keyed Hash `{ path:, base:, ours:, theirs:,
+  # reason: }` with `reason` one of `:value`, `:add_add`,
+  # `:modify_delete`, `:sequence_overlap`. The optional
+  # `identity_attribute:` keyword (`String`; nil selects the format
+  # default `xml:id`/`id`, `""` disables identity alignment) controls
+  # XML/HTML child alignment.
+  #
+  # The canon-rs 0.1.13 canonicalization extensions follow the canon-rs
+  # surface and wasm-face naming:
+  #
+  # * `xml_excl_c14n` / `xml_c14n_subset` — W3C Exclusive XML
+  #   Canonicalization (with `inclusive_ns_prefixes:` and `xpath:`) and
+  #   C14N 1.1 node-set (subset) canonicalization.
+  # * `toml_canonical_form` / `toml_canonical_digest` /
+  #   `toml_equivalent` — canonical TOML 1.1 form, SHA-256 digest and
+  #   data-model equivalence. `toml_diff` returns the comparison-result
+  #   Hash shape of {.diff} (Symbol keys, `diff_code` integers and raw
+  #   `DiffValue` values; `strict_key_order:` selects the strict
+  #   profile).
+  # * `jsonld_canonical_rdf` / `jsonld_canonical_digest` /
+  #   `jsonld_equivalent` — JSON-LD 1.1 expansion to RDF under RDFC-1.0
+  #   with default options (no base, no remote contexts).
+  # * `yaml_multidoc_canonical_form` / `yaml_multidoc_canonical_digest` /
+  #   `yaml_multidoc_digests` / `yaml_multidoc_equivalent` — YAML
+  #   multi-document streams.
+  # * `jsonl_canonical_form` / `jsonl_canonical_digest` /
+  #   `jsonl_digests` / `jsonl_equivalent` — JSON Lines streams;
+  #   `sorted: true` selects the sorted-set dataset mode.
   module Native
     # Raised when the native extension was not built or cannot be loaded.
     class NotBuiltError < StandardError; end
@@ -186,20 +230,25 @@ module Canon
     # Capability groups and automatic-routing paths returned by
     # {capabilities} when the extension is loaded.
     AVAILABLE_CAPABILITY_OPERATIONS = {
-      canonicalization: %i[xml json yaml html].freeze,
+      canonicalization: %i[xml json yaml html toml].freeze,
+      xml_c14n: %i[exclusive subset].freeze,
       streaming: %i[xml json yaml].freeze,
       jcs: true,
       cbor: true,
       rdfc: true,
+      jsonld: true,
+      toml: true,
+      multidoc: %i[yaml jsonl].freeze,
       semantic_diff: %i[xml json yaml].freeze,
-      merge: %i[json yaml].freeze,
+      merge: %i[json yaml toml xml html].freeze,
       patch: %i[xml json yaml].freeze,
     }.freeze
 
     # Paths that automatically select the native engine under
     # `native: :auto` when the extension is loaded.
     AUTOMATIC_CAPABILITY_PATHS = %i[
-      jcs cbor rdfc xml_streaming semantic_diff merge
+      jcs jsonl cbor rdfc jsonld toml yaml_multidoc xml_streaming
+      xml_excl_c14n semantic_diff merge
     ].freeze
 
     # Capability description when the extension is not built.
@@ -208,10 +257,14 @@ module Canon
       version: nil,
       operations: {
         canonicalization: [].freeze,
+        xml_c14n: [].freeze,
         streaming: [].freeze,
         jcs: false,
         cbor: false,
         rdfc: false,
+        jsonld: false,
+        toml: false,
+        multidoc: [].freeze,
         semantic_diff: [].freeze,
         merge: [].freeze,
         patch: [].freeze,
@@ -325,6 +378,74 @@ module Canon
         end
 
         def rdfc_diff(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def xml_excl_c14n(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def xml_c14n_subset(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def toml_canonical_form(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def toml_canonical_digest(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def toml_equivalent(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def toml_diff(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def jsonld_canonical_rdf(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def jsonld_canonical_digest(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def jsonld_equivalent(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def yaml_multidoc_canonical_form(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def yaml_multidoc_canonical_digest(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def yaml_multidoc_digests(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def yaml_multidoc_equivalent(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def jsonl_canonical_form(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def jsonl_canonical_digest(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def jsonl_digests(*_args, **_kwargs)
+          raise NotBuiltError, BUILD_HINT
+        end
+
+        def jsonl_equivalent(*_args, **_kwargs)
           raise NotBuiltError, BUILD_HINT
         end
       end

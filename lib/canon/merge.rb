@@ -7,12 +7,13 @@ module Canon
   #
   # {Canon::Merge.merge} combines two divergent edits of a common base
   # document at the data-model level, over RFC 6901 JSON Pointers for
-  # JSON and YAML and over XPath/selector paths for XML and HTML — not
-  # textually, so reformatting, key reordering, attribute reordering and
-  # other canonical-equivalent differences are never conflicts.
+  # JSON, YAML and TOML and over XPath/selector paths for XML and HTML —
+  # not textually, so reformatting, key reordering, attribute reordering
+  # and other canonical-equivalent differences are never conflicts.
   #
-  # JSON and YAML are implemented over the same data model as the patch
-  # layer ({Canon::Patch}). XML and HTML are implemented over the
+  # JSON, YAML and TOML are implemented over the same data model as the
+  # patch layer ({Canon::Patch}); the pure-Ruby TOML lane requires the
+  # optional teptris gem. XML and HTML are implemented over the
   # element/attribute/text tree model ({Canon::Merge::Markup}): elements
   # align by an identity attribute (`xml:id` for XML, `id` for HTML, or
   # a caller-supplied attribute), attributes merge as an expanded-name-
@@ -60,8 +61,8 @@ module Canon
   # kept, and every non-conflicting `theirs` change is applied. The
   # document is always valid and always rendered in the format's
   # canonical form (RFC 8785 JCS for JSON, canonical key-sorted YAML for
-  # YAML, C14N 1.1 with comments for XML, the HTML canonical form for
-  # HTML).
+  # YAML, canonical TOML for TOML, C14N 1.1 with comments for XML, the
+  # HTML canonical form for HTML).
   #
   # Conflicts are reported in ascending path order (RFC 6901 pointer
   # order for JSON/YAML, selector-path order for XML/HTML) as
@@ -82,16 +83,12 @@ module Canon
   # (`src/merge.rs`, `src/merge/xml.rs`) exactly. When the magnus native
   # extension is loaded ({Canon::Native.available?}) and all three
   # documents are Strings, the native {Canon::Native.merge} serves as
-  # the fast path; `native: false` forces the pure-Ruby lane and
+  # the fast path for every format — JSON, YAML, TOML, XML and HTML
+  # (canon-rs 0.1.13); `native: false` forces the pure-Ruby lane and
   # `native: true` forces the native lane. Both lanes produce identical
-  # results (`spec/canon/merge_spec.rb` pins the parity).
-  #
-  # The pinned canon-rs release refuses XML and HTML in `merge`; a
-  # markup merge whose native call is refused with
-  # `Unsupported merge format` falls back to the pure-Ruby lane (a
-  # future canon-rs release that adds XML/HTML accelerates the same
-  # path automatically). An explicit `identity_attribute:` also selects
-  # the pure-Ruby lane until the native binding exposes the option.
+  # results (`spec/canon/merge_spec.rb` pins the parity). The
+  # `identity_attribute:` option is passed through to the native engine
+  # for XML/HTML merges.
   #
   # @example
   #   result = Canon.merge('{"a":1,"b":{"c":2,"d":3}}',
@@ -107,9 +104,9 @@ module Canon
   module Merge
     autoload :Markup, "canon/merge/markup"
 
-    # Formats with a tree-data-model structural merge (the JSON/YAML
+    # Formats with a tree-data-model structural merge (the JSON/YAML/TOML
     # tree formats of the patch layer).
-    TREE_FORMATS = %i[json yaml].freeze
+    TREE_FORMATS = %i[json yaml toml].freeze
 
     # Markup formats merged over the element tree
     # ({Canon::Merge::Markup}).
@@ -428,19 +425,20 @@ module Canon
       end
       raise Canon::Error,
             "Cannot detect merge format; specify format: :json, :yaml, " \
-            ":xml or :html"
+            ":toml, :xml or :html"
     end
 
     def markup_format?(fmt)
       MARKUP_FORMATS.include?(fmt)
     end
 
-    def use_native?(native, base, ours, theirs)
+    def use_native?(native, base, ours, theirs, identity_attribute = nil)
       case native
       when true then true
       when false then false
       when :auto
         [base, ours, theirs].all?(String) &&
+          (identity_attribute.nil? || identity_attribute.is_a?(String)) &&
           Canon::Native.available?
       else
         raise Canon::Error,
@@ -450,36 +448,17 @@ module Canon
     end
 
     def merge_outcome(fmt, base, ours, theirs, native, identity_attribute)
-      if use_native?(native, base, ours, theirs)
-        return native_outcome(fmt, base, ours, theirs, identity_attribute)
+      if use_native?(native, base, ours, theirs, identity_attribute)
+        return native_merge(fmt, base, ours, theirs, identity_attribute)
       end
 
       pure_merge(base, ours, theirs, fmt,
                  identity_attribute: identity_attribute)
     end
 
-    def native_outcome(fmt, base, ours, theirs, identity_attribute)
-      # The native binding has no options surface yet: an explicit
-      # identity attribute takes the pure-Ruby lane.
-      if identity_attribute && markup_format?(fmt)
-        return pure_merge(base, ours, theirs, fmt,
+    def native_merge(fmt, base, ours, theirs, identity_attribute)
+      Canon::Native.merge(fmt, base, ours, theirs,
                           identity_attribute: identity_attribute)
-      end
-
-      native_merge(fmt, base, ours, theirs)
-    rescue Canon::Error => e
-      raise unless markup_format?(fmt) && native_refuses_format?(e)
-
-      pure_merge(base, ours, theirs, fmt,
-                 identity_attribute: identity_attribute)
-    end
-
-    def native_refuses_format?(error)
-      error.message.include?("Unsupported merge format")
-    end
-
-    def native_merge(fmt, base, ours, theirs)
-      Canon::Native.merge(fmt, base, ours, theirs)
     end
 
     # -- pure-Ruby merge (mirrors canon-rs src/merge.rs) --------------------
@@ -533,16 +512,16 @@ module Canon
       end
 
       if base.equal?(ABSENT)
-        push_conflict(tokens, base, ours, theirs, :add_add, conflicts)
+        push_conflict(tokens, base, ours, theirs, :add_add, conflicts, fmt)
         return ours
       end
 
       if ours.equal?(ABSENT) || theirs.equal?(ABSENT)
-        push_conflict(tokens, base, ours, theirs, :modify_delete, conflicts)
+        push_conflict(tokens, base, ours, theirs, :modify_delete, conflicts, fmt)
         return ours
       end
 
-      push_conflict(tokens, base, ours, theirs, :value, conflicts)
+      push_conflict(tokens, base, ours, theirs, :value, conflicts, fmt)
       ours
     end
 
@@ -580,40 +559,47 @@ module Canon
       mapping.key?(key) ? mapping[key] : ABSENT
     end
 
-    def push_conflict(tokens, base, ours, theirs, reason, conflicts)
+    def push_conflict(tokens, base, ours, theirs, reason, conflicts, fmt)
       conflicts << {
         path: Canon::Patch.pointer_encode(tokens),
-        base: conflict_value(base),
-        ours: conflict_value(ours),
-        theirs: conflict_value(theirs),
+        base: conflict_value(base, fmt),
+        ours: conflict_value(ours, fmt),
+        theirs: conflict_value(theirs, fmt),
         reason: reason,
       }
     end
 
     # A conflict value in the JSON-shaped form the native engine returns:
-    # mapping keys by their pointer spelling, YAML symbols and dates as
-    # strings.
-    def conflict_value(value)
+    # mapping keys by their pointer spelling, YAML symbols and dates and
+    # TOML date-times as strings.
+    def conflict_value(value, fmt)
       return nil if value.equal?(ABSENT)
 
-      normalize_value(value)
+      normalize_value(value, fmt)
     end
 
-    def normalize_value(value)
+    def normalize_value(value, fmt)
       case value
       when Hash
         value.each_with_object({}) do |(key, item), out|
-          out[Canon::Patch.key_token(key)] = normalize_value(item)
+          out[Canon::Patch.key_token(key)] = normalize_value(item, fmt)
         end
       when Array
-        value.map { |item| normalize_value(item) }
+        value.map { |item| normalize_value(item, fmt) }
       when Symbol, Date
         value.to_s
       when String
         value.dup
       else
-        value
+        toml_datetime?(value, fmt) ? value.to_s : value
       end
+    end
+
+    # True for a TOML date-time value in a TOML merge conflict (the
+    # native engine's conflict payload renders it as its canonical
+    # string spelling).
+    def toml_datetime?(value, fmt)
+      fmt == :toml && value.is_a?(Canon::Toml::Datetime)
     end
 
     # -- canonical equality -------------------------------------------------
@@ -749,7 +735,7 @@ module Canon
         [Elementwise.new(span_start, base_slice, ours_result, theirs_result)]
       else
         push_conflict(tokens, base_slice, ours_result, theirs_result,
-                      :sequence_overlap, conflicts)
+                      :sequence_overlap, conflicts, fmt)
         [Hunk.new(span_start, span_stop, ours_result)]
       end
     end
@@ -929,6 +915,8 @@ module Canon
     def render_merged(value, fmt)
       if fmt == :json
         Canon::Json::JCS.serialize(value)
+      elsif fmt == :toml
+        Canon::Patch.render(value, :toml)
       else
         Canon::Patch.render(value, :yaml)
       end
