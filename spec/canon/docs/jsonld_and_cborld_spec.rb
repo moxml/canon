@@ -111,6 +111,24 @@ RSpec.describe "jsonld-and-cborld document review" do
     expect(Canon::Jsonld.cbor_ld_available?).to be(false)
   end
 
+  it "cites the JSON-LD 1.2 draft tracking" do
+    %w[
+      JSON-LD\ 1.2 spec/fixtures/jsonld/draft12/
+      spec/fixtures/jsonld/draft12/manifest.json #770 #585 #720 #721
+      container_null graph_container_array #t0135 #t0200 #t0201 #t0202
+      #t0203 #tc039 #tc040 #tpr44
+    ].each do |token|
+      expect(doc).to include(token), "draft12 token #{token} not documented"
+    end
+    manifest_path = File.expand_path(
+      "../../fixtures/jsonld/draft12/manifest.json", __dir__
+    )
+    manifest = Canon::JsonParsing.parse(File.read(manifest_path))
+    expect(manifest.fetch("tests").length).to eq(8)
+    expect(manifest.fetch("tests").count { |entry| entry["ledger_family"] })
+      .to eq(5)
+  end
+
   it "exercises the documented canonicalization, limits and refusals" do
     input = '{"@context":{"ex":"http://example.org/"},"@id":' \
             '"http://example.org/a","ex:name":"Alice"}'

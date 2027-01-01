@@ -206,3 +206,33 @@ Idempotence: the canonical N-Quads form is invariant under blank node
 relabeling, JSON property reordering and compaction of the same
 dataset, and re-canonicalizing it with RDFC-1.0 reproduces it
 byte-for-byte.
+
+== 8. JSON-LD 1.2 draft tracking
+
+The W3C JSON-LD Working Group's 1.2 drafts (JSON-LD 1.2
+core/API/Framing targeted Q4 2027) remain backward compatible with
+1.1. canon tracks the open test-suite draft PRs on `w3c/json-ld-api`
+in a separate fixture subset alongside the 1.1 fixtures:
+`spec/fixtures/jsonld/draft12/` (manifest
+`spec/fixtures/jsonld/draft12/manifest.json`, provenance recorded in
+`spec/fixtures/jsonld/PROVENANCE.md`). The subset vendors 8 `toRdf`
+delta tests from December 2026 draft PRs:
+
+* 3 draft tests pass (`#tc039`, `#tc040` from PR #720,
+  embedded/isolated type-scoped contexts; `#tpr44` from PR #721,
+  protected-term redefinition across IRI spellings).
+* 5 draft deltas are ledgered as known divergences pending the 1.2
+  draft surface:
+** `container_null` (1 test, `#t0135` from PR #770): a term
+   definition with `"@container": null` is rejected by canon's context
+   validator instead of being treated as no container mapping.
+** `graph_container_array` (4 tests, `#t0200`, `#t0201`, `#t0202`,
+   `#t0203` from PR #585):
+   a `@graph` container holding plain-literal/IRI arrays is aggregated
+   into blank-node graph objects where the draft expects the values
+   dropped (empty N-Quads).
+
+The 1.1 `toRdf` suite subset remains unchanged and green (78/78); the
+conformance matrix carries the 1.2 draft row with its ledgered
+families and the gate fails on any finding outside the ledger or on
+a stale ledger entry.

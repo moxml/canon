@@ -1,0 +1,72 @@
+{
+  "description": "Curated subset of open W3C JSON-LD 1.2 draft toRdf delta tests (December 2026 PR branches; tracked in moxml/canon#529)",
+  "baseIri": "https://w3c.github.io/json-ld-api/tests/",
+  "upstream_repository": "https://github.com/w3c/json-ld-api",
+  "draft_date": "2026-12-31",
+  "tests": [
+    {
+      "id": "#t0135",
+      "name": "Term definition with @container: null",
+      "input": "toRdf/0135-in.jsonld",
+      "expect": "toRdf/0135-out.nq",
+      "source": "w3c/json-ld-api PR #770 (branch anatoly/750-container-null)",
+      "ledger_family": "container_null"
+    },
+    {
+      "id": "#t0200",
+      "name": "Expand @graph @container with plain literals",
+      "input": "toRdf/0200-in.jsonld",
+      "expect": "toRdf/0200-out.nq",
+      "source": "w3c/json-ld-api PR #585 (branch add-graph-container-array-tests)",
+      "ledger_family": "graph_container_array"
+    },
+    {
+      "id": "#t0201",
+      "name": "Expand @type:@id @graph @container with IRIs",
+      "input": "toRdf/0201-in.jsonld",
+      "expect": "toRdf/0201-out.nq",
+      "source": "w3c/json-ld-api PR #585 (branch add-graph-container-array-tests)",
+      "ledger_family": "graph_container_array"
+    },
+    {
+      "id": "#t0202",
+      "name": "Expand @graph @container with nullified @context with plain literals",
+      "input": "toRdf/0202-in.jsonld",
+      "expect": "toRdf/0202-out.nq",
+      "source": "w3c/json-ld-api PR #585 (branch add-graph-container-array-tests)",
+      "ledger_family": "graph_container_array"
+    },
+    {
+      "id": "#t0203",
+      "name": "Expand @type:@id @graph @container with nullified @context with IRIs",
+      "input": "toRdf/0203-in.jsonld",
+      "expect": "toRdf/0203-out.nq",
+      "source": "w3c/json-ld-api PR #585 (branch add-graph-container-array-tests)",
+      "ledger_family": "graph_container_array"
+    },
+    {
+      "id": "#tc039",
+      "name": "Type-scoped context defined in an embedded context",
+      "input": "toRdf/c039-in.jsonld",
+      "expect": "toRdf/c039-out.nq",
+      "option": { "specVersion": "json-ld-1.1" },
+      "source": "w3c/json-ld-api PR #720 (branch skydudie:test/embedded-and-isolated-type-scoped-contexts)"
+    },
+    {
+      "id": "#tc040",
+      "name": "Outer type-scoped context does not survive a property-scoped context null reset",
+      "input": "toRdf/c040-in.jsonld",
+      "expect": "toRdf/c040-out.nq",
+      "option": { "specVersion": "json-ld-1.1" },
+      "source": "w3c/json-ld-api PR #720 (branch skydudie:test/embedded-and-isolated-type-scoped-contexts)"
+    },
+    {
+      "id": "#tpr44",
+      "name": "Allows protected redefinition of equivalent terms across IRI spellings",
+      "input": "toRdf/pr44-in.jsonld",
+      "expect": "toRdf/pr44-out.nq",
+      "option": { "specVersion": "json-ld-1.1" },
+      "source": "w3c/json-ld-api PR #721 (branch skydudie:test/protected-term-redefinition-spellings)"
+    }
+  ]
+}

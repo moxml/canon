@@ -43,6 +43,7 @@ class ConformanceReport
     "W3C RDFC-1.0 test suite (rdf-canon)" => "rdfc_spec.rb",
     "toml-test corpus" => "toml_spec.rb",
     "W3C JSON-LD 1.1 toRdf suite subset" => "jsonld_spec.rb",
+    "W3C JSON-LD 1.2 draft toRdf delta subset" => "jsonld_spec.rb",
     "agent-payload canonicalization vectors" => "agent_payload_spec.rb",
     "multi-document streams (canon-rs identity vectors)" => "multidoc_spec.rb",
   }.freeze
@@ -89,6 +90,16 @@ class ConformanceReport
       "not a gemspec dependency (owner decision); a bundle without teptris " \
       "cannot exercise the TOML source lane — install the teptris gem to " \
       "run the corpus gate",
+    ["W3C JSON-LD 1.2 draft toRdf delta subset", "container_null"] =>
+      "draft delta: W3C PR #770 (`@container: null`) — canon's context " \
+      "validator still rejects null as a container mapping instead of " \
+      "treating it as no container mapping; ledgered until the JSON-LD 1.2 " \
+      "draft surface lands",
+    ["W3C JSON-LD 1.2 draft toRdf delta subset", "graph_container_array"] =>
+      "draft delta: W3C PR #585 (`@graph` container with plain-literal " \
+      "arrays) — canon aggregates the values into blank-node graph objects " \
+      "where the draft expects them dropped (empty N-Quads); ledgered until " \
+      "the JSON-LD 1.2 draft surface lands",
   }.freeze
 
   def initialize(report_path)
