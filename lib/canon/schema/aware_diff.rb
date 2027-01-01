@@ -227,8 +227,10 @@ module Canon
         fmt = resolve_format(format, obj1, obj2, ir)
         options = normalize_options(options, format: fmt,
                                              algorithm: algorithm)
-        expected = build_typed(obj1, fmt, ir)
-        received = build_typed(obj2, fmt, ir)
+        expected = build_typed(obj1, fmt, ir,
+                               yaml_schema: options[:yaml_schema])
+        received = build_typed(obj2, fmt, ir,
+                               yaml_schema: options[:yaml_schema])
         differences = []
         emit_validation_diffs(expected, received, fmt, differences, ir)
         engine = engine_for(fmt, options)
@@ -410,6 +412,9 @@ module Canon
         end
         normalization = opts.fetch(:unicode_normalization, :none)
         Canon::Comparison::MatchOptions::ValueRules.validate_unicode_normalization!(normalization)
+        yaml_schema = Canon::Schema::YAMLNative.validate_schema!(
+          opts.fetch(:yaml_schema, :core),
+        )
         match_by = opts[:match_by]
         spec = unless match_by.nil?
                  Canon::Comparison::MatchOptions::MatchBy.parse(format, match_by)
@@ -419,6 +424,7 @@ module Canon
           unicode_normalization: normalization.to_sym,
           semantic_types: opts[:semantic_types] == true,
           match_by_spec: spec,
+          yaml_schema: yaml_schema,
           format: format,
         )
       end
@@ -431,7 +437,7 @@ module Canon
         raise InvalidSchemaError, "unsupported diff algorithm: #{algorithm.inspect}"
       end
 
-      def build_typed(obj, format, ir)
+      def build_typed(obj, format, ir, yaml_schema: :core)
         if format == :xml
           unless xml_schema_ir?(ir)
             raise InvalidSchemaError,
@@ -444,6 +450,10 @@ module Canon
             raise InvalidSchemaError,
                   "XML schema dialect #{ir.dialect} cannot type #{format} documents"
           end
+          if (format == :yaml) && (obj.is_a?(String) || obj.is_a?(YAMLNative::Stream))
+            return YAMLNative.build_typed(obj, ir, schema: yaml_schema)
+          end
+
           TypedDocument.build(obj, ir, format: format)
         end
       end

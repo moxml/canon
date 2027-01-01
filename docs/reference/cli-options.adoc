@@ -159,6 +159,10 @@ DiffNode schema annotations are applied for XML, JSON, YAML and TOML
 |`--unicode-normalization FORM`
 |Unicode normalization override for schema-aware typed string values:
 `none`, `nfc`, `nfd`, `nfkc` or `nfkd`
+
+|`--yaml-schema SCHEMA`
+|YAML implicit scalar tag resolution schema for schema-aware YAML
+comparison: `core` (default), `json` or `failsafe`
 |===
 
 Output format details:

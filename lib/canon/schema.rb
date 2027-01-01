@@ -52,6 +52,7 @@ module Canon
     autoload :ValueComparator, "canon/schema/value_comparator"
     autoload :ValueSpace, "canon/schema/types"
     autoload :XMLSchema, "canon/schema/xml"
+    autoload :YAMLNative, "canon/schema/yaml_native"
     autoload :XMLTypedAttribute, "canon/schema/typed_xml"
     autoload :XMLTypedDocument, "canon/schema/typed_xml"
     autoload :XMLTypedNode, "canon/schema/typed_xml"
@@ -69,6 +70,10 @@ module Canon
     # Raised when a schema references a remote schema (network refs are
     # never fetched).
     class RemoteRefError < Error; end
+
+    # Raised when an instance document cannot be parsed in the native
+    # data model (unknown/cyclic YAML alias, invalid explicit tag, ...).
+    class InvalidInstanceError < Error; end
 
     # Loads a JSON Schema 2020-12 document (Hash or JSON String) into a
     # {Canon::Schema::IR}.

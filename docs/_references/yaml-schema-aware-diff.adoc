@@ -1,0 +1,113 @@
+= YAML schema-aware diff
+
+This document specifies schema-aware YAML comparison (moxml/canon#547):
+the native YAML data model (tags, anchors/aliases, merge keys and
+multi-document streams), the JSON Schema 2020-12 binding and the
+invariants shared with the schema-aware diff engine
+(link:schema-aware-diff[Schema-aware diff]). Reviewed by
+`spec/canon/docs/yaml_schema_aware_diff_spec.rb`.
+
+== 1. Position and invariant
+
+YAML schema-aware diff is the YAML path of the L3 schema-aware diff
+engine. It parses YAML through Psych's AST into
+`Canon::Schema::YAMLNative::YAMLValue` trees and builds the L2 typed
+instance graph (`Canon::Schema::TypedDocument` / `Canon::Schema::YAMLNative::TypedStream`)
+with native tag, anchor and document metadata. The wire canonical YAML
+form (`Canon.format_yaml`, `Canon.digest_yaml`,
+`Canon::Multidoc::Yaml.canonical_form`) is never rewritten by schema-aware
+comparison: canonical bytes and digests are identical before and after.
+
+== 2. Native YAML data model
+
+`Canon::Schema::YAMLNative.parse_stream` reads a YAML stream (Psych AST)
+into a `Canon::Schema::YAMLNative::Stream` and preserves:
+
+* scalar tags — resolved implicit tags per YAML 1.2 `:core` (default),
+  `:json` and `:failsafe` schemas, plus explicit standard tags (`!!str`,
+  `!!int`, `!!float`, `!!bool`, `!!null`, `!!timestamp`, `!!binary`) and
+  custom tags (`!Foo`, `!Bar`). `:core` includes Canon's canonical-YAML timestamp
+  extension so unquoted ISO dates keep resolving to `Date`/`DateTime`;
+  `:json` resolves only JSON forms; `:failsafe` resolves every implicit
+  scalar to a string;
+* anchors and aliases — anchors register per document, aliases resolve
+  to the anchored value; unknown aliases and cyclic aliases (`&a [*a]`)
+  raise `Canon::Schema::InvalidInstanceError` cleanly; alias expansion
+  is checked against the YAML node-count (`CANON_MAX_NODE_COUNT`) and
+  depth hazard bounds, and file size is checked with
+  `Canon::Limits.check_file_size!`;
+* merge keys — plain unquoted `<<` merges a mapping or sequence of
+  mappings; explicit keys win over merged keys and earlier merge sources
+  win over later ones;
+* multi-document streams — document boundaries follow
+  `Psych.parse_stream` (a comment-only stream has zero documents, a bare
+  `---` is one null document); `Canon::Schema::YAMLNative::Stream#document_count` and
+  `documents` expose the stream, with `Canon::Multidoc::MAX_DOCUMENTS` as
+  the document-count hazard bound;
+* mapping key order is unordered, sequence order is ordered; anchors are
+  presentation metadata (`YAMLValue#anchor`, `TypedNode#yaml_anchor`)
+  and are never compared unless an identity policy selects them (schema
+  identity field `$anchor` or `@anchor`).
+
+Malformed YAML raises `Psych::SyntaxError`; invalid explicit tag values
+and alias/merge violations raise `Canon::Schema::InvalidInstanceError`.
+
+== 3. JSON Schema 2020-12 binding
+
+`Canon::Schema::YAMLNative.build_typed` converts each document to its Ruby value tree and
+builds the schema-typed model with `Canon::Schema::TypedDocument`:
+mapping -> object, sequence -> array, scalar -> typed value. JSON Schema
+union/null handling, type validation, defaults and facet validation
+(`minLength`, `maxLength`, `pattern`, `enum`, `minimum`, `maximum`, ...)
+produce `TypedViolation` annotations surfaced as normative
+`:schema_validation` differences. Identity hints (`x-key`, `x-primary-key`,
+`x-identity`, `x-identities`, `x-unique`) and the manual `match_by`
+override align keyed arrays; `yaml_schema:` selects `:core`, `:json` or
+`:failsafe`.
+
+== 4. Diff semantics
+
+* Native YAML tag differences are reported as `:yaml_tag` differences
+  with schema annotations (`schema_change_kind: :yaml_tag`); `!!int` and
+  `!!float` resolve to the same numeric schema family, while `!!str`,
+  `!!timestamp`, custom tags and custom-tagged containers differ.
+* Mapping keys are unordered, sequences ordered; keyed arrays and
+  `uniqueItems` arrays reuse the schema-aware JSON engine.
+* Multi-document streams compare per document in stream order
+  (`/documents/<index>` paths for multi-document or mismatched stream
+  lengths); document-count differences (`:document_count`) and missing or
+  unexpected documents (`:missing_document`, `:unexpected_document`) are
+  reported, and validation violations are prefixed with the document
+  path. Single-document streams keep the single-document path shape.
+* Schema-invalid scalars fall back to lexical comparison and remain
+  flagged by `:schema_validation`.
+
+== 5. API and CLI
+
+[source,ruby]
+----
+result = Canon::Schema::AwareDiff.diff(yaml_a, yaml_b, schema: schema,
+                                       format: :yaml, yaml_schema: :core)
+result.differences.each { |diff| diff.schema_annotations }
+Canon::Comparison.equivalent?(yaml_a, yaml_b, schema: schema,
+                              format: :yaml, diff_algorithm: :semantic)
+----
+
+The CLI exposes `--yaml-schema core|json|failsafe` alongside `--schema`
+for YAML files, including multi-document streams.
+
+== 6. Fixtures and acceptance
+
+Fixtures live in `spec/fixtures/schema_aware/`:
+`yaml_scalars_a.yaml` / `yaml_scalars_b.yaml`,
+`yaml_scalars.schema.json`, `yaml_facets_a.yaml` / `yaml_facets_b.yaml`,
+`yaml_facets.schema.json`, `yaml_anchors_a.yaml` / `yaml_anchors_b.yaml`,
+`yaml_cyclic.yaml`, `yaml_unknown_alias.yaml`,
+`yaml_stream_a.yaml` / `yaml_stream_b.yaml` and
+`yaml_stream.schema.json`. Specs cover tag resolution across all three
+YAML schemas, explicit and custom tags, anchors/aliases/merge keys,
+multi-document alignment and document count, JSON Schema facet
+annotations, cyclic/unknown alias refusal, hazard bounds and unchanged
+canonical YAML bytes.
+
+Related: #543, #545, #546, #548, #550, umbrella #516.

@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "count": {"type": "integer"},
+    "label": {"type": "string"},
+    "issued": {"type": "string", "format": "date"},
+    "custom": {"type": "string"}
+  }
+}

@@ -129,6 +129,25 @@ RSpec.describe Canon::Commands::DiffCommand, "schema-aware mode" do
     expect(report["left"]["format"]).to eq("toml")
   end
 
+  it "compares multi-document YAML streams and selects the YAML schema" do
+    stdout, _stderr, status = invoke(
+      { schema: fixture("yaml_stream.schema.json"),
+        output_format: "json" },
+      fixture("yaml_stream_a.yaml"), fixture("yaml_stream_b.yaml")
+    )
+    expect(status).to eq(1)
+    report = Canon::JsonParsing.parse(stdout)
+    paths = report["differences"].map { |diff| diff["path"] }
+    expect(paths).to include("/documents/1/id")
+    core, _err, core_status = invoke(
+      { schema: fixture("order.schema.json"),
+        yaml_schema: "failsafe", color: false },
+      fixture("order_a.yaml"), fixture("order_b.yaml")
+    )
+    expect(core_status).to eq(1)
+    expect(core).to include("typed_value")
+  end
+
   it "accepts numeric tolerance and unicode normalization options" do
     left = File.join(Dir.mktmpdir, "left.json")
     right = File.join(Dir.mktmpdir, "right.json")

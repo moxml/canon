@@ -389,7 +389,7 @@ module Canon
       def schema_aware_compare(obj1, obj2, opts, algorithm:)
         schema_opts = {}
         %i[numeric_tolerance unicode_normalization semantic_types
-           match_by].each do |key|
+           match_by yaml_schema].each do |key|
           schema_opts[key] = opts[key] if opts.key?(key)
         end
         merge_schema_override_sources!(schema_opts, opts)
@@ -423,7 +423,7 @@ module Canon
           sources << profile if profile.is_a?(Hash)
         end
         keys = %i[numeric_tolerance unicode_normalization semantic_types
-                  match_by]
+                  match_by yaml_schema]
         sources.each do |source|
           keys.each do |key|
             next if schema_opts.key?(key)

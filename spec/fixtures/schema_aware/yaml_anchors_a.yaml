@@ -1,0 +1,7 @@
+base: &base
+  x: 1
+  y: 2
+merged:
+  <<: *base
+  y: 9
+alias_value: *base
