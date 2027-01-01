@@ -40,8 +40,17 @@ module Canon
       #   part, or nil when no semantic comparison applied
       attr_reader :semantic
 
+      # @return [Symbol] the part family (see {PartFamilies})
+      attr_reader :family
+
+      # @return [Array<PartDetail>] leaf-level structured differences
+      #   (relationships, content types, media, fonts, embedded parts)
+      attr_reader :details
+
+      # rubocop:disable-next Metrics/ParameterLists
       def initialize(path:, kind:, format:, content_type:, digest_a:,
-                     digest_b:, size_a:, size_b:, semantic: nil)
+                     digest_b:, size_a:, size_b:, semantic: nil,
+                     family: nil, details: [])
         @path = path
         @kind = kind
         @format = format
@@ -51,6 +60,9 @@ module Canon
         @size_a = size_a
         @size_b = size_b
         @semantic = semantic
+        @family = family ||
+          PartFamilies.family_for(path, @content_type)
+        @details = Array(details).freeze
       end
 
       # True when the part is equivalent. For a changed XML or (X)HTML
@@ -70,6 +82,22 @@ module Canon
       #   (empty when no semantic comparison ran)
       def differences
         @semantic ? @semantic.differences : []
+      end
+
+      # @return [Hash] plain hash representation
+      def to_h
+        {
+          path: @path,
+          kind: @kind,
+          format: @format,
+          content_type: @content_type,
+          family: @family,
+          digest_a: @digest_a,
+          digest_b: @digest_b,
+          size_a: @size_a,
+          size_b: @size_b,
+          details: @details.map(&:to_h),
+        }
       end
 
       # The value signature of a semantic comparison: equivalence
@@ -95,8 +123,10 @@ module Canon
         other.is_a?(PartDiff) && other.path == @path &&
           other.kind == @kind && other.format == @format &&
           other.content_type == @content_type &&
+          other.family == @family &&
           other.digest_a == @digest_a && other.digest_b == @digest_b &&
           other.size_a == @size_a && other.size_b == @size_b &&
+          other.details == @details &&
           self.class.semantic_signature(other.semantic) ==
             self.class.semantic_signature(@semantic)
       end
@@ -104,8 +134,8 @@ module Canon
 
       # @return [Integer] value hash
       def hash
-        [self.class, @path, @kind, @format, @content_type, @digest_a,
-         @digest_b, @size_a, @size_b,
+        [self.class, @path, @kind, @format, @content_type, @family,
+         @digest_a, @digest_b, @size_a, @size_b, @details,
          self.class.semantic_signature(@semantic)].hash
       end
     end
@@ -168,6 +198,30 @@ module Canon
         @changes.empty?
       end
 
+      # @return [Hash{Symbol => Array<PartDiff>}] changes grouped by
+      #   part family, in path byte order within each family
+      def by_family
+        @changes.group_by(&:family)
+      end
+
+      # @return [Hash{Symbol => Hash}] per-family change counts:
+      #   `{ added:, removed:, changed:, total: }`
+      def family_counts
+        PartFamilies::FAMILIES.to_h do |family|
+          entries = by_family.fetch(family, [])
+          counts = entries.group_by(&:kind).transform_values(&:length)
+          [
+            family,
+            {
+              added: counts.fetch(:added, 0),
+              removed: counts.fetch(:removed, 0),
+              changed: counts.fetch(:changed, 0),
+              total: entries.length,
+            },
+          ]
+        end
+      end
+
       # @param other [Object] another value
       # @return [Boolean] value equality
       def ==(other)
@@ -212,10 +266,10 @@ module Canon
         DiffResult.new(
           format_a: first.format,
           format_b: second.format,
-          added_parts: added_diffs(parts_a, parts_b),
-          removed_parts: removed_diffs(parts_a, parts_b),
+          added_parts: added_diffs(parts_a, parts_b, second, algorithm),
+          removed_parts: removed_diffs(parts_a, parts_b, first, algorithm),
           changed_parts: changed_diffs(first, second, parts_a, parts_b,
-                                       semantic),
+                                       semantic, algorithm),
         )
       end
 
@@ -224,45 +278,60 @@ module Canon
           .to_h { |part| [part.path, part] }
       end
 
-      def added_diffs(parts_a, parts_b)
+      def added_diffs(parts_a, parts_b, archive_b, algorithm)
         (parts_b.keys - parts_a.keys).sort_by(&:b).map do |path|
           part = parts_b[path]
           PartDiff.new(path: path, kind: :added, format: part.format,
                        content_type: part.content_type, digest_a: nil,
                        digest_b: part.digest, size_a: nil,
-                       size_b: part.size)
+                       size_b: part.size,
+                       details: part_details(nil, archive_b, nil, part,
+                                             :added, algorithm))
         end
       end
 
-      def removed_diffs(parts_a, parts_b)
+      def removed_diffs(parts_a, parts_b, archive_a, algorithm)
         (parts_a.keys - parts_b.keys).sort_by(&:b).map do |path|
           part = parts_a[path]
           PartDiff.new(path: path, kind: :removed, format: part.format,
                        content_type: part.content_type,
                        digest_a: part.digest, digest_b: nil,
-                       size_a: part.size, size_b: nil)
+                       size_a: part.size, size_b: nil,
+                       details: part_details(archive_a, nil, part, nil,
+                                             :removed, algorithm))
         end
       end
 
-      def changed_diffs(first, second, parts_a, parts_b, semantic)
+      def changed_diffs(first, second, parts_a, parts_b, semantic, algorithm)
         common = (parts_a.keys & parts_b.keys).sort_by(&:b)
         common.each_with_object([]) do |path, diffs|
           part_a = parts_a[path]
           part_b = parts_b[path]
           next if part_a.digest == part_b.digest
 
-          diffs << build_changed(first, second, part_a, part_b, semantic)
+          diffs << build_changed(first, second, part_a, part_b, semantic,
+                                 algorithm)
         end
       end
 
-      def build_changed(first, second, part_a, part_b, semantic)
+      def build_changed(first, second, part_a, part_b, semantic, algorithm)
         comparison = compare_part(first, second, part_a, part_b, semantic)
         PartDiff.new(path: part_a.path, kind: :changed,
                      format: part_a.format,
                      content_type: part_a.content_type || part_b.content_type,
                      digest_a: part_a.digest, digest_b: part_b.digest,
                      size_a: part_a.size, size_b: part_b.size,
-                     semantic: comparison)
+                     semantic: comparison,
+                     details: part_details(first, second, part_a, part_b,
+                                           :changed, algorithm))
+      end
+
+      def part_details(archive_a, archive_b, part_a, part_b, kind, algorithm)
+        PartDetails.details_for(
+          archive_a: archive_a, archive_b: archive_b,
+          part_a: part_a, part_b: part_b, kind: kind,
+          algorithm: algorithm
+        )
       end
 
       def compare_part(first, second, part_a, part_b, semantic)
