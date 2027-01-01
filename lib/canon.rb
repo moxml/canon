@@ -222,9 +222,10 @@ module Canon
   # HTML document (moxml/canon#442, moxml/canon#478). See Canon::Merge
   # for the semantics and the conflict shape.
   def self.merge(base, ours, theirs, format: nil, conflict_style: :report,
-                 native: :auto, identity_attribute: nil)
+                 native: :auto, identity_attribute: nil, **options)
     options = { format: format, conflict_style: conflict_style,
                 native: native, identity_attribute: identity_attribute }
+      .merge(options)
     Canon::Merge.merge(base, ours, theirs, **options)
   end
 

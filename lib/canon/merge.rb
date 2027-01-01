@@ -161,16 +161,31 @@ module Canon
       # @return [Symbol] the requested conflict style
       attr_reader :conflict_style
 
-      def initialize(merged:, conflicts:, format:, conflict_style: :report)
+      # @return [Canon::Schema::IR, nil] governing schema IR when the
+      #   merge was schema-aware (nil for schema-less merges)
+      attr_reader :schema
+
+      def initialize(merged:, conflicts:, format:, conflict_style: :report,
+                     schema: nil)
         @merged = merged
         @conflicts = conflicts
         @format = format
         @conflict_style = conflict_style
+        @schema = schema
       end
 
       # @return [Boolean] true when the merge had no conflicts
       def clean?
         @conflicts.empty?
+      end
+
+      # @return [Boolean] true when the merge is schema-aware and carries
+      #   schema conflict annotations
+      def schema_annotated?
+        !@schema.nil? || @conflicts.any? do |conflict|
+          !conflict[:schema_path].nil? ||
+            !conflict[:schema_change_kind].nil?
+        end
       end
 
       # The structured result hash, in the shape the native engine
@@ -199,6 +214,25 @@ module Canon
         when :markers then markers(marker_size: marker_size)
         when :json then Merge.report_json(self)
         end
+      end
+
+      # Schema annotations carried by a schema-aware conflict, shaped like
+      # the diff-v1 `schema` object.
+      def conflict_schema_annotation(conflict)
+        annotation = {}
+        annotation["schema_path"] = conflict[:schema_path] if
+          conflict.key?(:schema_path)
+        annotation["schema_type"] = conflict[:schema_type] if
+          conflict.key?(:schema_type)
+        annotation["schema_required"] = conflict[:schema_required] if
+          conflict.key?(:schema_required)
+        if conflict.key?(:schema_change_kind)
+          annotation["schema_change_kind"] =
+            conflict[:schema_change_kind].to_s
+        end
+        annotation["identity_key"] = conflict[:identity_key] if
+          conflict.key?(:identity_key)
+        annotation
       end
 
       # The conflict-marker rendering: the canonical merged document,
@@ -284,9 +318,23 @@ module Canon
     #   format default (`xml:id` for XML, `id` for HTML), `""` disables
     #   identity alignment
     # @return [Canon::Merge::Result]
+    # rubocop:disable Metrics/ParameterLists
     def merge(base, ours, theirs, format: nil, conflict_style: :report,
-              native: :auto, identity_attribute: nil)
+              native: :auto, identity_attribute: nil, schema: nil,
+              schema_dialect: nil, dialect: nil, numeric_tolerance: nil,
+              unicode_normalization: nil, yaml_schema: nil, match_by: nil,
+              conflict_classifier: nil)
       style = normalize_conflict_style(conflict_style)
+      if schema
+        return schema_merge(base, ours, theirs, schema: schema,
+                                                format: format,
+                                                dialect: schema_dialect || dialect,
+                                                conflict_style: style,
+                                                numeric_tolerance: numeric_tolerance,
+                                                unicode_normalization: unicode_normalization,
+                                                yaml_schema: yaml_schema, match_by: match_by,
+                                                conflict_classifier: conflict_classifier)
+      end
       fmt = resolve_format(format, base, ours, theirs)
       guard_inputs!(base, ours, theirs, fmt)
       outcome = merge_outcome(fmt, base, ours, theirs, native,
@@ -298,6 +346,39 @@ module Canon
         conflict_style: style,
       )
     end
+
+    # Routes a schema-aware merge (moxml/canon#550) through the L3
+    # schema-aware merge engine and returns a {Result} in the requested
+    # conflict style.
+    def schema_merge(base, ours, theirs, schema:, format:, dialect:,
+                     conflict_style:, numeric_tolerance:,
+                     unicode_normalization:, yaml_schema:, match_by:,
+                     conflict_classifier:)
+      options = {}
+      unless numeric_tolerance.nil?
+        options[:numeric_tolerance] = numeric_tolerance
+      end
+      unless unicode_normalization.nil?
+        options[:unicode_normalization] = unicode_normalization
+      end
+      options[:yaml_schema] = yaml_schema unless yaml_schema.nil?
+      options[:match_by] = match_by unless match_by.nil?
+      unless conflict_classifier.nil?
+        options[:conflict_classifier] = conflict_classifier
+      end
+      result = Canon::Schema::AwareMerge.merge(
+        base, ours, theirs,
+        schema: schema, format: format, dialect: dialect, **options
+      )
+      Result.new(
+        merged: result.merged,
+        conflicts: result.conflicts,
+        format: result.format,
+        conflict_style: conflict_style,
+        schema: result.schema,
+      )
+    end
+    # rubocop:enable Metrics/ParameterLists
 
     # Apply the parse-hardening input guards before either engine lane:
     # the native merge parses in Rust and would otherwise bypass the
@@ -862,16 +943,42 @@ module Canon
           "merged" => result.merged,
           "clean" => result.clean?,
           "conflicts" => result.conflicts.map do |conflict|
-            {
+            entry = {
               "path" => conflict[:path],
               "base" => conflict[:base],
               "ours" => conflict[:ours],
               "theirs" => conflict[:theirs],
               "reason" => conflict[:reason].to_s,
             }
+            entry["message"] = conflict[:message] if conflict[:message]
+            annotation = conflict_schema_annotation(conflict)
+            entry["schema"] = annotation unless annotation.empty?
+            if conflict[:classification]
+              entry["classification"] = conflict[:classification]
+            end
+            entry
           end,
         },
       )
+    end
+
+    # Schema annotations carried by a schema-aware conflict, shaped like
+    # the diff-v1 `schema` object.
+    def conflict_schema_annotation(conflict)
+      annotation = {}
+      annotation["schema_path"] = conflict[:schema_path] if
+        conflict.key?(:schema_path)
+      annotation["schema_type"] = conflict[:schema_type] if
+        conflict.key?(:schema_type)
+      annotation["schema_required"] = conflict[:schema_required] if
+        conflict.key?(:schema_required)
+      if conflict.key?(:schema_change_kind)
+        annotation["schema_change_kind"] =
+          conflict[:schema_change_kind].to_s
+      end
+      annotation["identity_key"] = conflict[:identity_key] if
+        conflict.key?(:identity_key)
+      annotation
     end
 
     # The conflict-marker rendering: the canonical merged document,
@@ -933,9 +1040,22 @@ module Canon
 
       if fmt == :json
         "#{Canon::Json::JCS.serialize(value)}\n"
+      elsif fmt == :toml
+        toml_marker_value(value)
       else
         strip_yaml_document_marker(Canon::Patch.render(value, :yaml))
       end
+    end
+
+    def toml_marker_value(value)
+      rendered = if value.is_a?(Hash)
+                   Canon::Toml.format(value)
+                 else
+                   Canon::Toml.value_text(value)
+                 end
+      rendered.end_with?("\n") ? rendered : "#{rendered}\n"
+    rescue Canon::Error
+      "#{value}\n"
     end
 
     # An XML/HTML conflict value is a String (attribute value, text or

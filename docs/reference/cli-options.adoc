@@ -427,8 +427,10 @@ canon tracked FILE [OPTIONS]
 
 === `merge` command
 
-Structurally merge two divergent edits of a common base document (JSON or
-YAML). See link:../features/merge/[Structural merge].
+Structurally merge two divergent edits of a common base document (JSON,
+YAML, XML or HTML; TOML with `--schema`). See
+link:../features/merge/[Structural merge] and
+link:../../_references/schema-aware-merge[Schema-aware merge].
 
 [source,bash]
 ----
@@ -449,7 +451,7 @@ canon merge --base BASE --ours OURS --theirs THEIRS [OPTIONS]
 |Their document (required)
 
 |`-f, --format FORMAT`
-|Format type: `json` or `yaml` (auto-detected by default)
+|Format type: `json`, `yaml`, `xml` or `html` (JSON/YAML/XML/HTML; TOML via `toml` with `--schema`; auto-detected by default)
 
 |`-o, --output FILE`
 |Write output to file (default: stdout)
@@ -462,6 +464,24 @@ canon merge --base BASE --ours OURS --theirs THEIRS [OPTIONS]
 
 |`--path PATH`
 |Repository pathname hint for format detection (git `%P`)
+
+|`--schema FILE`
+|Schema file for schema-aware merge (XSD, DTD, RELAX NG or JSON Schema 2020-12)
+
+|`--schema-dialect DIALECT`
+|Schema dialect override: `auto` (default), `xsd`, `dtd`, `relax_ng` or `json_schema`
+
+|`--numeric-tolerance VALUE`
+|Numeric tolerance for schema-aware typed values (number or `absolute=...,relative=...`)
+
+|`--unicode-normalization FORM`
+|Unicode normalization override: `none`, `nfc`, `nfd`, `nfkc` or `nfkd`
+
+|`--yaml-schema SCHEMA`
+|YAML scalar tag resolution schema: `core` (default), `json` or `failsafe`
+
+|`--match-by VALUE`
+|Identity key override (XML attribute or JSON/YAML/TOML field path)
 |===
 
 === `version` command

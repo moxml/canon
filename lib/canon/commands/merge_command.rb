@@ -18,6 +18,7 @@ module Canon
         ".json" => :json,
         ".yaml" => :yaml,
         ".yml" => :yaml,
+        ".toml" => :toml,
         ".xml" => :xml,
         ".html" => :html,
         ".htm" => :html,
@@ -33,7 +34,8 @@ module Canon
         theirs = read(require_option(:theirs))
         result = Canon::Merge.merge(
           base, ours, theirs,
-          format: detect_format, conflict_style: conflict_style
+          format: detect_format, conflict_style: conflict_style,
+          **schema_options
         )
         write(result.render(conflict_style, marker_size: marker_size))
         report_conflicts(result) unless result.clean? || conflict_style == :json
@@ -45,6 +47,30 @@ module Canon
       end
 
       private
+
+      def schema_options
+        return {} unless @options[:schema]
+
+        options = { schema: @options[:schema] }
+        if @options[:schema_dialect] &&
+            @options[:schema_dialect] != "auto"
+          options[:schema_dialect] = @options[:schema_dialect]
+        end
+        if @options[:numeric_tolerance]
+          options[:numeric_tolerance] =
+            Canon::Cli::ComparisonOptions.parse_numeric_tolerance(
+              @options[:numeric_tolerance],
+            )
+        end
+        if @options[:unicode_normalization]
+          options[:unicode_normalization] =
+            @options[:unicode_normalization].to_sym
+        end
+        options[:yaml_schema] = @options[:yaml_schema].to_sym if
+          @options[:yaml_schema]
+        options[:match_by] = @options[:match_by] if @options[:match_by]
+        options
+      end
 
       def require_option(name)
         value = @options[name]
@@ -84,7 +110,7 @@ module Canon
         end
         ext = File.extname(@options[:base].to_s).downcase
         error!("Cannot detect format from extension '#{ext}'. " \
-               "Please specify --format (json, yaml, xml or html)")
+               "Please specify --format (json, yaml, toml, xml or html)")
       end
 
       def write(text)
@@ -98,8 +124,34 @@ module Canon
       def report_conflicts(result)
         result.conflicts.each do |conflict|
           path = conflict[:path].empty? ? "(root)" : conflict[:path]
-          warn "Conflict at #{path} (#{conflict[:reason]})"
+          line = "Conflict at #{path} (#{conflict[:reason]})"
+          annotation = schema_conflict_details(conflict)
+          line = "#{line} [#{annotation}]" unless annotation.empty?
+          warn line
         end
+      end
+
+      def schema_conflict_details(conflict)
+        details = []
+        details << "schema_path=#{conflict[:schema_path]}" if
+          conflict[:schema_path]
+        details << "schema_type=#{conflict[:schema_type]}" if
+          conflict[:schema_type]
+        unless conflict[:schema_required].nil?
+          details << "schema_required=#{conflict[:schema_required]}"
+        end
+        details << "schema_change_kind=#{conflict[:schema_change_kind]}" if
+          conflict[:schema_change_kind]
+        details << "identity_key=#{conflict[:identity_key]}" if
+          conflict[:identity_key]
+        if conflict[:classification].is_a?(Hash)
+          conflict[:classification].each do |key, value|
+            details << "#{key}=#{value}"
+          end
+        elsif conflict[:classification]
+          details << "classification=#{conflict[:classification]}"
+        end
+        details.join(" ")
       end
     end
   end

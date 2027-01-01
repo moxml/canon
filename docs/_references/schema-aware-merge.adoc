@@ -1,0 +1,195 @@
+= Schema-aware merge
+
+This document specifies canon's schema-aware three-way merge
+(moxml/canon#550): the L3 merge engine over the schema-typed instance
+model, schema-driven ordering and identity, conflict classification with
+schema annotations, defaults/fixed/nil/required handling and the
+`canon merge --schema` CLI. Reviewed by
+`spec/canon/docs/schema_aware_merge_spec.rb`.
+
+== 1. Position and invariant
+
+Schema-aware merge is the merge sibling of link:schema-aware-diff[Schema-aware
+diff], consuming the same L2 typed instance model as `Canon::Schema::AwareDiff`
+(`Canon::Schema::TypedDocument` for JSON/YAML/TOML,
+`Canon::Schema::TypedXML`/`XMLTypedDocument` for XML) and the Schema IR
+(link:schema-ir[Schema IR and typed instance model]).
+`Canon::Schema::AwareMerge.merge` (also reachable as
+`Canon.merge(..., schema:)` and `Canon::Merge.merge(..., schema:)`) combines
+base, ours and theirs with schema declarations driving the match plan.
+
+Schema-less `Canon::Merge.merge` is unchanged: its conflict hashes keep the
+exact `{path:, base:, ours:, theirs:, reason:}` shape, its `:toml` refusal
+(`Unsupported merge format: toml`) remains, and its canonical output is
+byte-identical. Passing `schema:` routes the call through the schema-aware
+engine and returns a `Canon::Merge::Result` carrying `result.schema` (the
+governing schema IR) and `result.schema_annotated?`.
+
+== 2. Schema-driven match plan
+
+* *Ordering* — JSON objects, YAML mappings and TOML tables are unordered
+  maps; arrays are ordered. XML content models follow the Schema IR:
+  `xs:sequence` is ordered (reordered output is a schema `:order` conflict
+  when it violates the declared order), `xs:all` and RELAX NG interleave are
+  unordered (one-sided reorder applies cleanly and does not conflict).
+  Non-overlapping sequence edits compose; overlapping edits that cannot be
+  resolved element-wise report `:sequence_overlap`.
+* *Identity* — keyed arrays align by JSON Schema/TOML hints (`x-key`,
+  `x-primary-key`, `x-identity`, `x-identities`, `x-unique`), XSD
+  `xs:key`/`xs:unique` selectors and fields, `xs:ID`/`xml:id`, or the manual
+  `match_by` override (`@attr` for XML, field path for JSON/YAML/TOML).
+  Keyed items align across reorder, insertion and deletion; one-sided
+  reorders compose; differing reorders report `:sequence_overlap`; duplicate
+  keys report `:identity_violation`. Unkeyed items fall back to typed
+  three-way sequence merging by position.
+* *Alternatives* — XML `xs:choice` alternatives are compared per side;
+  both sides choosing different alternatives report `:choice_mismatch`,
+  while a one-sided alternative change composes cleanly. Substitution group
+  alternatives report `:substitution`; conflicting `xsi:type` changes report
+  `:type_change`.
+* *Typed values* — `Canon::Schema::ValueComparator` compares scalar values
+  in their declared value spaces: exact numeric `Rational` equality (`1.0`
+  equals `1.00`, and under `number` `1` equals `1.0`),
+  `numeric_tolerance`, Unicode normalization, timezone-aware temporal
+  instants versus local values (TOML offset/local date-times, dates and
+  times), booleans and strings. Typed scalar conflicts carry
+  `schema_change_kind: :typed_value`.
+
+== 3. Defaults, fixed, nil and required handling
+
+* *Defaults* — schema defaults materialize in the typed model, so an
+  absent property compares equal to the explicit default. Presence is
+  merged three ways; when all effective values agree the merged document
+  keeps a deterministic presence (an explicit one-sided default addition is
+  emitted; a one-sided deletion of an explicit default omits it).
+* *Fixed and const* — a value that differs from a schema `fixed`/`const`
+  declaration is a `:fixed_violation` conflict even when only one side
+  changed it.
+* *Required* — deleting a required property, attribute or element reports
+  a `:required` conflict with `schema_change_kind: :missing_required` and
+  `schema_required: true`; the best-effort document follows the merge
+  policy (ours wins at conflicts) and is re-validated against the schema.
+* *Nil and nillable* — JSON `null`, absent properties and explicit empty
+  values remain distinct. XML `xsi:nil` is merged as element state: a
+  one-sided nil change applies cleanly, while one side setting `xsi:nil` and
+  the other modifying content reports `:nil_mismatch`; `xsi:nil` on a
+  non-nillable declaration is reported by validation.
+* *Validation ingestion* — the merged document is rebuilt through the typed
+  model and validated against the schema; remaining violations become
+  conflicts (`:type_mismatch`, `:facet_violation`, `:order`,
+  `:nil_mismatch`, `:fixed_violation`, `:required`, `:unexpected_element`,
+  `:unexpected_attribute`).
+
+== 4. Conflict classification and annotations
+
+Schema-aware conflicts extend the schema-less conflict hash with optional
+annotation keys; the original keys stay in order:
+
+[source,ruby]
+----
+{
+  path: "/lines/no=1/qty",              # RFC 6901 pointer or XML path
+  base: 1, ours: 5, theirs: 7,
+  reason: :value,
+  message: "both sides changed the value differently",
+  schema_path: "/properties/lines/items/properties/qty",
+  schema_type: "xs:integer",
+  schema_required: false,
+  schema_change_kind: :typed_value,
+  identity_key: "no=1",
+  classification: { labels: ["amount"], severity: "high",
+                    explanation: "value" } # optional classifier hook
+}
+----
+
+* `reason` — merge-level conflict reason: `:value`, `:add_add`,
+  `:modify_delete`, `:sequence_overlap`, plus the schema-aware
+  `:required`, `:fixed_violation`, `:choice_mismatch`, `:substitution`,
+  `:type_change`, `:nil_mismatch`, `:order`, `:identity_violation`,
+  `:facet_violation`, `:type_mismatch`, `:unexpected_element` and
+  `:unexpected_attribute`.
+* `schema_path`, `schema_type`, `schema_required`, `schema_change_kind`,
+  `identity_key` — the same schema annotation vocabulary as
+  `Canon::Diff::DiffNode` (`schema_annotations`).
+* `classification` — supplied by the optional `conflict_classifier:` hook:
+  a `Proc` or `Method` receiving the conflict hash and returning a
+  labels/severity/explanation hash (the integration point for the #549
+  application policy layer, for example `Canon::Policy` classification
+  adapters). It is surfaced in the JSON conflict report and in text conflict
+  lines.
+
+Conflict styles integrate with the annotations:
+
+* `:report` — the canonical merged document (JCS JSON, canonical YAML,
+  canonical TOML, canonical XML); conflicts are listed on stderr with
+  `Conflict at <path> (<reason>) [schema_path=... schema_type=...
+  schema_required=... schema_change_kind=... identity_key=...]`.
+* `:markers` — the canonical merged document plus git conflict-marker blocks
+  (schema-aware `:toml` values render through the TOML emitter).
+* `:json` — `{ "merged", "clean", "conflicts" }` where each conflict carries
+  `path`, `base`, `ours`, `theirs`, `reason`, `message`, a `schema` object
+  (`schema_path`, `schema_type`, `schema_required`, `schema_change_kind`,
+  `identity_key`) and `classification` when present.
+
+== 5. API and CLI
+
+[source,ruby]
+----
+result = Canon::Schema::AwareMerge.merge(
+  base, ours, theirs,
+  schema: schema, format: :json,
+  numeric_tolerance: 0.01, unicode_normalization: :nfc,
+  yaml_schema: :core, match_by: "id",
+  dialect: :json_schema, # schema_dialect alias
+  conflict_classifier: ->(conflict) { { labels: ["amount"] } }
+)
+result = Canon.merge(base, ours, theirs, schema: schema, format: :yaml)
+result = Canon::Merge.merge(base, ours, theirs, schema: xsd, format: :xml)
+result.clean?
+result.conflicts
+result.render(:json)
+----
+
+The CLI adds schema-aware merge options to `canon merge`:
+
+[source,bash]
+----
+canon merge --base BASE --ours OURS --theirs THEIRS \
+  --schema schema.json --schema-dialect json_schema \
+  --numeric-tolerance 0.01 --unicode-normalization nfc \
+  --match-by id --conflict-style json
+----
+
+`--schema FILE` activates schema-aware merge for JSON, YAML, TOML and XML
+files; `--schema-dialect auto|xsd|dtd|relax_ng|json_schema`,
+`--numeric-tolerance`, `--unicode-normalization none|nfc|nfd|nfkc|nfkd`,
+`--yaml-schema core|json|failsafe` and `--match-by` pass the typed-merge
+overrides. TOML format is auto-detected from `.toml` (and accepted by
+`--format toml`) only when `--schema` is given; without a schema TOML keeps
+the schema-less refusal (`Unsupported merge format: toml`). Exit status
+follows the merge contract: `0` clean merge, `1` conflicts remain, `2`
+error.
+
+== 6. Fixtures and limits
+
+Fixtures live in `spec/fixtures/schema_merge/`:
+`order.schema.json` with `order_base.json` / `order_ours.json` /
+`order_theirs.json` / `order_theirs_conflict.json`,
+`order_base.yaml` / `order_ours.yaml` / `order_theirs.yaml`,
+`order_base.toml` / `order_ours.toml` / `order_theirs.toml`,
+`all_order.xsd` with `all_base.xml` / `all_ours.xml` / `all_theirs.xml`,
+`sequence_order.xsd`, `keyed.xsd` with `keyed_base.xml` /
+`keyed_ours.xml` / `keyed_theirs.xml`, and `choice.xsd` with
+`choice_base.xml` / `choice_ours.xml` / `choice_theirs.xml`. Specs live in
+`spec/canon/schema/aware_merge_spec.rb` and
+`spec/canon/commands/merge_command_schema_spec.rb`.
+
+Deliberate limits: schema-aware XML merge loses comments and processing
+instructions (the typed XML model carries elements, attributes and text);
+YAML multi-document streams are refused by schema-aware merge (single
+document only); mixed content interleaving is merged as whole text when both
+sides change it; the conflict classifier is a caller-supplied callable (core
+ships no domain rule engine); and TOML requires the optional teptris engine
+for text input (parsed Ruby trees work without it).
+
+Related: #543, #545, #549, #550, umbrella #516.
