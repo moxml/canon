@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "lib/canon/version"
+require_relative "lib/canon/native_packaging"
 
 Gem::Specification.new do |spec|
   spec.name = "canon"
@@ -24,6 +25,27 @@ comparison, testing, digital signatures, and human-readable output."
                           Gemfile])
     end
   end
+  prebuilt = ENV.fetch("CANON_NATIVE_PREBUILT", nil)
+  platform_tag = ENV.fetch("CANON_GEM_PLATFORM", nil)
+  if prebuilt && !prebuilt.empty?
+    relative = Canon::NativePackaging.validate_prebuilt!(prebuilt, root: __dir__)
+    spec.files = (spec.files | [relative]).sort
+    if platform_tag && !platform_tag.empty?
+      unless Canon::NativePackaging::SUPPORTED_PLATFORMS.include?(platform_tag)
+        raise "CANON_GEM_PLATFORM #{platform_tag.inspect} is not a supported " \
+              "precompiled platform (#{Canon::NativePackaging::SUPPORTED_PLATFORMS.join(', ')})"
+      end
+      spec.platform = Gem::Platform.new(platform_tag)
+    elsif !relative.empty?
+      spec.platform = Gem::Platform.new(
+        Canon::NativePackaging.local_platform
+      )
+    end
+  elsif platform_tag && !platform_tag.empty?
+    raise "CANON_GEM_PLATFORM requires CANON_NATIVE_PREBUILT to name the " \
+          "built native extension"
+  end
+
   spec.bindir = "exe"
   spec.executables = spec.files.grep(%r{\Aexe/}) { |f| File.basename(f) }
   spec.require_paths = ["lib"]

@@ -76,6 +76,70 @@ namespace :native do
     Rake::Task["native:build"].invoke unless ENV["CANON_NATIVE_SKIP_BUILD"] == "1"
     sh "bundle exec rspec spec/canon/native_spec.rb spec/canon/native_differential_spec.rb"
   end
+
+  desc "Print the precompiled platform tags the release matrix builds"
+  task :platforms do
+    require File.expand_path("lib/canon/native_packaging", __dir__)
+    puts Canon::NativePackaging::SUPPORTED_PLATFORMS
+  end
+
+  desc "Build and package a precompiled platform gem " \
+       "(CANON_NATIVE_PLATFORM overrides the detected platform)"
+  task :package do
+    require "fileutils"
+    require "rbconfig"
+    require File.expand_path("lib/canon/version", __dir__)
+    require File.expand_path("lib/canon/native_packaging", __dir__)
+
+    platform = ENV.fetch("CANON_NATIVE_PLATFORM", nil)
+    platform = Canon::NativePackaging.local_platform if
+      platform.nil? || platform.empty?
+    unless Canon::NativePackaging::SUPPORTED_PLATFORMS.include?(platform)
+      abort "native:package: unsupported CANON_NATIVE_PLATFORM " \
+            "#{platform.inspect} " \
+            "(expected #{Canon::NativePackaging::SUPPORTED_PLATFORMS.join(', ')})"
+    end
+
+    Rake::Task["native:build"].invoke unless ENV["CANON_NATIVE_SKIP_BUILD"] == "1"
+    relative = Canon::NativePackaging.prebuilt_relative_path(
+      RbConfig::CONFIG["DLEXT"]
+    )
+    unless File.file?(File.expand_path(relative, __dir__))
+      abort "native:package: missing #{relative}; run `rake native:build` first"
+    end
+
+    FileUtils.mkdir_p(File.join(__dir__, "pkg"))
+    output = Canon::NativePackaging.package_output_path(
+      version: Canon::VERSION, platform: platform, root: __dir__
+    )
+    env = {
+      "CANON_GEM_PLATFORM" => platform,
+      "CANON_NATIVE_PREBUILT" => relative,
+    }
+    Dir.chdir(__dir__) do
+      sh env, "gem", "build", "canon.gemspec", "--output", output
+    end
+    puts "native:package: #{output}"
+  end
+
+  desc "Verify a packaged platform gem loads the precompiled native extension"
+  task :verify, [:gem] do |_task, args|
+    require "rbconfig"
+    gem_path = args[:gem]
+    if gem_path.nil? || gem_path.empty?
+      candidates = Dir[File.join(__dir__, "pkg", "canon-*-*.gem")].sort
+      abort "native:verify: no packaged gem under pkg/; run `rake native:package`" if
+        candidates.empty?
+      gem_path = candidates.last
+    end
+    unless File.file?(gem_path)
+      abort "native:verify: gem not found: #{gem_path}"
+    end
+
+    sh RbConfig.ruby,
+       File.expand_path("scripts/verify_native_gem.rb", __dir__),
+       gem_path
+  end
 end
 
 task default: %i[spec rubocop]

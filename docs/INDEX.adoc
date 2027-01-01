@@ -125,6 +125,7 @@ Choose your interface:
 
 * link:reference/options-across-interfaces[Options Across Interfaces] - Same options in CLI, Ruby API, and RSpec
 * link:reference/environment-variables[Environment Variables] - Configure Canon via ENV variables
+* link:_references/native-build[Precompiled native extension artifacts] - Platform gems, release build matrix, verification and install path for the optional native extension
 * link:_references/parity-matrix[Cross-runtime API parity matrix] - Ruby, Rust, Python and TypeScript surfaces for every operation
 * link:_references/conformance-matrix[Conformance matrix] - Corpus and conformance-vector pass counts per format and engine
 * link:_references/field-board[Field board] - canon against the field on the same documents, with stated gaps
