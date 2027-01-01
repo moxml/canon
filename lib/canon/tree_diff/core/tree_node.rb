@@ -263,7 +263,7 @@ module Canon
         #
         # @return [Integer] 0-based same-label ordinal (0 for the root)
         def sibling_ordinal
-          return 0 unless parent && parent.children
+          return 0 unless parent&.children
 
           version = parent.children_version
           if defined?(@sibling_ordinal_version) &&
