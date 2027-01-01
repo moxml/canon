@@ -16,7 +16,7 @@ page states why.
 | Conditions | load average (1m/5m/15m): 133.71 143.27 146.59 — shared, heavily loaded host: absolute ops/s and same-row ratios reflect the load, re-run on a quiet host for reference numbers; benchmark-ips window 0.25 s (warm-up 0.05 s); streaming row document 50 MB (CANON_FIELD_STREAM_BYTES override; quiet-box default 1 GB) |
 | Ruby | 4.0.7
 | Engines | moxml 0.6.97, leptris 1.10.32.0, yeptris 0.6.127.0, teptris 0.3.42.1, psych 5.5.5
-| Tools | ruby: 4.0.7; nokogiri: 1.20.0; libxml2 (nokogiri): 2.13.9; xmllint: xmllint: using libxml version 20913; python: Python 3.10.5; lxml: 6.0.2; xmldiff: present; jcs: 0.3.0; canonicaljson: 2.0.0; cbor2: present; toml: 0.10.2
+| Tools | ruby: 4.0.7; nokogiri: 1.20.0; libxml2 (nokogiri): 2.13.9; xmllint: xmllint: using libxml version 20913; python: Python 3.10.5; lxml: 6.0.2; xmldiff: present; graphtage: not installed; suture: not installed; jcs: 0.3.0; canonicaljson: 2.0.0; cbor2: present; toml: 0.10.2
 |===
 
 Documents (same text through every lane; generated deterministically):
@@ -300,6 +300,30 @@ Semantic tree diff on changed pairs: canon's pure-Ruby matcher against the canon
 * 100 KB different: canon leads (38.2x)
 
 the semantic matcher is quadratic by design; the native fast path runs the canon-rs matcher when the extension is built and falls back to pure Ruby otherwise.
+
+== Competitor availability (moxml/canon#542)
+
+The board records every comparator and merge baseline that can be
+installed in the reference harness; unavailable tools are stated
+here so a missing row is explicit provenance, not an omission.
+
+* xmldiff (Python): present. Measured at the fixture and 100 KB.
+  At 1 MB the identical pair completes slowly; similar and different
+  1 MB pairs are omitted because xmldiff's edit matching is quadratic
+  and exceeds minutes per call (the same reason canon semantic is n/a
+  there). Reproduce a 1 MB row with `CANON_FIELD_RUN_TIME` and the
+  `xmldiff` Python script in `scripts/competitor_bench.rb`.
+* Suture (Rust semantic merge): not installed. When installed, its
+  version is recorded in the reference-run Tools row; no merge row is
+  reported while it is absent, and the compare/merge sections state
+  their canon-only status.
+* Graphtage (Python tree diff): not installed. When installed, its
+  version is recorded in the reference-run Tools row; no row is
+  reported while it is absent.
+
+No OSS structural three-way merge baseline (Suture or otherwise) is
+installable in the reference harness; merge rows therefore remain
+canon-only with the stated provenance.
 
 == Commands
 
