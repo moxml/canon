@@ -275,9 +275,10 @@ class ParityMatrixReport
       "* Review gates: `spec/canon/docs/parity_matrix_spec.rb` fails when this " \
       "page drifts from the manifest; `spec/canon/parity_matrix_spec.rb` asserts " \
       "the Ruby surface against every shipped entry.",
-      "* Sibling contract tests (each repository vendors the manifest under its " \
-      "test data): `moxml/canon-rs` `tests/parity_surface.rs`, `moxml/canon-py` " \
-      "`tests/test_parity_surface.py`, `moxml/canon-ts` `test/parity.test.mjs`.",
+      "* Sibling contract tests (each repository fetches the generated manifest " \
+      "into its test data): `moxml/canon-rs` `tests/parity_surface.rs`, " \
+      "`moxml/canon-py` `tests/test_parity_surface.py`, `moxml/canon-ts` " \
+      "`test/parity.test.mjs`.",
       "",
     ]
   end

@@ -3,6 +3,14 @@
 require_relative "../../scripts/parity_matrix_report"
 
 namespace :parity do
+  desc "Fetch the generated parity matrix from moxml/conformance (pinned ref)"
+  task :fetch do
+    script = File.expand_path("../../scripts/fetch-parity-matrix.sh", __dir__)
+    system("bash", script) || abort("parity:fetch failed: " \
+      "scripts/fetch-parity-matrix.sh could not fetch the generated " \
+      "parity matrix (moxml/conformance#3)")
+  end
+
   desc "Render docs/_references/parity-matrix.adoc from the manifest"
   task :report do
     puts "wrote #{ParityMatrixReport.write}"

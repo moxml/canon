@@ -10,7 +10,7 @@ published parity matrix: every operation canon sells, its status in
 each runtime, the public symbols that carry it, and the option
 vocabulary each runtime accepts.
 
-The machine-readable manifest is `docs/_references/parity-matrix.json`.
+The machine-readable manifest is `moxml/conformance registry/parity-matrix.json`.
 This page is generated from it by `scripts/parity_matrix_report.rb`
 (`rake parity:report`); each runtime's test suite carries a contract
 gate that asserts its shipped surface against the manifest
@@ -29,8 +29,8 @@ matrix was written against, and the contract test that pins it.
 |===
 | Runtime | Repository | Package | Version | Contract test
 
-| Ruby canon | moxml/canon | `canon` | 0.3.156 | `spec/canon/parity_matrix_spec.rb`
-| Rust canon-rs | moxml/canon-rs | `canon-rs` | 0.1.12 | `tests/parity_surface.rs`
+| Ruby canon | moxml/canon | `canon` | 0.3.157 | `spec/canon/parity_matrix_spec.rb`
+| Rust canon-rs | moxml/canon-rs | `canon-rs` | 0.1.13 | `tests/parity_surface.rs`
 | Python canon-py | moxml/canon-py | `moxml-canon` | 0.1.4 | `tests/test_parity_surface.py`
 | TypeScript canon-ts | moxml/canon-ts | `@moxml/canon` | 0.1.0 | `test/parity.test.mjs`
 |===
@@ -506,7 +506,7 @@ runtime's contract test:
 
 == Provenance
 
-* Manifest: `docs/_references/parity-matrix.json` (schema version 1).
-* Generator: `scripts/parity_matrix_report.rb` — regenerate the page with `rake parity:report`.
+* Manifest: `moxml/conformance registry/parity-matrix.json` (schema version 1).
+* Generator: `tools/generate_parity_matrix.py` — regenerate the page with `rake parity:report`.
 * Review gates: `spec/canon/docs/parity_matrix_spec.rb` fails when this page drifts from the manifest; `spec/canon/parity_matrix_spec.rb` asserts the Ruby surface against every shipped entry.
-* Sibling contract tests (each repository vendors the manifest under its test data): `moxml/canon-rs` `tests/parity_surface.rs`, `moxml/canon-py` `tests/test_parity_surface.py`, `moxml/canon-ts` `test/parity.test.mjs`.
+* Sibling contract tests (each repository fetches the generated manifest into its test data): `moxml/canon-rs` `tests/parity_surface.rs`, `moxml/canon-py` `tests/test_parity_surface.py`, `moxml/canon-ts` `test/parity.test.mjs`.

@@ -5,6 +5,11 @@ require "rspec/core/rake_task"
 
 RSpec::Core::RakeTask.new(:spec)
 
+# The parity contract specs read the generated parity matrix
+# (docs/_references/parity-matrix.json), fetched from moxml/conformance at
+# the pinned ref (moxml/conformance#3) before the spec run.
+task spec: "parity:fetch"
+
 require "rubocop"
 require "rubocop/rake_task"
 require "yaml"
