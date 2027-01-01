@@ -1,0 +1,50 @@
+name: conformance-report
+
+# Corpus report gate (moxml/conformance#2): runs the pinned moxml/conformance
+# corpus through the reference Ruby canon adapter against this checkout and
+# uploads the moxml-conformance-report/1 artifact. The corpus is fetched at
+# CONFORMANCE_REF; the adapter loads canon from this repository's Gemfile
+# (gemspec), so the report measures the working tree under test.
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  corpus-report:
+    name: Pinned conformance corpus report (Ruby canon)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+      - name: Install the optional TOML engine (teptris)
+        run: gem install teptris -v 0.3.43.0 --no-document
+      - name: Fetch the pinned conformance corpus
+        run: bash scripts/fetch-conformance-corpus.sh
+      - name: Run the corpus through the reference canon adapter
+        run: |
+          # teptris is the optional TOML engine; expose its lib to the
+          # bundled adapter so the TOML vectors run instead of skipping.
+          teptris_lib="$(ruby -e 'puts Gem::Specification.find_by_name("teptris").full_gem_path + "/lib"')"
+          export RUBYLIB="${teptris_lib}${RUBYLIB:+:$RUBYLIB}"
+          python3 vendor/conformance/tools/conformance_runner.py \
+            --corpus vendor/conformance run \
+            --adapter "bundle exec ruby vendor/conformance/tools/adapters/canon_ruby.rb" \
+            --corpus-commit "$GITHUB_SHA" \
+            --out conformance-report.json
+          python3 vendor/conformance/tools/verify_report.py conformance-report.json \
+            --corpus vendor/conformance
+      - name: Upload the conformance report
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-report
+          path: conformance-report.json
+          if-no-files-found: error
