@@ -3,7 +3,7 @@
 require "spec_helper"
 require "support/format_generator"
 
-# Canonical-form property invariants (TODO.sota/03, W1.5): idempotency
+# Canonical-form property invariants (W1.5): idempotency
 # (f(f(x)) == f(x)), determinism (same input + profile ⇒ same bytes),
 # and equivalence-respect (x ≡ y ⇒ f(x) == f(y)) — per format, over a
 # seeded generated corpus. A counterexample fails with the case id
@@ -106,7 +106,7 @@ RSpec.describe "canonical-form property invariants" do
   # parse-order attributes today. Sorting them (the C14N-consistent
   # choice) requires the comparison engine's attribute_order :ignore
   # behavior verified end-to-end on the DOM diff path first (the
-  # battery finding this suite produced; ledgered in TODO.sota/03).
+  # battery finding this suite produced; ledgered in W1.5).
   it "respects equivalence: shuffled XML attributes answer identical bytes" do
     skip "blocked on the W6.2 attribute-order semantics decision"
     cases.each do |c|

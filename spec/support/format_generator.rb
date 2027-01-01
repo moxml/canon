@@ -3,7 +3,7 @@
 require "yaml"
 
 # Seeded corpus generator for the canonical-form property suites
-# (TODO.sota/03, W1.5): taxonomy-class compositions per format,
+# (W1.5): taxonomy-class compositions per format,
 # deterministic per seed. CANON_PROP_SEEDS (comma list) and
 # CANON_PROP_CASES bound each leg — the nightly passes a random list.
 module FormatGenerator

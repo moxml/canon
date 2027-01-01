@@ -52,7 +52,7 @@ RSpec.describe "Fixture Files Integrity" do
           # Use Canon's own XML comparison ignoring formatting and
           # attribute ORDER — XML attribute order is not information
           # (XML InfoSet: attributes are unordered), and the canonical
-          # form sorts attributes (TODO.sota/03, the
+          # form sorts attributes (the
           # equivalence-respect property). Information = presence +
           # values, which stays strict.
           # rubocop:disable-next Layout/LineLength

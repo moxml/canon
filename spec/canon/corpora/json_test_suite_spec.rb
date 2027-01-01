@@ -2,8 +2,8 @@
 
 require "spec_helper"
 
-# Canon-level gate over the vendored JSONTestSuite (TODO.sota/06,
-# W2.1): y_* cases must accept, canonicalize to a fixed point, and
+# Canon-level gate over the vendored JSONTestSuite (W2.1):
+# y_* cases must accept, canonicalize to a fixed point, and
 # compare equivalent to the source; n_* cases must reject; i_* cases
 # may do either but never mis-compare. The JSON lane is engine-free
 # (stdlib parse + the strict yeptris surface), so there is no

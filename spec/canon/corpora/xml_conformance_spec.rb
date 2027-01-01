@@ -3,7 +3,7 @@
 require "spec_helper"
 require "yaml"
 
-# Canon-level gate over the vendored XML corpus (TODO.sota/06, W2.1):
+# Canon-level gate over the vendored XML corpus (W2.1):
 # libxml2's instance documents (top-level suite files, the C14N test
 # inputs, namespaces, XInclude, SVG) run parse → canonicalize →
 # reparse → compare. Engine internals and C14N byte expectations are

@@ -4,7 +4,7 @@ require "spec_helper"
 require "stringio"
 require "yaml"
 
-# Allocation budgets (TODO.sota/04, W3.3): every measured lane
+# Allocation budgets (W3.3): every measured lane
 # carries a hard GC.stat object-count ceiling. Object counting is
 # exact — the median delta over 15 runs is deterministic (min ==
 # median on a quiet machine), so a budget breach is a REAL

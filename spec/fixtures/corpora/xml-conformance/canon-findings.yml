@@ -1,4 +1,4 @@
-# Canon-level findings over the vendored XML corpus (TODO.sota/06).
+# Canon-level findings over the vendored XML corpus (W2.1).
 # The gate fails on a finding beyond this ledger and flags entries
 # that no longer reproduce. An id may carry a trailing engine
 # annotation - "case.xml (moxml|nokogiri)" - restricting the entry
