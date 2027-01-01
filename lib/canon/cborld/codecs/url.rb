@@ -9,7 +9,8 @@ module Canon
       module Url
         UUID_RE =
           /\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/
-        DATA_BASE64_RE = /\Adata:(.*);base64,(.*)\z/
+        DATA_URL_PREFIX = "data:"
+        DATA_URL_BASE64_MARKER = ";base64,"
         SCHEME_RE = /\A[A-Za-z][A-Za-z0-9+.-]*:/
         WHITESPACE_RE = /[[:space:][:cntrl:]]/
 
@@ -187,15 +188,29 @@ module Canon
 
         # @api private
         def encode_data_url(value)
-          if (match = DATA_BASE64_RE.match(value))
-            mediatype = match[1]
-            data = match[2]
+          mediatype, data = split_base64_data_url(value)
+          if data
             bytes = Base64Codec.decode(data)
             if bytes && Base64Codec.encode(bytes) == data
               return [4, mediatype, ByteString.new(bytes)]
             end
           end
           [4, value.delete_prefix("data:")]
+        end
+
+        # Splits a `data:<mediatype>;base64,<data>` URL on the last
+        # `;base64,` marker without a backtracking regular expression
+        # (the marker scan is linear in the input length).
+        #
+        # @api private
+        def split_base64_data_url(value)
+          return nil unless value.start_with?(DATA_URL_PREFIX)
+
+          marker = value.rindex(DATA_URL_BASE64_MARKER)
+          return nil if marker.nil? || marker < DATA_URL_PREFIX.length
+
+          [value[DATA_URL_PREFIX.length...marker],
+           value[(marker + DATA_URL_BASE64_MARKER.length)..]]
         end
 
         # @api private
