@@ -263,7 +263,7 @@ module Canon
         #
         # @return [Integer] 0-based same-label ordinal (0 for the root)
         def sibling_ordinal
-          return 0 unless parent
+          return 0 unless parent && parent.children
 
           version = parent.children_version
           if defined?(@sibling_ordinal_version) &&
@@ -290,7 +290,9 @@ module Canon
         def child_index_map
           @child_index_map ||= begin
             map = {}.compare_by_identity
-            children.each_with_index { |child, index| map[child] = index }
+            (children || []).each_with_index do |child, index|
+              map[child] = index
+            end
             map
           end
         end
@@ -303,7 +305,7 @@ module Canon
           @sibling_ordinal_map ||= begin
             counts = Hash.new(0)
             map = {}.compare_by_identity
-            children.each do |child|
+            (children || []).each do |child|
               label = child.label
               map[child] = counts[label]
               counts[label] += 1

@@ -33,7 +33,7 @@ jobs:
       - name: Build and install the local canon gem
         run: |
           gem build canon.gemspec
-          gem install --local canon-*.gem --no-document
+          gem install canon-*.gem --no-document
 
       - name: canon diff (equivalent fixtures, JSON report)
         uses: ./.github/actions/canon
