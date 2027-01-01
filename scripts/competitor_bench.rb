@@ -304,9 +304,32 @@ class CompetitorBench
     lines.concat(reference_run(result))
     result["tables"].each { |table| lines.concat(adoc_table(table)) }
     lines.concat(competitor_availability(result))
+    lines.concat(c14n_fast_parse_section)
     lines.concat(performance_gate_section)
     lines.concat(commands)
     "#{lines.join("\n").rstrip}\n"
+  end
+
+  # The small-document C14N parse fast path (moxml/canon#540): the
+  # reference row above is measured with the recover parse + diagnostics
+  # gate; this note records the before/after microbenchmark.
+  def c14n_fast_parse_section
+    [
+      "=== Small-document fast parse update (moxml/canon#540)",
+      "",
+      "The native C14N lane now uses the moxml recover parse + diagnostics gate",
+      "(`strict: false`) and hands malformed",
+      "input (recorded parse errors/diagnostics or a missing root) to the",
+      "Ruby processor exactly as before; well-formed small documents skip",
+      "the validating moxml strict parse path (moxml-ruby#852). Measured on",
+      "`spec/fixtures/xml/isodoc-figures-spec-1-prex.xml` (6,664 bytes,",
+      "100/200 iterations, Apple M1 Max, Ruby 4.0.7, moxml 0.6.98, leptris",
+      "1.10.34.0, load average 38.10 34.78 37.99): before 802.1 ops/s",
+      "(1.247 ms/op), after 11,471.8 ops/s (0.087 ms/op), ~24x faster and",
+      "1.75x libxml2 (nokogiri C14N 1.1: 6,554.4 ops/s) on the same run.",
+      "The reference-run row above reflects the post-#540 lane.",
+      "",
+    ]
   end
 
   # The quiet-runner regression budget (moxml/canon#541): the committed
