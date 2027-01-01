@@ -37,7 +37,10 @@ runtime dependencies, development/build dependencies and the Rust native
 extension crates. It lists each component's license identifiers and
 source URL (Ruby gems) or pinned version and license expression (Rust
 crates). Regenerate it after dependency changes with
-`notices --write`; CI fails if the file is out of date.
+`notices --write`; CI fails if the file is out of date. The notice
+header is deliberately version-neutral so a release version bump alone
+never invalidates the committed notices (the release version is
+recorded in the gem metadata and the SBOM).
 
 The native extension crates are pinned by
 `ext/canon_native/Cargo.lock`; their license expressions are recorded in
@@ -79,11 +82,16 @@ produce identical bytes. On each GitHub release the `supply-chain`
 workflow (`.github/workflows/supply-chain.yml`) runs
 `scripts/supply_chain.rb sbom`, uploads the `sbom-cyclonedx` artifact
 with `actions/upload-artifact@v4` and attaches `sbom.cdx.json` to the
-release with `gh release upload` (`release-asset` job).
+release with `gh release upload` (`release-asset` job). The attachment
+runs on version-tag pushes (`refs/tags/v*`) as well as `release`
+events: a GitHub release published by a workflow with the built-in
+token does not emit a new `release` event, so the tag push is the
+reliable trigger for releases created by the release workflow.
 
 == 5. Provenance, attestation and reproducibility
 
-On release and manual dispatch, the workflow's `provenance` job builds
+On release, version-tag push and manual dispatch, the workflow's
+`provenance` job builds
 the gem from the release tree (`gem build canon.gemspec`) and records
 GitHub OIDC-signed attestations:
 
