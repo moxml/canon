@@ -1,0 +1,194 @@
+= Data Integrity proof preimages and verification
+
+This document specifies canon's Data Integrity proof helpers
+(`Canon::DataIntegrity` in Ruby) for the W3C Verifiable Credential
+Data Integrity proof suites (moxml/canon#523; Rust core tracked in
+moxml/canon-rs#65).
+
+== 1. Scope
+
+A W3C Data Integrity proof signs the concatenation of two hashes:
+
+* `proofConfigHash` — the hash of the canonical proof configuration
+  (the proof options, cloned with the unsecured document's
+  `@context`, without `proofValue`);
+* `transformedDocumentHash` — the hash of the canonical unsecured
+  document (proof removed).
+
+`hashData = proofConfigHash || transformedDocumentHash`. The signature
+is over `hashData`; it is stored in `proof.proofValue` as a Multibase
+value.
+
+Supported cryptosuites:
+
+[cols="3,1,1,1,1,2",options="header"]
+|===
+| Cryptosuite | Canonicalization | Signature | Hash | proofValue | Multikey prefix
+
+| `eddsa-jcs-2022` | JCS (RFC 8785) | Ed25519 (RFC 8032) | SHA-256 | base58-btc (`z`) | `0xed01`
+| `eddsa-rdfc-2022` | RDFC-1.0 | Ed25519 | SHA-256 | base58-btc (`z`) | `0xed01`
+| `mldsa44-jcs-2024` | JCS | ML-DSA-44 (FIPS 204) | SHA-256 | base64url (`u`) | `0x9024`
+| `mldsa44-rdfc-2024` | RDFC-1.0 | ML-DSA-44 | SHA-256 | base64url (`u`) | `0x9024`
+| `mldsa65-jcs-2024` | JCS | ML-DSA-65 | SHA-384 | base64url (`u`) | `0x9124`
+| `mldsa65-rdfc-2024` | RDFC-1.0 | ML-DSA-65 | SHA-384 | base64url (`u`) | `0x9124`
+| `mldsa87-jcs-2024` | JCS | ML-DSA-87 | SHA-512 | base64url (`u`) | `0x9224`
+| `mldsa87-rdfc-2024` | RDFC-1.0 | ML-DSA-87 | SHA-512 | base64url (`u`) | `0x9224`
+| `slhdsa128-jcs-2024` | JCS | SLH-DSA-SHA2-128s (FIPS 205) | SHA-256 | base64url (`u`) | `0xa024`
+| `slhdsa128-rdfc-2024` | RDFC-1.0 | SLH-DSA-SHA2-128s | SHA-256 | base64url (`u`) | `0xa024`
+| `slhdsa192-jcs-2024` | JCS | SLH-DSA-SHA2-192s | SHA-384 | base64url (`u`) | `0xa424`
+| `slhdsa192-rdfc-2024` | RDFC-1.0 | SLH-DSA-SHA2-192s | SHA-384 | base64url (`u`) | `0xa424`
+| `slhdsa256-jcs-2024` | JCS | SLH-DSA-SHA2-256s | SHA-512 | base64url (`u`) | `0xa824`
+| `slhdsa256-rdfc-2024` | RDFC-1.0 | SLH-DSA-SHA2-256s | SHA-512 | base64url (`u`) | `0xa824`
+|===
+
+The EdDSA suites are W3C Data Integrity EdDSA Cryptosuites v1.0
+(Recommendation-track). The `mldsa44-*` and `slhdsa128-*` suites are
+W3C Quantum-Resistant Cryptosuites v1.0; the remaining parameter sets
+follow the editor's draft of that specification and select SHA-384
+(category 3) or SHA-512 (category 5) per its hash table. The
+post-quantum suites are experimental at the W3C; treat their
+identifiers as draft-pinned. Falcon and SQIsign suites are not
+implemented (their multicodec prefixes are not registered).
+
+== 2. Ruby entry points
+
+[source,ruby]
+----
+require "canon"
+
+Canon::DataIntegrity.supported_cryptosuites
+Canon::DataIntegrity.supported_cryptosuite?("eddsa-jcs-2022")
+
+Canon::DataIntegrity.proof_configuration(document, proof_options, contexts: {})
+Canon::DataIntegrity.transformed_document(document, cryptosuite: "eddsa-rdfc-2022", contexts: {})
+Canon::DataIntegrity.hash_data(document, proof_options, contexts: {})      # binary preimage
+Canon::DataIntegrity.hash_data_hex(document, proof_options, contexts: {})
+Canon::DataIntegrity.preimage(document, proof_options, contexts: {})       # alias of hash_data
+
+Canon::DataIntegrity.create_proof(document, proof_options, private_key: key, contexts: {})
+Canon::DataIntegrity.verify_proof(secured_document, public_key: nil, key_resolver: nil, contexts: {})
+
+Canon::DataIntegrity.public_key_from_multikey(multibase_or_did_key)
+Canon::DataIntegrity.valid_xsd_datetime?("2023-02-24T23:36:38Z")
+----
+
+`document` is the unsecured JSON/JSON-LD document as a parsed Hash
+(String or Symbol keys) or JSON text. `proof_options` is the proof
+object without `proofValue` (or with it, ignored for preimage
+methods). `create_proof` returns a new proof Hash including
+`proofValue`; for the JCS suites it carries the unsecured document's
+`@context` (the RDFC suites keep `@context` only in the proof
+configuration, not in the returned proof). The input documents are
+never mutated.
+
+`verify_proof` returns a `Canon::DataIntegrity::VerificationResult`:
+
+[cols="1,3",options="header"]
+|===
+| Method | Meaning
+| `verified?` | true when the signature verified and any suite-specific checks passed
+| `verified_document` | the unsecured document (proof removed) on success, `nil` on failure
+| `cryptosuite` | the suite identifier from the proof
+| `proof_configuration` | canonical proof configuration bytes (JCS text or canonical N-Quads)
+| `transformed_document` | canonical unsecured document bytes
+| `hash_data` | binary `proofConfigHash || transformedDocumentHash`
+| `proof_bytes` | decoded `proofValue` signature bytes
+| `reason` | `nil` on success; `:verification_failed` for a bad signature or tampered input; `:context_prefix_mismatch` for the `eddsa-jcs-2022` context rule
+|===
+
+== 3. Algorithms
+
+* *Proof configuration*: clones the proof options, removes
+  `proofValue`, requires `type = "DataIntegrityProof"` and a supported
+  `cryptosuite`, and validates `created` (when present) as an XML
+  Schema 1.1 dateTime. For `eddsa-rdfc-2022` and every 2024
+  post-quantum suite the configuration's `@context` is set to the
+  unsecured document's `@context`. For `eddsa-jcs-2022` the proof
+  options carry `@context`; `create_proof` copies it from the document.
+* *Transformation*: JCS suites canonicalize the unsecured document
+  with RFC 8785 JCS (`Canon::AgentPayload.jcs_preimage`). RDFC suites
+  expand the document with the JSON-LD 1.1 processor
+  (`Canon::Jsonld`) and canonicalize with RDFC-1.0
+  (`Canon::Rdfc::Canonicalizer`) using the suite's hash algorithm; the
+  suite's hash is also the RDFC hash parameter (so SHA-384/SHA-512
+  suites relabel blank nodes under that hash).
+* *Hashing*: `proofConfigHash || transformedDocumentHash` with
+  SHA-256, SHA-384 or SHA-512 per suite.
+* *proofValue*: EdDSA cryptosuites use base58-btc Multibase (`z`),
+  exactly like the did:key public keys. Post-quantum suites use
+  base64-url-nopad Multibase (`u`).
+* *Verification keys*: when `public_key:` is omitted, a `did:key:`
+  `verificationMethod` (optionally with a `#<multibase>` fragment) is
+  decoded: Multibase → multicodec public-key prefix (table above) →
+  raw public key. `key_resolver:` receives the verificationMethod URL
+  and returns an OpenSSL key, multibase string, or raw key bytes.
+* *EdDSA JCS context rule*: verifying an `eddsa-jcs-2022` proof whose
+  proof options carry `@context` requires the secured document's
+  `@context` to start with the proof options' `@context` values in the
+  same order, and sets the unsecured document's `@context` to the
+  proof options' value for transformation.
+
+== 4. JSON-LD contexts are offline
+
+RDFC suites need the JSON-LD context documents (`@context` URLs) to
+expand the document and proof configuration. Canon never fetches
+context URLs over the network: pass a static `contexts:` map (URL =>
+context document as a Hash or JSON text) or an explicit
+`resolver:`. Without them, JSON-LD processing raises
+`Canon::DataIntegrity::Error` with reason `:canonicalization_error`
+(cause `Canon::JsonLdRemoteContextError`).
+
+== 5. Pluggable cryptography
+
+The default backend is `Canon::DataIntegrity::Crypto`, built on the
+Ruby openssl gem and OpenSSL 3.5+ (Ed25519, ML-DSA-44/65/87,
+SLH-DSA-SHA2-128s/192s/256s). Pass `crypto:` with any object providing:
+
+[source,ruby]
+----
+sign(algorithm, data, private_key)              # -> signature bytes
+verify(algorithm, data, signature, public_key)  # -> Boolean
+----
+
+`algorithm` is one of `:ed25519`, `:mldsa44`, `:mldsa65`, `:mldsa87`,
+`:slhdsa128`, `:slhdsa192`, `:slhdsa256`. A custom backend receives
+the key object unchanged when the caller passed an `OpenSSL::PKey`, or
+raw key bytes resolved from Multibase/did:key.
+
+Keys accepted by the default backend:
+
+* `OpenSSL::PKey::PKey` objects (created with
+  `OpenSSL::PKey.generate_key("ML-DSA-44")`, `"SLH-DSA-SHA2-128s"`,
+  `"ED25519"`, ...); or
+* strings: Multibase private/public keys (multicodec prefix stripped
+  by length), raw key bytes, or raw seeds (Ed25519 32-byte seed,
+  ML-DSA 32-byte seed, SLH-DSA 64/96/128-byte secret key).
+
+== 6. Refusals
+
+Every structural refusal raises `Canon::DataIntegrity::Error` with a
+`reason` symbol: `:unsupported_cryptosuite`, `:unsupported_algorithm`,
+`:invalid_proof`, `:invalid_proof_configuration`, `:invalid_datetime`,
+`:invalid_proof_value`, `:invalid_multikey`, `:invalid_key`,
+`:missing_key`, `:malformed_json`, `:canonicalization_error`,
+`:crypto_error`. Tampered documents, proof options and signatures do
+not raise: `verify_proof` returns a result with `verified? == false`.
+
+== 7. Conformance vectors
+
+The spec suite drives vendored W3C vectors
+(`spec/fixtures/data_integrity/`; see `PROVENANCE.md` beside them):
+
+* `w3c/vc-di-eddsa` `TestVectors`: `eddsa-jcs-2022` and
+  `eddsa-rdfc-2022` signed/unsecured documents, proof configuration,
+  canonical document and proof configuration bytes, proof/document
+  hashes, combined hashData and signatures.
+* `w3c/vc-di-quantum-resistant` `testVectors`: signed documents for
+  `mldsa44-jcs-2024`, `mldsa44-rdfc-2024`, `mldsa65-jcs-2024`,
+  `mldsa65-rdfc-2024`, `slhdsa128-jcs-2024` and `slhdsa128-rdfc-2024`,
+  plus `commonAlgs` canonical proof configurations, transformations
+  and combined hashes.
+
+Related: moxml/canon-rs#65 (Rust core), moxml/canon#524 (A2A
+envelopes), moxml/canon#525 (COSE/SCITT/C2PA), moxml/canon#527
+(`canon verify` CLI), moxml/canon#516 umbrella.
