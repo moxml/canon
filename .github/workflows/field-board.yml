@@ -28,6 +28,12 @@ jobs:
           sudo apt-get install -y -qq libxml2-utils
           python3 -m pip install --quiet lxml xmldiff jcs canonicaljson
 
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the native extension (native lanes)
+        run: bundle exec rake native:build
+
       - name: Run the field board
         run: bundle exec rake performance:board
 

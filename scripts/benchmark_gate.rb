@@ -115,6 +115,17 @@ class BenchmarkGate
       "format_json" => { reps: 100, call: -> { Canon.format_json(JSON_DOC) } },
       "format_yaml" => { reps: 20, call: -> { Canon.format_yaml(YAML_DOC) } },
       "format_html" => { reps: 10, call: -> { Canon.format_html(HTML_DOC) } },
+      "c14n_small" => {
+        reps: 100,
+        call: -> { Canon::Xml::C14n.canonicalize(XML_DOC) },
+      },
+      "semantic_xml" => {
+        reps: 10,
+        call: lambda do
+          Canon::Comparison.equivalent?(XML_DOC, XML_VARIANT, format: :xml,
+                                                              diff_algorithm: :semantic)
+        end,
+      },
       "equiv_xml" => {
         reps: 10,
         call: lambda do
