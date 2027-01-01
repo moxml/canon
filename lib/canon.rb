@@ -14,6 +14,7 @@ module Canon
   autoload :Cbor, "canon/cbor"
   autoload :Cli, "canon/cli"
   autoload :ColorDetector, "canon/color_detector"
+  autoload :Cose, "canon/cose"
   autoload :DataIntegrity, "canon/data_integrity"
   autoload :DiffFormatter, "canon/diff_formatter"
   autoload :Digest, "canon/digest"
