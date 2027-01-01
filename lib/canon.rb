@@ -29,6 +29,7 @@ module Canon
   autoload :PackageError, "canon/package/errors"
   autoload :Patch, "canon/patch"
   autoload :Pdf, "canon/pdf"
+  autoload :Policy, "canon/policy"
   autoload :Profiles, "canon/profiles"
   autoload :Rdfc, "canon/rdfc"
   autoload :Redline, "canon/redline"
