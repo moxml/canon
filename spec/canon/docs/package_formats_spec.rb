@@ -198,6 +198,47 @@ RSpec.describe "package-formats document review" do
     expect(docx.accept(tracked.to_docx)).to eq(tracked.accept)
   end
 
+  it "cites DOCX tracked-change input tokens" do
+    %w[
+      moxml/canon#534 Canon::Package::Docx.tracked_entries
+      Canon::Package.docx_tracked_entries
+      Canon::Package::Docx.tracked_change_summary
+      Canon::Package::Docx::TrackedChange
+      TrackedChange revision_id paragraph_index paragraph_mark
+      moves_from moves_to paragraph_marks w:moveFrom w:moveTo
+      :insert :delete :move_from :move_to :run :paragraph_mark
+      insert? delete? move_from? move_to? moved?
+      Canon::Commands::TrackedCommand canon\ tracked
+      docx_tracked_input_spec.rb tracked_command_spec.rb
+    ].each do |token|
+      expect(doc).to include(token), "tracked token #{token} not documented"
+    end
+  end
+
+  it "exercises the DOCX tracked-change input laws the doc states" do
+    tracked = Canon::Package::Docx.tracked_changes(
+      DocxFixtures.before_docx, DocxFixtures.after_docx,
+      author: "A. Reviewer", date: "2027-01-15T00:00:00Z"
+    )
+    entries = Canon::Package.docx_tracked_entries(tracked.to_docx)
+    expect(entries.length).to eq(7)
+    expect(entries.first.path)
+      .to eq("/w:document/w:body/w:p[3]/w:ins[1]")
+    expect(entries.first).to be_insert
+    expect(entries.first.text)
+      .to eq(" and in accordance with the agreed schedule")
+    expect(entries.map(&:kind)).to include(:insert, :delete)
+    expect(entries.select(&:paragraph_mark?).length).to eq(2)
+    expect(Canon::Package::Docx.tracked_change_summary(entries)).to eq(
+      total: 7,
+      insertions: 4,
+      deletions: 3,
+      moves_from: 0,
+      moves_to: 0,
+      paragraph_marks: 2,
+    )
+  end
+
   it "exercises the error and limit laws the doc states" do
     unsafe = ZipBuilder.build(
       PackageFixtures.ooxml_entries + [{ name: "../evil.xml", data: "<x/>" }],

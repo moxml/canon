@@ -297,6 +297,24 @@ returned narrative
 or printed (repeatable)
 |===
 
+=== `tracked` command
+
+List Office tracked changes (`w:ins`, `w:del`, `w:moveFrom`, `w:moveTo`) in
+a DOCX file, including paragraph-mark revisions.
+
+[source,bash]
+----
+canon tracked FILE [OPTIONS]
+----
+
+[cols="2,3"]
+|===
+|Option |Description
+
+|`--json`
+|Emit the structured report `{ "path", "entries", "summary" }`
+|===
+
 === `merge` command
 
 Structurally merge two divergent edits of a common base document (JSON or

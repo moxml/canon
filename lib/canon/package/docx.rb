@@ -38,6 +38,194 @@ module Canon
         end
       end
 
+      # One tracked revision read from a WordprocessingML document:
+      # an inserted/deleted/moved run or a paragraph-mark revision.
+      class TrackedChange
+        KINDS = %i[insert delete move_from move_to].freeze
+        SCOPES = %i[run paragraph_mark].freeze
+
+        attr_reader :path, :kind, :text, :author, :date, :revision_id,
+                    :paragraph_index, :scope, :name
+
+        # rubocop:disable-next Metrics/ParameterLists
+        def initialize(path:, kind:, text: nil, author: nil, date: nil,
+                       revision_id: nil, paragraph_index: nil,
+                       scope: :run, name: nil)
+          unless KINDS.include?(kind)
+            raise ArgumentError, "Unknown tracked change kind: #{kind.inspect}"
+          end
+          unless SCOPES.include?(scope)
+            raise ArgumentError,
+                  "Unknown tracked change scope: #{scope.inspect}"
+          end
+
+          @path = path.to_s
+          @kind = kind
+          @text = text
+          @author = author
+          @date = date
+          @revision_id = revision_id
+          @paragraph_index = paragraph_index
+          @scope = scope
+          @name = name
+          freeze
+        end
+
+        def insert?
+          @kind == :insert
+        end
+
+        def delete?
+          @kind == :delete
+        end
+
+        def move_from?
+          @kind == :move_from
+        end
+
+        def move_to?
+          @kind == :move_to
+        end
+
+        def moved?
+          move_from? || move_to?
+        end
+
+        def paragraph_mark?
+          @scope == :paragraph_mark
+        end
+
+        def to_h
+          {
+            path: @path,
+            kind: @kind,
+            text: @text,
+            author: @author,
+            date: @date,
+            revision_id: @revision_id,
+            paragraph_index: @paragraph_index,
+            scope: @scope,
+            name: @name,
+          }
+        end
+
+        def ==(other)
+          other.is_a?(TrackedChange) && other.to_h == to_h
+        end
+        alias eql? ==
+
+        def hash
+          [self.class, @path, @kind, @text, @author, @date, @revision_id,
+           @paragraph_index, @scope, @name].hash
+        end
+      end
+
+      # Parses `w:ins` / `w:del` / `w:moveFrom` / `w:moveTo` revision
+      # elements from a WordprocessingML document part into ordered
+      # {TrackedChange} entries with stable paths.
+      module TrackedParser
+        REVISIONS = {
+          "ins" => :insert,
+          "del" => :delete,
+          "moveFrom" => :move_from,
+          "moveTo" => :move_to,
+        }.freeze
+        DELETED_KINDS = %i[delete move_from].freeze
+        BASE_PATH = "/w:document/w:body/w:p[%d]"
+
+        module_function
+
+        def parse(xml)
+          body = Nodes.root_document_body(xml)
+          entries = []
+          Nodes.children(body, "p").each_with_index do |paragraph, index|
+            collect_paragraph(paragraph, index + 1, entries)
+          end
+          entries
+        end
+
+        def collect_paragraph(paragraph, index, entries)
+          counts = Hash.new(0)
+          mark_revisions(paragraph, index, entries, counts)
+          collect_children(paragraph, index, entries, counts)
+        end
+
+        def mark_revisions(paragraph, index, entries, counts)
+          props = Nodes.first_child(paragraph, "pPr")
+          run_props = Nodes.first_child(props, "rPr")
+          base = format(BASE_PATH, index)
+          Nodes.children(run_props).each do |child|
+            next unless namespace?(child)
+
+            name = Canon::XmlParsing.name(child)
+            kind = REVISIONS[name]
+            next unless kind
+
+            occurrence = next_count(counts, "mark/#{name}")
+            path = format("%<base>s/w:pPr/w:rPr/w:%<name>s[%<occ>d]",
+                          base: base, name: name, occ: occurrence)
+            entries << build_entry(child, kind, index, :paragraph_mark,
+                                   path, false)
+          end
+        end
+
+        def collect_children(node, index, entries, counts)
+          base = format(BASE_PATH, index)
+          Nodes.children(node).each do |child|
+            next unless namespace?(child)
+
+            name = Canon::XmlParsing.name(child)
+            next if name == "pPr"
+
+            kind = REVISIONS[name]
+            if kind
+              occurrence = next_count(counts, "run/#{name}")
+              path = format("%<base>s/w:%<name>s[%<occ>d]",
+                            base: base, name: name, occ: occurrence)
+              include_deleted = DELETED_KINDS.include?(kind)
+              entries << build_entry(child, kind, index, :run, path,
+                                     include_deleted)
+            else
+              collect_children(child, index, entries, counts)
+            end
+          end
+        end
+
+        def namespace?(node)
+          Canon::XmlParsing.namespace_uri(node).to_s == W_NS
+        end
+
+        def next_count(counts, key)
+          counts[key] += 1
+        end
+
+        def build_entry(element, kind, paragraph_index, scope, path,
+                        include_deleted)
+          text = if scope == :run
+                   Nodes.extract_text(element,
+                                      include_deleted: include_deleted)
+                 end
+          TrackedChange.new(
+            path: path,
+            kind: kind,
+            text: text,
+            author: Nodes.attr(element, "author"),
+            date: Nodes.attr(element, "date"),
+            revision_id: parse_revision_id(Nodes.attr(element, "id")),
+            paragraph_index: paragraph_index,
+            scope: scope,
+            name: Nodes.attr(element, "name"),
+          )
+        end
+
+        def parse_revision_id(value)
+          return nil if value.nil?
+          return value.to_i if value.match?(/\A\d+\z/)
+
+          value
+        end
+      end
+
       # Shared WordprocessingML XML helpers over Canon's parsed tree.
       module Nodes
         module_function
@@ -556,6 +744,28 @@ module Canon
                 document_xml(input, **limits)
               end
         Document.parse(xml).paragraphs
+      end
+
+      # Reads the tracked changes (`w:ins`, `w:del`, `w:moveFrom`,
+      # `w:moveTo`) from a DOCX package as ordered {TrackedChange}
+      # entries with stable paths.
+      def tracked_entries(input, **limits)
+        TrackedParser.parse(document_xml(input, **limits))
+      end
+
+      # Deterministic counts over a list of {TrackedChange} entries.
+      def tracked_change_summary(entries)
+        list = Array(entries)
+        counts = Hash.new(0)
+        list.each { |entry| counts[entry.kind] += 1 }
+        {
+          total: list.length,
+          insertions: counts[:insert],
+          deletions: counts[:delete],
+          moves_from: counts[:move_from],
+          moves_to: counts[:move_to],
+          paragraph_marks: list.count(&:paragraph_mark?),
+        }
       end
 
       # Wraps body content in a WordprocessingML document part with the

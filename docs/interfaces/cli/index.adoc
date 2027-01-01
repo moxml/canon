@@ -35,6 +35,7 @@ shell. It provides these commands:
 * `canon patch` - Emit the standard patch between two JSON, YAML or XML files
 * `canon apply` - Apply a patch document and print the canonical result
 * `canon digest` - Compute the canonical digest of a file or a directory tree
+* `canon tracked` - List tracked changes (`w:ins`/`w:del`/`w:moveFrom`/`w:moveTo`) in a DOCX file
 * `canon merge` - Structurally merge BASE, OURS and THEIRS (JSON or YAML)
 * `canon version` - Print the Canon and engine versions (`canon --version`,
   `canon -V`)
@@ -969,6 +970,48 @@ $ canon digest document.json --algorithm sha512
 $ canon digest --tree fixtures/
 $ canon digest --tree fixtures/ --ignore "*.tmp" --json
 $ canon digest document.xml --check <expected-digest>
+----
+
+== Tracked changes command
+
+The `tracked` command reads Office tracked changes from a DOCX package and
+lists every `w:ins`, `w:del`, `w:moveFrom` and `w:moveTo` revision in
+document order, including paragraph-mark revisions. Entries carry stable
+structural paths (`/w:document/w:body/w:p[N]/w:<element>[M]` for runs and
+`/w:document/w:body/w:p[N]/w:pPr/w:rPr/w:<element>[M]` for paragraph
+marks), the revision kind (`insert`, `delete`, `move_from`, `move_to`),
+text, author, date, revision id, paragraph index and scope (`run` or
+`paragraph_mark`).
+
+=== Syntax
+
+[source,bash]
+----
+canon tracked FILE [OPTIONS]
+----
+
+=== Options
+
+[cols="2,3"]
+|===
+|Option |Description
+
+|`--json`
+|Emit the structured report `{ "path", "entries", "summary" }`; `summary`
+counts `total`, `insertions`, `deletions`, `moves_from`, `moves_to` and
+`paragraph_marks`
+|===
+
+Text output prints one tab-separated line per entry: kind, author, date,
+path, text. Exit status is `0` on success and `2` for missing, malformed or
+non-DOCX input.
+
+=== Examples
+
+[source,bash]
+----
+$ canon tracked contract.docx
+$ canon tracked contract.docx --json
 ----
 
 == Merge command
