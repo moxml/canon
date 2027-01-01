@@ -165,18 +165,18 @@ class CompetitorBench
                "gap is stated here per W3.2.",
     compare: "Identical, similar (1 in 500 values changed) and different " \
              "(1 in 20 values changed) pairs. canon DOM is the default " \
-             "positional comparator, canon semantic the signature-based " \
-             "tree diff (experimental). canon semantic and xmldiff are " \
-             "quadratic by design: measured at the fixture and 100 KB, " \
-             "omitted at 1 MB (the semantic lane's similarity-group scan " \
-             "runs in seconds there; xmldiff exceeds minutes); the DOM " \
-             "comparator is the large-document lane.",
+             "positional comparator; canon semantic uses the near-linear " \
+             "signature matcher (prefix-probe matching for large groups, " \
+             "moxml/canon#512) and is measured through 1 MB. xmldiff's " \
+             "edit matching remains quadratic and is omitted at 1 MB; " \
+             "the DOM comparator is the product large-document lane.",
     semantic_native: "Semantic tree diff on changed pairs: canon's " \
-                     "pure-Ruby matcher against the canon-rs native " \
-                     "matcher fast path (moxml/canon#482), with xmldiff as " \
-                     "the Python field baseline. The native lane requires " \
-                     "the magnus extension (`rake native:build`); when the " \
-                     "extension is not built the lane is n/a in this run.",
+                     "near-linear pure-Ruby matcher (moxml/canon#512) " \
+                     "against the canon-rs native matcher fast path " \
+                     "(moxml/canon#482), with xmldiff as the Python field " \
+                     "baseline. The native lane requires the magnus " \
+                     "extension (`rake native:build`); when the extension " \
+                     "is not built the lane is n/a in this run.",
   }.freeze
 
   # Stated when canon trails on a row, or when a row is canon-only (W3.2:
@@ -225,12 +225,12 @@ class CompetitorBench
                "is installed in this harness.",
     compare: "identical pairs short-circuit in every engine (the gap is " \
              "parse overhead); on changed pairs the DOM comparator is O(n) " \
-             "and the semantic tree diff and xmldiff are quadratic " \
-             "signature/edit matching (experimental lane — the DOM " \
-             "comparator is the product lane).",
-    semantic_native: "the semantic matcher is quadratic by design; the " \
-                     "native fast path runs the canon-rs matcher when the " \
-                     "extension is built and falls back to pure Ruby " \
+             "and canon semantic uses near-linear signature matching " \
+             "(moxml/canon#512; measured at 1 MB), while xmldiff's edit " \
+             "matching is quadratic and omitted at 1 MB.",
+    semantic_native: "the semantic matcher is near-linear (moxml/canon#512); " \
+                     "the native fast path runs the canon-rs matcher when " \
+                     "the extension is built and falls back to pure Ruby " \
                      "otherwise.",
   }.freeze
 
@@ -321,11 +321,11 @@ class CompetitorBench
       "here so a missing row is explicit provenance, not an omission.",
       "",
       "* xmldiff (Python): #{xmldiff}. Measured at the fixture and 100 KB.",
-      "  At 1 MB the identical pair completes slowly; similar and different",
-      "  1 MB pairs are omitted because xmldiff's edit matching is quadratic",
-      "  and exceeds minutes per call (the same reason canon semantic is n/a",
-      "  there). Reproduce a 1 MB row with `CANON_FIELD_RUN_TIME` and the",
-      "  `xmldiff` Python script in `scripts/competitor_bench.rb`.",
+      "  At 1 MB canon semantic is measured (near-linear signature matching,",
+      "  moxml/canon#512) while xmldiff's edit matching is quadratic and runs",
+      "  in minutes, so the 1 MB xmldiff cells are omitted. Reproduce a 1 MB",
+      "  xmldiff row with `CANON_FIELD_RUN_TIME` and the xmldiff Python",
+      "  script in `scripts/competitor_bench.rb`.",
       "* Suture (Rust semantic merge): #{suture}. When installed, its",
       "  version is recorded in the reference-run Tools row; no merge row is",
       "  reported while it is absent, and the compare/merge sections state",
@@ -500,10 +500,10 @@ class CompetitorBench
       right = File.read(doc[:right])
       row = { "doc" => doc[:name] }
       row["canon DOM"] = ruby_ips { Canon::Comparison.equivalent?(left, right) }
+      row["canon semantic"] = ruby_ips do
+        Canon::Comparison.equivalent?(left, right, diff_algorithm: :semantic)
+      end
       unless doc[:quadratic]
-        row["canon semantic"] = ruby_ips do
-          Canon::Comparison.equivalent?(left, right, diff_algorithm: :semantic)
-        end
         row["xmldiff (Python)"] = python_ips(xmldiff_script, doc[:left], doc[:right])
       end
       row
