@@ -21,7 +21,9 @@ as opaque textual hunks.
 All four formats are supported: JSON, YAML, XML and HTML (`html`, `html4`,
 `html5`; XHTML input keeps the XHTML lane). Formats without a structural
 merge (for example `:toml` or `:string`) raise `Canon::Error` with
-`Unsupported merge format`.
+`Unsupported merge format`. Passing `schema:` enables schema-aware merging
+for JSON, YAML, TOML and XML (see link:../_references/schema-aware-merge/
+[Schema-aware merge], moxml/canon#550).
 
 == Ruby API
 
@@ -59,6 +61,24 @@ falls back to the pure-Ruby lane, so a future canon-rs release that adds
 XML/HTML accelerates the same path automatically. An explicit
 `identity_attribute:` also selects the pure-Ruby lane until the native
 binding exposes the option.
+
+== Schema-aware merge
+
+`Canon.merge(base, ours, theirs, schema: schema, format: :json)` (and
+`Canon::Merge.merge(..., schema:)` / `Canon::Schema::AwareMerge.merge`)
+drives the merge from the Schema IR and the schema-typed instance model:
+unordered XML `xs:all` versus ordered `xs:sequence`, keyed alignment by
+`xs:key`/`xs:unique`/`xml:id` and JSON Schema/TOML hints or `match_by`,
+`xs:choice`/substitution/xsi:type conflicts, typed scalar equality with
+numeric tolerance and Unicode normalization, schema defaults, fixed/const
+violations, required fields and `xsi:nil`. Conflicts carry schema
+annotations (`schema_path`, `schema_type`, `schema_required`,
+`schema_change_kind`, `identity_key`) plus an optional
+`conflict_classifier` hook; the `:json` conflict style embeds a `schema`
+object and the CLI exposes `--schema`, `--schema-dialect`,
+`--numeric-tolerance`, `--unicode-normalization`, `--yaml-schema` and
+`--match-by`. Schema-less merge and its conflict shape are unchanged. See
+link:../_references/schema-aware-merge/[Schema-aware merge].
 
 == Semantics
 

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["id", "lines"],
+  "properties": {
+    "id": {"type": "string"},
+    "status": {"type": "string", "default": "open"},
+    "version": {"type": "string", "fixed": "1"},
+    "amount": {"type": "number"},
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["no"],
+        "x-key": {"name": "line-key", "fields": ["no"]},
+        "properties": {
+          "no": {"type": "integer"},
+          "qty": {"type": "integer"},
+          "price": {"type": "number"}
+        }
+      }
+    }
+  }
+}

@@ -788,6 +788,15 @@ module Canon
       (ours wins at every conflict; every non-conflicting theirs change is
       applied) and reports each conflict.
 
+      Passing --schema FILE selects schema-aware merge for JSON, YAML, TOML
+      and XML: schema declarations drive ordering (xs:sequence vs xs:all),
+      identity (xs:key/xs:unique/xml:id, JSON Schema/TOML hints, --match-by),
+      choice/substitution conflicts, typed scalar comparison and
+      defaults/fixed/required/nil handling. Conflicts carry schema_path,
+      schema_type, schema_required, schema_change_kind and identity_key
+      annotations (and a schema object in --conflict-style json). TOML
+      requires --schema; schema-less merge is unchanged.
+
       Conflict styles:
       - report (default): the canonical merged document; conflicts are
         listed on stderr
@@ -805,6 +814,8 @@ module Canon
         $ canon merge --base b.xml --ours a.xml --theirs t.xml
         $ canon merge --base b.html --ours a.html --theirs t.html --conflict-style markers
         $ canon merge --base b.json --ours a.json --theirs t.json --conflict-style json
+        $ canon merge --base b.json --ours a.json --theirs t.json --schema schema.json
+        $ canon merge --base b.xml --ours a.xml --theirs t.xml --schema schema.xsd --conflict-style json
     DESC
     method_option :base,
                   type: :string,
@@ -821,9 +832,10 @@ module Canon
     method_option :format,
                   aliases: "-f",
                   type: :string,
-                  enum: %w[json yaml xml html],
-                  desc: "Format type (json, yaml, xml or html; " \
-                        "auto-detected from the file extension)"
+                  enum: %w[json yaml toml xml html],
+                  desc: "Format type (json, yaml, toml, xml or html; " \
+                        "toml requires --schema; auto-detected from " \
+                        "the file extension)"
     method_option :output,
                   aliases: "-o",
                   type: :string,
@@ -840,6 +852,30 @@ module Canon
     method_option :path,
                   type: :string,
                   desc: "Repository pathname hint for format detection (git %P)"
+    method_option :schema,
+                  type: :string,
+                  desc: "Schema file for schema-aware merge (XSD, DTD, " \
+                        "RELAX NG or JSON Schema 2020-12)"
+    method_option :schema_dialect,
+                  type: :string,
+                  enum: %w[auto xsd dtd relax_ng json_schema],
+                  default: "auto",
+                  desc: "Schema dialect override for --schema (default: auto-detect)"
+    method_option :numeric_tolerance,
+                  type: :string,
+                  desc: "Numeric tolerance override for schema-aware typed values"
+    method_option :unicode_normalization,
+                  type: :string,
+                  enum: %w[none nfc nfd nfkc nfkd],
+                  desc: "Unicode normalization override for schema-aware typed strings"
+    method_option :yaml_schema,
+                  type: :string,
+                  enum: %w[core json failsafe],
+                  default: "core",
+                  desc: "YAML scalar tag resolution schema for schema-aware merge"
+    method_option :match_by,
+                  type: :string,
+                  desc: "Identity key override (XML attribute or JSON/YAML/TOML field path)"
     def merge
       Commands::MergeCommand.new(options).run
     end

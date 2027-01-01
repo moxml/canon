@@ -37,6 +37,7 @@ module Canon
     UNDEFINED = Object.new.freeze
 
     autoload :AwareDiff, "canon/schema/aware_diff"
+    autoload :AwareMerge, "canon/schema/aware_merge"
     autoload :Cardinality, "canon/schema/types"
     autoload :Compatibility, "canon/schema/compatibility"
     autoload :ContentModel, "canon/schema/types"

@@ -336,7 +336,7 @@ module Canon
             path: element.path,
             children: type_node.children,
             properties: type_node.properties.merge(element.properties),
-            content_model: element.content_model || type_node.content_model,
+            content_model: type_node.content_model || element.content_model,
             cardinality: element.cardinality,
             nillable: element.nillable? || type_node.nillable?,
             default: if element.default?

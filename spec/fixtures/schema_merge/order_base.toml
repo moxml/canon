@@ -1,0 +1,13 @@
+id = "INV-1"
+amount = 1.0
+version = "1"
+
+[[lines]]
+no = 1
+qty = 1
+price = 1.50
+
+[[lines]]
+no = 2
+qty = 2
+price = 2.00
