@@ -77,6 +77,7 @@ module Canon
     autoload :Iri, "canon/rdfc/nquads"
     autoload :Literal, "canon/rdfc/nquads"
     autoload :NQuads, "canon/rdfc/nquads"
+    autoload :Patch, "canon/rdfc/patch"
     autoload :Quad, "canon/rdfc/nquads"
 
     # Result of canonicalizing an N-Quads document: the canonical
@@ -315,6 +316,24 @@ module Canon
         first_dataset = canonicalize_relabeled(first)
         second_dataset = canonicalize_relabeled(second)
         Comparison.diff_datasets(first_dataset, second_dataset)
+      end
+
+      # Emits an RDF Patch turning +first+ into +second+ (see
+      # {Canon::Rdfc::Patch.rdf_patch}).
+      def rdf_patch(first, second, **options)
+        Patch.rdf_patch(first, second, **options)
+      end
+
+      # Emits a simple SPARQL Update (`DELETE DATA` / `INSERT DATA`) turning
+      # +first+ into +second+ (see {Canon::Rdfc::Patch.sparql_update}).
+      def sparql_update(first, second, **options)
+        Patch.sparql_update(first, second, **options)
+      end
+
+      # Applies an RDF Patch to a target N-Quads dataset (see
+      # {Canon::Rdfc::Patch.apply}).
+      def apply_patch(patch, target, **options)
+        Patch.apply(patch, target, **options)
       end
 
       # Lowercase SHA-256 hex digest of +bytes+ — the RDFC-1.0 hash

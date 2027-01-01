@@ -1,0 +1,188 @@
+= RDF Patch and SPARQL Update from RDF diffs (moxml/canon#555)
+
+Canon's RDF diff reports statement-level differences over the RDFC-1.0
+canonical N-Quads forms of two datasets. `Canon::Rdfc::Patch` turns
+that diff into applicable change formats: RDF Patch (the de-facto
+dataset change log) and simple SPARQL Update (`DELETE DATA` /
+`INSERT DATA`). The diff baseline over canonical N-Quads is unchanged.
+
+== 1. Canonical operations and ordering
+
+`Canon::Rdfc::Patch.operations(first, second, native: :auto)` computes
+`Canon::Rdfc.diff` over the two N-Quads documents and returns
+`Canon::Rdfc::Patch::Operation` values in deterministic order:
+
+* deletes first — every `:missing_quad` (present only in the first
+  dataset), sorted by graph and canonical statement;
+* adds next — every `:extra_quad` (present only in the second dataset),
+  sorted by graph and canonical statement.
+
+Each `Operation` exposes `action` (`:delete` or `:add`), `quad`
+(`Canon::Rdfc::Quad`), `statement` (canonical N-Quads without newline),
+`blank_node?` (true when any term is a blank node), `rdf_patch_line`,
+and `to_h` (`{ action:, statement:, blank_node: }`). Identical datasets
+yield no operations.
+
+== 2. RDF Patch
+
+`Canon::Rdfc.rdf_patch(first, second, **options)` (also
+`Canon::Rdfc::Patch.rdf_patch`) emits an RDF Patch turning `first` into
+`second`:
+
+[source,ruby]
+----
+patch = Canon::Rdfc.rdf_patch(first, second)
+# TX .
+# D <http://example.org/s> <http://example.org/p> "old" .
+# A <http://example.org/s> <http://example.org/p> "new" .
+# TC .
+----
+
+Supported options:
+
+* `prefixes:` — Hash of prefix name to namespace, emitted as sorted
+  `PA "prefix" "namespace" .` lines.
+* `prefix_deletes:` — Hash emitted as sorted `PD "prefix" "namespace" .`
+  lines.
+* `transaction:` — wrap changes in `TX .` / `TC .` (default `true`);
+  `false` emits the operations without transaction markers.
+* `blank_nodes:` — `:mark` (default), `:allow` or `:refuse`; see below.
+* `native:` — RDFC engine selector (`:auto`, `true`, `false`).
+* `max_operations:` / `max_patch_bytes:` — hazard limits (see section 5).
+
+The patch text is deterministic and canonical: deletes precede adds,
+quads use canonical N-Quads statement syntax with optional graph term
+(`A s p o g .`), named graphs are graph-scoped quads, equivalent
+datasets emit `""`, and batches never contain duplicate operations.
+Quad-only patch text follows the RDF Patch operations `A` (add), `D`
+(delete), `PA`/`PD` (prefix add/delete), `TX`/`TC` (transaction), with
+`#` comments ignored.
+
+=== Blank-node operations
+
+RDF Patch refers to blank nodes by labels. The generated patch uses
+RDFC-1.0 canonical labels (`_:c14nN`). Those labels are stable only
+against the canonicalized first dataset they were diffed with — they
+are **not** stable identifiers across unrelated changes, and RDFC
+relabels blank nodes whenever the dataset structure changes. Canon
+therefore marks every blank-node operation with a warning comment by
+default (`blank_nodes: :mark`):
+
+----
+# WARNING: blank-node operation uses RDFC-1.0 canonical labels; stable only against the canonicalized first dataset.
+D _:c14n0 <http://example.org/p> "a" .
+----
+
+`blank_nodes: :refuse` raises `Canon::RdfPatchError` when any operation
+involves a blank node; `blank_nodes: :allow` emits the operations
+without the warning comment. `Canon::Rdfc::Patch::BLANK_NODE_WARNING`
+is the comment text.
+
+=== Applying a patch
+
+`Canon::Rdfc.apply_patch(patch, target, **options)` (also
+`Canon::Rdfc::Patch.apply`) applies the canonical RDF Patch subset —
+comments, `TX`/`TC`, `PA`/`PD`, `A` and `D` — to an N-Quads dataset:
+
+* the target is canonicalized first (so its blank-node labels align
+  with the patch's canonical labels);
+* `D` removes a quad (deleting an absent quad is a no-op), `A` inserts
+  a quad (duplicate adds collapse in the set);
+* the result is returned in canonical N-Quads form.
+
+The round trip `diff → rdf_patch → apply → equivalent?` holds on
+fixtures with named graphs and blank nodes. Applying a patch with
+blank-node operations to a non-canonicalized store whose blank-node
+system identifiers differ is outside the contract: canonical labels
+are not store identifiers. `apply` accepts `max_operations:` and
+raises `Canon::RdfPatchError` for malformed or unsupported lines
+(unsupported operations such as `TA`, malformed quads, malformed prefix
+lines, non-String inputs).
+
+== 3. SPARQL Update
+
+`Canon::Rdfc.sparql_update(first, second, **options)` (also
+`Canon::Rdfc::Patch.sparql_update`) emits simple SPARQL 1.1 Update
+operations:
+
+* `DELETE DATA { ... }` for removed quads;
+* `INSERT DATA { ... }` for added quads;
+* named-graph quads are grouped inside `GRAPH <iri> { ... }` blocks;
+* multiple blocks are separated with ` ;`; deterministic order is
+  preserved; equivalent datasets emit `""`.
+
+[source,sparql]
+----
+DELETE DATA {
+  <http://example.org/s> <http://example.org/p> "old" .
+} ;
+INSERT DATA {
+  <http://example.org/s> <http://example.org/p> "new" .
+  GRAPH <http://example.org/g> {
+    <http://example.org/s3> <http://example.org/p> "x" .
+  }
+}
+----
+
+SPARQL Update output is limited to simple additions and removals — it
+is not a general SPARQL query or reasoner. Blank-node operations are
+refused with `Canon::RdfPatchError` because SPARQL `DELETE DATA` cannot
+express blank nodes and RDFC canonical labels are not stable
+identifiers. `max_operations:` and `max_patch_bytes:` apply as for RDF
+Patch.
+
+== 4. CLI
+
+`canon diff` emits these formats over two N-Quads datasets:
+
+[source,sh]
+----
+canon diff old.nq new.nq --output-format rdf-patch
+canon diff old.nq new.nq --output-format sparql-update
+canon diff old.nq new.nq --format nquads --output-format rdf-patch
+----
+
+* Inputs are detected as N-Quads from `.nq`, `.nquads` or `.nt`
+  extensions, or forced with `--format nquads` (also accepted for
+  `--format1`/`--format2`).
+* Exit status: `0` equivalent (no output printed), `1` differences
+  (patch/update printed; `--no-exit-code` exits `0`), `2` error
+  (non-N-Quads inputs for an RDF output format, malformed N-Quads, or
+  other canonical error). Non-N-Quads inputs are refused with a usage
+  error.
+* The standard `--format` enum in CLI help includes `nquads`;
+  `--output-format` accepts `rdf-patch` and `sparql-update` alongside
+  `text`, `json`, `unified` and `sarif`.
+
+== 5. Hazard and size limits
+
+* N-Quads parsing enforces the existing RDFC-1.0 dataset limits
+  (`Canon::Rdfc::MAX_QUADS`, recursion depth; see the RDFC-1.0
+  reference).
+* `Patch::MAX_OPERATIONS` (default `1_000_000`) caps emitted patch
+  operations; exceeding it raises
+  `Canon::SizeLimitExceededError` with limit type
+  `:rdf_patch_operations`.
+* `Patch::MAX_PATCH_BYTES` (default `64 MiB`) caps emitted patch or
+  SPARQL Update bytes; exceeding it raises `SizeLimitExceededError`
+  with limit type `:rdf_patch_bytes`.
+* Both limits are configurable per call with `max_operations:` and
+  `max_patch_bytes:` (positive Integers); invalid values raise
+  `Canon::RdfPatchError`. `apply` enforces `max_operations:` on the
+  parsed patch.
+
+The `Canon::RdfPatchError` hierarchy (under `Canon::Error`) reports
+malformed or unsupported patch input, refused blank-node operations and
+invalid options.
+
+== 6. Boundaries
+
+* RDFC-1.0 canonicalization and term-level quad diff are core and
+  unchanged; RDF Patch and SPARQL Update are deterministic renderings of
+  that diff.
+* Canonical wire bytes/digests are untouched: generating or applying a
+  patch never rewrites canonical forms.
+* RDF Patch blank-node operations carry canonical labels and are marked
+  (or refused) accordingly; SPARQL Update refuses them.
+* Schema-aware RDF entity diff, SHACL/ShEx, and entailment policies are
+  separate issues (#551–#554).

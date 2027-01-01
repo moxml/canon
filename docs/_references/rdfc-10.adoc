@@ -48,6 +48,12 @@ otherwise the canonical graph term `<iri>` or `_:c14nN`), `kind`
 canonical statement without its trailing newline) and `message`.
 Differences sort by `(graph, statement, kind)`.
 
+`Canon::Rdfc.rdf_patch(first, second)` and
+`Canon::Rdfc.sparql_update(first, second)` render that diff as an
+applicable RDF Patch or simple SPARQL Update, and
+`Canon::Rdfc.apply_patch(patch, target)` applies the canonical patch
+subset back to a target dataset; see `docs/_references/rdf-patch.adoc`.
+
 The top-level shorthands `Canon.rdfc_canonicalize`,
 `Canon.rdfc_canonical_digest`, `Canon.rdfc_equivalent?` and
 `Canon.rdfc_diff` delegate to these methods.

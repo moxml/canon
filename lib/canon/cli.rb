@@ -197,6 +197,9 @@ module Canon
       - json: machine-readable diff-v1 JSON report (schema version 1)
       - unified: standard unified diff of the pretty-printed documents
       - sarif: SARIF 2.1.0 log for GitHub code scanning
+      - rdf-patch: RDF Patch (TX/A/D/TC) over two N-Quads datasets
+      - sparql-update: simple SPARQL Update (DELETE DATA / INSERT DATA)
+        over two N-Quads datasets
 
       Recursive mode (--recursive DIR1 DIR2) compares two directory trees
       file by file: relative paths sorted in byte order with "/" separators,
@@ -299,15 +302,15 @@ module Canon
     method_option :format,
                   aliases: "-f",
                   type: :string,
-                  enum: %w[xml html json yaml toml],
-                  desc: "Format type for both files"
+                  enum: %w[xml html json yaml toml nquads],
+                  desc: "Format type for both files (nquads for RDF Patch/SPARQL Update output)"
     method_option :format1,
                   type: :string,
-                  enum: %w[xml html json yaml toml],
+                  enum: %w[xml html json yaml toml nquads],
                   desc: "Format type for first file"
     method_option :format2,
                   type: :string,
-                  enum: %w[xml html json yaml toml],
+                  enum: %w[xml html json yaml toml nquads],
                   desc: "Format type for second file"
     method_option :profile,
                   type: :string,
@@ -330,9 +333,9 @@ module Canon
                   desc: "Exit 1 when documents differ (--no-exit-code exits 0 on differences)"
     method_option :output_format,
                   type: :string,
-                  enum: %w[text json unified sarif],
+                  enum: %w[text json unified sarif rdf-patch sparql-update],
                   default: "text",
-                  desc: "Output format: text, json (diff-v1), unified, or sarif (SARIF 2.1.0)"
+                  desc: "Output format: text, json (diff-v1), unified, sarif (SARIF 2.1.0), rdf-patch, or sparql-update"
     method_option :recursive,
                   aliases: "-r",
                   type: :boolean,
