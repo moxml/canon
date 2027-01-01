@@ -1,0 +1,112 @@
+name: supply-chain
+
+# Supply-chain assurance (moxml/canon#557): license policy check,
+# deterministic CycloneDX 1.5 SBOM generation, release asset attachment
+# and GitHub OIDC provenance/SBOM attestations.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  release:
+    types: [published]
+  workflow_dispatch:
+  schedule:
+    - cron: "20 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: License policy and notices
+    if: github.event_name != 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+      - name: Check licenses and third-party notices
+        run: bundle exec ruby scripts/supply_chain.rb check
+
+  sbom:
+    name: CycloneDX SBOM
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+      - name: Generate deterministic CycloneDX SBOM
+        run: bundle exec ruby scripts/supply_chain.rb sbom --output sbom.cdx.json
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-cyclonedx
+          path: sbom.cdx.json
+          if-no-files-found: error
+
+  release-asset:
+    name: Attach SBOM to release
+    if: github.event_name == 'release'
+    needs: sbom
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Download SBOM artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: sbom-cyclonedx
+          path: dist
+      - name: Attach SBOM to GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/sbom.cdx.json --clobber
+
+  provenance:
+    name: Attest release provenance and SBOM
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    needs: sbom
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+      - name: Download SBOM artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: sbom-cyclonedx
+          path: dist
+      - name: Build the gem from the release tree
+        run: |
+          mkdir -p dist
+          VERSION="$(ruby -Ilib -rcanon/version -e 'print Canon::VERSION')"
+          gem build canon.gemspec --output "dist/canon-${VERSION}.gem"
+          ls -l dist
+      - name: Attest build provenance for the gem and SBOM
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/canon-*.gem
+            dist/sbom.cdx.json
+      - name: Attest the SBOM against the gem
+        uses: actions/attest-sbom@v2
+        with:
+          subject-path: dist/canon-*.gem
+          sbom-path: dist/sbom.cdx.json
