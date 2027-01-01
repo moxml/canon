@@ -41,7 +41,16 @@ validator).
 | `ksef-fa3.xml` | KSeF FA(3) `Faktura` invoice (namespace `http://crd.gov.pl/wzor/2025/06/25/13775/`, schema `1-0E`) |
 | `ksef-fa3-reformatted.xml` | Same KSeF content: prefixed namespace, reordered attributes, reformatted |
 | `ksef-fa3-changed.xml` | KSeF line 2 quantity/amount changed, totals updated |
+| `cii-zugferd-2.6-extended.xml` | CII with the ZUGFeRD 2.6 EXTENDED guideline URN (`#conformant#urn:zugferd.de:2p0:extended`) |
+| `facturx-hybrid.pdf` | Synthetic PDF/A-3-shaped hybrid container embedding `factur-x.xml` (FlateDecode stream) |
+| `zugferd-hybrid.pdf` | Synthetic PDF/A-3-shaped hybrid container embedding `zugferd-invoice.xml` (uncompressed stream, UTF-16 filename) |
 | `schematron-failed.svrl.xml` | SVRL result: one fatal, one warning assertion, one informational report |
 | `schematron-pass.svrl.xml` | SVRL result with no assertions |
 | `xsd-errors.json` | Structured XSD error result |
 | `xsd-errors.txt` | xmllint-style XSD error text |
+
+The hybrid PDF fixtures are synthetic PDF 1.7 containers written for
+canon's extraction tests (`spec/canon/profiles/einvoice/facturx_pdf_spec.rb`);
+they contain no third-party forms or real invoice data. Their embedded
+XML payloads are the synthetic `cii-facturx-1.10-extended.xml` and
+`cii-zugferd-2.6-extended.xml` fixtures above.

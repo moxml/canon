@@ -11,7 +11,8 @@ review-gate pattern); the synthetic fixtures carry provenance in
 `spec/canon/profiles/einvoice/comparison_spec.rb`,
 `spec/canon/profiles/einvoice/validation_spec.rb`,
 `spec/canon/profiles/einvoice/batch_spec.rb`,
-`spec/canon/profiles/einvoice/national_profiles_spec.rb` and
+`spec/canon/profiles/einvoice/national_profiles_spec.rb`,
+`spec/canon/profiles/einvoice/facturx_pdf_spec.rb` and
 `spec/canon/profiles/einvoice_cli_spec.rb`.
 
 == 1. Scope and non-goals
@@ -38,15 +39,18 @@ deterministic surfaces over those documents:
   XSD results, pluggable validator callables over the parsed document,
   and an optional external validator command.
 
-Canon deliberately does **not** bundle XSD or Schematron rule files,
-does not implement EN 16931 business rules, and does not extract the
-XML part from a Factur-X PDF container. National profile detection is
-identifier-based (BT-24 guideline URNs and the KSeF FA(3) root
-namespace); it does not replace national validators. The XML document
-is the unit the profile handles: a Factur-X invoice XML is a CII
-document with a Factur-X guideline URN and is handled by the `:cii`
-profile (with the `facturx?` / `facturx_level` helpers), while a KSeF
-FA(3) invoice is handled by the `:ksef_fa3` profile.
+Canon deliberately does **not** bundle XSD or Schematron rule files and
+does not implement EN 16931 business rules. National profile detection
+is identifier-based (BT-24 guideline URNs and the KSeF FA(3) root
+namespace); it does not replace national validators. For Factur-X /
+ZUGFeRD hybrid PDFs, canon extracts the embedded XML attachment
+byte-for-byte (section 3.3) but does not validate PDF/A conformance,
+parse XMP metadata or verify PDF signatures; those checks stay with a
+PDF/A validator or external tool. The XML document is the unit the
+profile handles: a Factur-X invoice XML is a CII document with a
+Factur-X guideline URN and is handled by the `:cii` profile (with the
+`facturx?` / `facturx_level` helpers), while a KSeF FA(3) invoice is
+handled by the `:ksef_fa3` profile.
 
 Everything in this page is an engineering contract for canonical
 bytes, comparison reports and validation-result ingestion; it is not
@@ -81,6 +85,9 @@ The facade is `Canon::Profiles::Einvoice`:
 `Canon::Profiles::Einvoice.xrechnung_extension_identifier?`,
 `Canon::Profiles::Einvoice.xrechnung_legacy_identifier?`,
 `Canon::Profiles::Einvoice.peppol_bis_identifier?`,
+`Canon::Profiles::Einvoice.pdf_attachment`,
+`Canon::Profiles::Einvoice.extract_pdf_xml`,
+`Canon::Profiles::Einvoice.document_from_pdf`,
 `Canon::Profiles::Einvoice.normalize_profile` and
 `Canon::Profiles::Einvoice.syntax_for`.
 
@@ -88,8 +95,10 @@ Errors are nested under `Canon::Profiles::Einvoice` and inherit from
 `Canon::Profiles::Einvoice::Error` (a `Canon::Error`):
 `UnsupportedDocumentError`, `UnsupportedProfileError`,
 `ProfileMismatchError`, `InvalidToleranceError`,
-`InvalidValidationResultError`, `InvalidPrefixError` and
-`BatchError`. Malformed XML raises `Canon::ValidationError` from the
+`InvalidValidationResultError`, `InvalidPrefixError`,
+`BatchError`, `InvalidPdfError`, `MissingEmbeddedXmlError`,
+`AmbiguousPdfAttachmentError` and `PdfSizeLimitError`. Malformed XML
+raises `Canon::ValidationError` from the
 canonicalization, digest and comparison APIs; `validate` reports it
 as an `:xml` issue instead (section 6).
 
@@ -272,6 +281,53 @@ methods `ksef_form_code`, `ksef_schema_version` and `ksef_variant`
 read the same fields. Because FA(3) is not an EN 16931 syntax,
 `en16931_version` and `en16931_edition` are `nil` and `facturx?` is
 false.
+
+=== 3.3 Factur-X / ZUGFeRD PDF extraction
+
+Factur-X and ZUGFeRD hybrid invoices are PDF/A-3 files with the CII XML
+embedded as an attached file. `Canon::Profiles::Einvoice::FacturxPdf`
+extracts that attachment in pure Ruby (no third-party PDF library or
+optional adapter) and returns the exact embedded bytes.
+
+`FacturxPdf.extract(pdf, max_pdf_bytes: DEFAULT_MAX_PDF_BYTES, max_xml_bytes: DEFAULT_MAX_XML_BYTES)`
+returns a `FacturxPdf::Embedded` exposing `xml` (binary-encoded bytes,
+byte-for-byte identical to the embedded stream after decoding),
+`filename`, `mime_type`, `relationship`, `description`, `bytesize` and
+`to_h`. `FacturxPdf.extract_xml(pdf, **options)` returns the XML bytes
+only. The facade methods are
+`Canon::Profiles::Einvoice.pdf_attachment` (the `Embedded`),
+`Canon::Profiles::Einvoice.extract_pdf_xml` (the XML bytes) and
+`Canon::Profiles::Einvoice.document_from_pdf` (parses the extracted XML
+into a `Document`, accepting the same `profile:` selector as
+`document`).
+
+The defaults are `DEFAULT_MAX_PDF_BYTES` (50 MiB input PDF) and
+`DEFAULT_MAX_XML_BYTES` (10 MiB decoded stream). An input or decoded
+stream over its limit, including a compression bomb, raises
+`PdfSizeLimitError`; non-String input raises `TypeError`; invalid
+limits raise `ArgumentError`.
+
+The extractor reads the PDF object structure directly: indirect objects,
+dictionaries, arrays, names, literal and hex strings, numbers,
+indirect references, streams (FlateDecode, including a filter array,
+and uncompressed streams), indirect `/Length` references, `/ObjStm`
+object streams and FileSpec dictionaries with an `/EF` dictionary
+(`/UF` or `/F` stream). Unsupported filters or DecodeParms predictors,
+encrypted PDFs (`/Encrypt`), missing `%PDF` headers or `%%EOF` markers,
+truncated streams and malformed object syntax raise `InvalidPdfError`.
+Inflate is bounded in small chunks so a compression bomb is rejected as
+soon as the output limit is exceeded.
+
+Embedded files are selected among attachments whose stream subtype is
+`text/xml` or `application/xml` or whose filename ends in `.xml`. The
+standard Factur-X/ZUGFeRD attachment names — `factur-x.xml`,
+`zugferd-invoice.xml` and `xrechnung.xml` — take priority in that
+order when several XML attachments exist; one non-standard XML
+attachment is accepted; multiple ambiguous XML attachments raise
+`AmbiguousPdfAttachmentError`; no XML attachment raises
+`MissingEmbeddedXmlError`. Filenames stored as UTF-16 (with a BOM) are
+decoded to UTF-8. Canon does not validate PDF/A conformance, parse XMP
+`fx:` metadata or verify PDF signatures; those stay external.
 
 == 4. Canonical form and digest
 
@@ -648,9 +704,11 @@ Use this checklist when migrating invoice pipelines and CI gates:
   Fail the job on `ValidationReport#exit_code` (and on `canon diff`'s
   exit code).
 . *Handle Factur-X hybrids.* The XML part of a Factur-X PDF is CII;
-  validate and digest the XML document, and use `facturx?` /
-  `facturx_level` (`minimum`, `basicwl`, `basic`, `en16931`,
-  `extended`) to route rules. The PDF container itself is outside the
+  extract it byte-for-byte with `document_from_pdf(pdf)` (or
+  `pdf_attachment` / `extract_pdf_xml`), then validate and digest the
+  XML document and use `facturx?` / `facturx_level` (`minimum`,
+  `basicwl`, `basic`, `en16931`, `extended`) to route rules. PDF/A
+  conformance, XMP metadata and PDF signatures stay outside the
   profile.
 . *Archive batch digests.* Run
   `canon digest --tree invoices/ --profile auto --json` (or
@@ -682,6 +740,11 @@ E.detect_national_profile(xml)              # => :xrechnung, :peppol_bis, :ksef_
 E.xrechnung?(xml)                           # => true for XRechnung 3.0.2
 E.peppol_bis?(xml)                          # => true for Peppol BIS Billing 3.x
 E.ksef_fa3?(xml)                            # => true for KSeF FA(3)
+
+pdf = File.binread("invoice.pdf")
+attachment = E.pdf_attachment(pdf)          # => Embedded (xml, filename, ...)
+xml_bytes = E.extract_pdf_xml(pdf)          # embedded XML bytes, unchanged
+E.document_from_pdf(pdf)                    # => Document parsed from the embedded XML
 
 canonical = E.canonical_form(xml)           # deterministic Canonical XML 1.1 bytes
 E.digest(xml)                               # => sha256 hex of canonical
@@ -789,5 +852,9 @@ comparison and validation hooks. National profile fixtures are
 `ubl-peppol-bis-3.xml`, `ubl-peppol-bis-3-reformatted.xml`,
 `ubl-peppol-bis-3-changed.xml`, `ksef-fa3.xml`,
 `ksef-fa3-reformatted.xml` and `ksef-fa3-changed.xml`, exercised by
-`spec/canon/profiles/einvoice/national_profiles_spec.rb`. This
+`spec/canon/profiles/einvoice/national_profiles_spec.rb`. Hybrid PDF
+fixtures are `facturx-hybrid.pdf` and `zugferd-hybrid.pdf` (synthetic
+PDF/A-3-shaped containers with embedded XML streams;
+`cii-zugferd-2.6-extended.xml` is the ZUGFeRD 2.6 attachment),
+exercised by `spec/canon/profiles/einvoice/facturx_pdf_spec.rb`. This
 document is gated by `spec/canon/docs/einvoicing_spec.rb`.
