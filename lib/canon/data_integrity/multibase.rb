@@ -125,8 +125,6 @@ module Canon
 
         [text].pack("H*")
       end
-
-      private_class_method :decode_hex
     end
   end
 end
