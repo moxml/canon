@@ -602,6 +602,65 @@ module Canon
       Commands::PatchCommand.new(options).apply(file, patch_file)
     end
 
+    desc "schema-diff OLD NEW",
+         "Compare two schema versions for compatibility (JSON Schema, XSD, " \
+         "DTD, RELAX NG)"
+    long_desc <<~DESC
+      Compare two schema versions structurally and report compatibility
+      changes (moxml/canon#544).
+
+      Supported schemas:
+
+      - JSON Schema 2020-12 (.json)
+      - XSD 1.0/1.1 (.xsd, .xml)
+      - DTD (.dtd)
+      - RELAX NG XML syntax (.rng, .rnc)
+
+      The dialect is detected from the documents or forced with --dialect.
+      Each change carries an impact (:widening, :narrowing, :incompatible,
+      :neutral or :unknown). The backward verdict reports whether instances
+      valid under OLD remain valid under NEW; the forward verdict reports
+      whether instances valid under NEW remain valid under OLD. Changes
+      that cannot be decided soundly are reported as unknown rather than
+      guessed; direction-specific application policies (producer/consumer
+      rules) belong to Canon::Policy.
+
+      Output formats:
+
+      - unified: human-readable summary and change list (default)
+      - json: result object including verdicts and granular changes
+      - sarif: SARIF 2.1.0 log for code scanning
+
+      Exit status: 0 compatible (old instances remain valid under NEW),
+      1 incompatible or unknown, 2 error.
+
+      Examples:
+
+        $ canon schema-diff old.schema.json new.schema.json
+        $ canon schema-diff old.xsd new.xsd --format json
+        $ canon schema-diff old.xsd new.xsd --format sarif > schema.sarif
+        $ canon schema-diff old.dtd new.dtd --output report.txt
+        $ canon schema-diff old.rng new.rng --dialect relax_ng
+    DESC
+    method_option :format,
+                  aliases: "-f",
+                  type: :string,
+                  enum: %w[unified json sarif],
+                  default: "unified",
+                  desc: "Output format: unified, json, or sarif"
+    method_option :dialect,
+                  type: :string,
+                  enum: %w[auto json_schema xsd dtd relax_ng],
+                  default: "auto",
+                  desc: "Schema dialect (default: auto-detect)"
+    method_option :output,
+                  aliases: "-o",
+                  type: :string,
+                  desc: "Output file (default: stdout)"
+    def schema_diff(old_file, new_file)
+      exit Commands::SchemaDiffCommand.new(options).run(old_file, new_file)
+    end
+
     desc "digest [FILE]",
          "Compute the canonical digest of a file or a directory tree"
     long_desc <<~DESC

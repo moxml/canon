@@ -37,6 +37,7 @@ module Canon
     UNDEFINED = Object.new.freeze
 
     autoload :Cardinality, "canon/schema/types"
+    autoload :Compatibility, "canon/schema/compatibility"
     autoload :ContentModel, "canon/schema/types"
     autoload :Datatype, "canon/schema/types"
     autoload :IR, "canon/schema/ir"

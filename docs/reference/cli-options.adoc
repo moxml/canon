@@ -217,6 +217,40 @@ canon apply FILE PATCH [--format json|yaml|xml] [--merge] [--output FILE]
 |Write output to file (default: stdout)
 |===
 
+=== `schema-diff` command
+
+Compare two schema versions (JSON Schema 2020-12, XSD 1.0/1.1, DTD or
+RELAX NG) structurally and report conservative compatibility verdicts and
+granular changes (moxml/canon#544).
+
+[source,bash]
+----
+canon schema-diff OLD NEW [OPTIONS]
+----
+
+**Options**:
+[cols="2,3"]
+|===
+|Option |Description
+
+|`-f, --format FORMAT`
+|Output format: `unified` (default), `json` (result object) or `sarif`
+(SARIF 2.1.0 log with `canon/schema-compatibility/<kind>` rule ids)
+
+|`--dialect DIALECT`
+|Schema dialect: `auto` (default), `json_schema`, `xsd`, `dtd` or
+`relax_ng`
+
+|`-o, --output FILE`
+|Write output to file (default: stdout)
+|===
+
+Exit status: `0` compatible (old instances remain valid under NEW), `1`
+incompatible or unknown (not proven compatible), `2` error (missing or
+unreadable file, malformed schema, unsupported dialect or output format).
+See link:../../_references/schema-compatibility/[Schema compatibility diff]
+for the change kinds, impacts and verdict rules.
+
 === `digest` command
 
 Compute the canonical digest of a file or a directory tree.
