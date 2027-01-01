@@ -1,0 +1,124 @@
+= Precompiled native extension artifacts
+
+This document specifies canon's precompiled native extension packaging
+(moxml/canon#539): the platform-tagged gems carrying the `canon_native`
+Rust extension, the release build matrix, verification and the install
+path that requires no local Rust toolchain. Reviewed by
+`spec/canon/docs/native_packaging_spec.rb`.
+
+== 1. What ships
+
+The ordinary `canon` gem is the pure-Ruby ruby-platform gem and remains
+the fallback: every feature works without the native extension (see
+`Canon::Native` build instructions for local development). The optional
+native engine is the magnus 0.9.5 Rust extension in `ext/canon_native`
+(`canon_native` crate, canon-rs 0.1.11 vendored engines).
+
+A precompiled platform gem is the same canon gem with:
+
+* `spec.platform` set to a RubyGems platform tag from
+  `Canon::NativePackaging::SUPPORTED_PLATFORMS`: `x86_64-linux`,
+  `aarch64-linux`, `arm64-darwin`, `x86_64-darwin`, `x64-mingw-ucrt`;
+* the compiled extension under `lib/canon/native/canon_native.<dlext>`
+  (for example `lib/canon/native/canon_native.bundle` on macOS,
+  `canon_native.so` on Linux and Windows Ruby builds), added to the gem's file list by
+  `CANON_NATIVE_PREBUILT` and loaded by `Canon::Native.extension_candidates`.
+
+`canon.gemspec` reads two environment variables used only by the
+packaging lane (normal gem builds are unchanged):
+
+* `CANON_NATIVE_PREBUILT` — gem-relative path of the built library; it
+  must be an existing file under `lib/canon/native/` (validated by
+  `Canon::NativePackaging.validate_prebuilt!`);
+* `CANON_GEM_PLATFORM` — one of the supported platform tags; setting it
+  without `CANON_NATIVE_PREBUILT` is an error, and an unsupported tag is
+  rejected by `Canon::NativePackaging.platform_tag` /
+  `SUPPORTED_PLATFORMS`. Without `CANON_GEM_PLATFORM`, a prebuilt gem
+  defaults to `Canon::NativePackaging.local_platform`.
+
+== 2. Building locally
+
+[source,bash]
+----
+bundle exec rake native:build       # cargo build --release --locked + copy the library
+bundle exec rake native:package     # build + package pkg/canon-<version>-<platform>.gem
+bundle exec rake native:verify      # verify the packaged gem loads the native extension
+bundle exec rake native:platforms   # print the supported platform tags
+----
+
+`CANON_NATIVE_PLATFORM` overrides the detected `Canon::NativePackaging.local_platform`
+tag, and `CANON_NATIVE_SKIP_BUILD=1` skips the cargo build when the
+library at `lib/canon/native/canon_native.<dlext>` is already present.
+The package output path is `pkg/canon-<version>-<platform>.gem`
+(`Canon::NativePackaging.package_output_path`).
+
+`rake native:verify` (and `scripts/verify_native_gem.rb`) extracts the
+built gem into a temporary directory, loads `canon` from the extracted
+`lib/` ahead of the checkout, asserts `Canon::Native.available?` and
+that the loaded code comes from the package, and exercises a native
+`canonical_form` call (`{"b":1,"a":2}` -> `{"a":2,"b":1}`).
+
+== 3. CI build matrix and release integration
+
+`.github/workflows/native-artifacts.yml` runs the build on version-tag
+pushes refs/tags/v* and `workflow_dispatch`:
+
+[cols="1,1,1"]
+|===
+|Runner |Platform tag |Ruby
+
+|ubuntu-latest |x86_64-linux |3.4
+|macos-14 |arm64-darwin |3.4
+|windows-latest |x64-mingw-ucrt |3.4
+|===
+
+Each matrix leg sets up Rust (`dtolnay/rust-toolchain@stable`), runs
+`bundle exec rake native:package`, runs `bundle exec rake native:verify`,
+and uploads the `canon-native-<platform>` artifact with
+`actions/upload-artifact@v4`, containing the platform `pkg/*.gem` and the
+compiled `lib/canon/native/canon_native.*` library. On tag pushes the
+`attach-release` job downloads the artifact set with
+`actions/download-artifact@v4` and attaches every platform gem to the
+GitHub release with `gh release upload --clobber`.
+
+== 4. Installing the precompiled gem
+
+Download the platform gem matching the host from the release assets and
+install it with RubyGems:
+
+[source,bash]
+----
+gem install ./canon-<version>-<platform>.gem
+ruby -e 'require "canon"; p Canon::Native.available?'   # => true
+----
+
+No Rust toolchain or local compilation is required. The platform gem
+declares the same dependencies as the pure-Ruby gem; use the ordinary
+`gem install canon` (the `ruby`-platform gem) when no precompiled
+artifact matches the host, or point `CANON_NATIVE_LIB` at a locally built
+extension (`rake native:build`).
+
+== 5. Limits and fallback
+
+* Precompiled artifacts are OS/architecture specific and currently built
+  against the Ruby 3.4 SDK in the matrix above; hosts outside the matrix
+  keep the pure-Ruby fallback and can build locally with
+  `bundle exec rake native:build`.
+* The pure-Ruby gem and schema-aware comparison/merge behavior are
+  unchanged; precompiled artifacts only supply the optional native fast
+  paths (`Canon::Native` entry points) without a Rust toolchain.
+* The release workflow keeps publishing the pure-Ruby gem; platform gems
+  are attached release assets and can be published through RubyGems
+  trusted publishing as the matrix expands.
+* `lib/canon/native/*.bundle`, `*.so`, `*.dll` and `pkg/` stay generated
+  build outputs (gitignored), never tracked source.
+
+== 6. Fixtures, specs and related issues
+
+Specs live in `spec/canon/native_packaging_spec.rb` and
+`spec/canon/docs/native_packaging_spec.rb`; the packaging helper is
+`lib/canon/native_packaging.rb`, the verification script is
+`scripts/verify_native_gem.rb`, and the workflow is
+`.github/workflows/native-artifacts.yml`.
+
+Related: #516, #538, #539.

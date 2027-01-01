@@ -36,6 +36,7 @@ Key features:
   expanded name (namespace URI + local name), prefixes never affect results
 * **Multiple interfaces**: Ruby API, CLI, RSpec matchers
 * **Smart diff output**: By-line or by-object modes with syntax highlighting
+* **Precompiled native extensions**: platform-tagged gems carry the optional native extension without a local Rust toolchain; see `docs/_references/native-build.adoc`.
 * **Fast native engines, zero mandatory C deps**:
 ** XML on https://github.com/leptris/leptris[libleptris] (via moxml) whenever
    installed — Nokogiri otherwise; HTML comparison parses through the engine's

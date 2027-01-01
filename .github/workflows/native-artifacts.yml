@@ -1,0 +1,90 @@
+name: native-artifacts
+
+# Precompiled platform gems for canon's native Rust extension
+# (moxml/canon#539): builds the magnus/canon-rs extension on each
+# supported platform, packages a platform-tagged gem carrying the
+# compiled shared object under lib/canon/native/, verifies that the
+# packaged gem loads it, and attaches the gems to the GitHub release
+# on version-tag pushes. The pure-Ruby `ruby`-platform gem remains the
+# fallback and is unchanged.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+    - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Precompiled native gem (${{ matrix.platform }}, Ruby ${{ matrix.ruby }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { os: ubuntu-latest, platform: x86_64-linux, ruby: "3.4" }
+        - { os: macos-14, platform: arm64-darwin, ruby: "3.4" }
+        - { os: windows-latest, platform: x64-mingw-ucrt, ruby: "3.4" }
+    steps:
+    - uses: actions/checkout@v6
+
+    - name: Set up Ruby
+      uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: ${{ matrix.ruby }}
+        bundler-cache: true
+
+    - name: Set up Rust
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Build and package the platform gem
+      env:
+        CANON_NATIVE_PLATFORM: ${{ matrix.platform }}
+      run: bundle exec rake native:package
+
+    - name: Verify the packaged gem loads the native extension
+      run: bundle exec rake native:verify
+
+    - name: Upload the platform gem and native library
+      uses: actions/upload-artifact@v4
+      with:
+        name: canon-native-${{ matrix.platform }}
+        path: |
+          pkg/*.gem
+          lib/canon/native/canon_native.*
+        if-no-files-found: error
+        retention-days: 30
+
+  attach-release:
+    name: Attach precompiled gems to the GitHub release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - name: Download platform gems
+      uses: actions/download-artifact@v4
+      with:
+        pattern: canon-native-*
+        path: dist
+
+    - name: Attach precompiled gems
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: ${{ github.ref_name }}
+      run: |
+        mapfile -t gems < <(find dist -type f -name '*.gem' | sort)
+        if [ "${#gems[@]}" -eq 0 ]; then
+          echo "native-artifacts: no platform gem artifacts found" >&2
+          exit 1
+        fi
+        gh release upload "$TAG" "${gems[@]}" --clobber
