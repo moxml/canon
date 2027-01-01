@@ -134,6 +134,7 @@ Choose your interface:
 * link:features/merge/[Structural merge] - Three-way merge over RFC 6901 pointers
 * link:features/explain/[Change explanations] - Deterministic change summaries and opt-in LLM provider
 * link:_references/e-invoicing[E-invoicing (EN 16931 / UBL / CII / Factur-X)] - Canonical digests, faceted semantic compare and validation hooks
+* link:_references/schema-ir[Schema IR and typed instance model] - Schema declarations, JSON Schema 2020-12 loader and schema-typed instance graph (L0-L4 layers)
 * link:_references/cose-scitt-c2pa[COSE_Sign1, SCITT and C2PA] - Deterministic CBOR preimages, receipts and claim signatures for transparency and content provenance
 * link:features/configuration-profiles/[Configuration Profiles] - YAML presets with element-level whitespace control
 * link:understanding/architecture/#match-profiles[Match Profiles] - Pre-configured comparison strategies
