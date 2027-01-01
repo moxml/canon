@@ -36,6 +36,8 @@ shell. It provides these commands:
 * `canon apply` - Apply a patch document and print the canonical result
 * `canon digest` - Compute the canonical digest of a file or a directory tree
 * `canon tracked` - List tracked changes (`w:ins`/`w:del`/`w:moveFrom`/`w:moveTo`) in a DOCX file
+* `canon verify` - Verify a signing envelope (JCS, JWS, Agent Card, Data
+  Integrity, COSE_Sign1, SCITT, C2PA) and inspect its signing preimage
 * `canon merge` - Structurally merge BASE, OURS and THEIRS (JSON or YAML)
 * `canon version` - Print the Canon and engine versions (`canon --version`,
   `canon -V`)
@@ -1012,6 +1014,36 @@ non-DOCX input.
 ----
 $ canon tracked contract.docx
 $ canon tracked contract.docx --json
+----
+
+== Verify command
+
+The `verify` command checks offline signing envelopes and reports the
+canonical preimage that was signed. Supported `--type` values are `auto`
+(default), `jcs`, `jws`, `data-integrity`, `agent-card`, `cose`,
+`scitt-statement`, `scitt-receipt` and `c2pa`.
+
+[source,bash]
+----
+canon verify FILE [--type TYPE] [--key FILE | --key-hex HEX]
+             [--payload FILE] [--json]
+----
+
+Public keys come from `--key FILE` (PEM/DER, raw Ed25519 bytes, or
+Multibase / `did:key:` text) or `--key-hex HEX`. Detached payloads, SCITT
+receipt roots and C2PA claim documents come from `--payload FILE` (a
+`.json` claim file is canonicalized as CBOR before verification). `--json`
+emits a report with `verified`, `reason`, decoded envelope fields and
+`preimage_hex`. Exit status is `0` when the envelope verifies, `1` when the
+signature or payload is invalid, and `2` for malformed, unsupported or
+unreadable input.
+
+[source,bash]
+----
+$ canon verify signed-statement.json
+$ canon verify signed.cose --type cose --key public.pem
+$ canon verify claim.c2pa --type c2pa --payload claim.cbor --key public.pem
+$ canon verify receipt.cbor --type scitt-receipt --payload root.bin --json
 ----
 
 == Merge command
