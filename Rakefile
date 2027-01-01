@@ -102,7 +102,7 @@ namespace :native do
 
     Rake::Task["native:build"].invoke unless ENV["CANON_NATIVE_SKIP_BUILD"] == "1"
     relative = Canon::NativePackaging.prebuilt_relative_path(
-      RbConfig::CONFIG["DLEXT"]
+      RbConfig::CONFIG["DLEXT"],
     )
     unless File.file?(File.expand_path(relative, __dir__))
       abort "native:package: missing #{relative}; run `rake native:build` first"
@@ -110,7 +110,7 @@ namespace :native do
 
     FileUtils.mkdir_p(File.join(__dir__, "pkg"))
     output = Canon::NativePackaging.package_output_path(
-      version: Canon::VERSION, platform: platform, root: __dir__
+      version: Canon::VERSION, platform: platform, root: __dir__,
     )
     env = {
       "CANON_GEM_PLATFORM" => platform,
@@ -127,10 +127,10 @@ namespace :native do
     require "rbconfig"
     gem_path = args[:gem]
     if gem_path.nil? || gem_path.empty?
-      candidates = Dir[File.join(__dir__, "pkg", "canon-*-*.gem")].sort
+      candidates = Dir[File.join(__dir__, "pkg", "canon-*-*.gem")]
       abort "native:verify: no packaged gem under pkg/; run `rake native:package`" if
         candidates.empty?
-      gem_path = candidates.last
+      gem_path = candidates.max
     end
     unless File.file?(gem_path)
       abort "native:verify: gem not found: #{gem_path}"

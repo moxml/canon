@@ -19,3 +19,9 @@ AllCops:
   TargetRubyVersion: 3.0
   Exclude:
     - "spec/fixtures/**/*"
+
+# The repository normalizes every text checkout to LF (.gitattributes
+# `* text=auto eol=lf`), so lint LF on every platform; the RuboCop
+# default `native` expects CRLF on Windows runners and flags every file.
+Layout/EndOfLine:
+  EnforcedStyle: lf

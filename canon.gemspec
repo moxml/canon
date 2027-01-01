@@ -17,8 +17,8 @@ comparison, testing, digital signatures, and human-readable output."
   spec.license       = "BSD-2-Clause"
 
   gemspec = File.basename(__FILE__)
-  spec.files = IO.popen(%w[git ls-files -z], chdir: __dir__,
-                                             err: IO::NULL) do |ls|
+  files = IO.popen(%w[git ls-files -z], chdir: __dir__,
+                                        err: IO::NULL) do |ls|
     ls.readlines("\x0", chomp: true).reject do |f|
       (f == gemspec) ||
         f.start_with?(*%w[bin/ test/ spec/ features/ .git .github
@@ -27,24 +27,25 @@ comparison, testing, digital signatures, and human-readable output."
   end
   prebuilt = ENV.fetch("CANON_NATIVE_PREBUILT", nil)
   platform_tag = ENV.fetch("CANON_GEM_PLATFORM", nil)
+  platform = nil
   if prebuilt && !prebuilt.empty?
     relative = Canon::NativePackaging.validate_prebuilt!(prebuilt, root: __dir__)
-    spec.files = (spec.files | [relative]).sort
+    files = (files | [relative]).sort
     if platform_tag && !platform_tag.empty?
       unless Canon::NativePackaging::SUPPORTED_PLATFORMS.include?(platform_tag)
         raise "CANON_GEM_PLATFORM #{platform_tag.inspect} is not a supported " \
               "precompiled platform (#{Canon::NativePackaging::SUPPORTED_PLATFORMS.join(', ')})"
       end
-      spec.platform = Gem::Platform.new(platform_tag)
+      platform = Gem::Platform.new(platform_tag)
     elsif !relative.empty?
-      spec.platform = Gem::Platform.new(
-        Canon::NativePackaging.local_platform
-      )
+      platform = Gem::Platform.new(Canon::NativePackaging.local_platform)
     end
   elsif platform_tag && !platform_tag.empty?
     raise "CANON_GEM_PLATFORM requires CANON_NATIVE_PREBUILT to name the " \
           "built native extension"
   end
+  spec.files = files
+  spec.platform = platform if platform
 
   spec.bindir = "exe"
   spec.executables = spec.files.grep(%r{\Aexe/}) { |f| File.basename(f) }
