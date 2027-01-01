@@ -36,6 +36,14 @@ class BenchmarkGate
   PASSING_STATUSES = %w[ok skipped].freeze
   TABLE_HEADER = "lane                 measured  reference    ceiling  status"
 
+  # Process CPU time is absent on Windows Ruby; the monotonic clock
+  # keeps the ratio against the calibration loop meaningful there too.
+  PROCESS_CLOCK = if Process.const_defined?(:CLOCK_PROCESS_CPUTIME_ID)
+                    Process::CLOCK_PROCESS_CPUTIME_ID
+                  else
+                    Process::CLOCK_MONOTONIC
+                  end
+
   XML_DOC = '<root a="1" b="2"><child x="10">text</child><child/>' \
             "<tail>z</tail></root>"
   XML_VARIANT = XML_DOC.gsub("><", ">\n<")
@@ -215,9 +223,9 @@ class BenchmarkGate
   end
 
   def elapsed
-    start = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
+    start = Process.clock_gettime(PROCESS_CLOCK)
     yield
-    Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - start
+    Process.clock_gettime(PROCESS_CLOCK) - start
   end
 
   def calibration
