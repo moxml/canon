@@ -114,7 +114,7 @@ RSpec.describe "canon CI composite action" do
         expect(step["with"]["install"]).to eq("false")
       end
 
-      expect(File.read(demo_path)).to include("gem install --local")
+      expect(File.read(demo_path)).to include("gem install canon-*.gem --no-document")
       expect(
         Canon::Comparison.equivalent?(
           File.read(File.join(repo_root, "examples/ci/expected.xml")),
