@@ -1,4 +1,4 @@
-# Allocation budgets (TODO.sota/04, W3.3): the median GC.stat
+# Allocation budgets (W3.3): the median GC.stat
 # :total_allocated_objects delta per lane, measured over 15 runs
 # after one warmup. The committed number is the CEILING — the gate
 # fails when a lane's median exceeds it. Object counting is exact,

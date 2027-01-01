@@ -3,8 +3,8 @@
 require "spec_helper"
 require "yaml"
 
-# Canon-level gate over the vendored yaml-test-suite (TODO.sota/06,
-# W2.1): every parseable case runs canonicalize∘reparse idempotence
+# Canon-level gate over the vendored yaml-test-suite (W2.1):
+# every parseable case runs canonicalize∘reparse idempotence
 # and comparison stability — the canonical form re-parses to a
 # document canon deems equivalent to the source, and formatting is a
 # fixed point. Engine internals (the suite's own tree/json blocks)

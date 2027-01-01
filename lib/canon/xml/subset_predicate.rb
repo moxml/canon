@@ -10,7 +10,7 @@ module Canon
     # where the predicate is an XPath 1.0 boolean expression over the
     # candidate node (element, text, comment, PI, attribute or
     # namespace node). The predicate grammar is the closed set the
-    # suite uses (TODO.sota/05):
+    # suite uses (W1.1):
     #
     # - and / or / not(), parentheses
     # - self::text(), self::node(), self::pfx:Name

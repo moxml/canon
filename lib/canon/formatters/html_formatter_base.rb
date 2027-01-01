@@ -114,7 +114,7 @@ module Canon
       end
 
       # Sort element attributes alphabetically throughout document
-      # (the shared canonical attribute order — TODO.sota/03)
+      # (the shared canonical attribute order)
       # @param doc [Moxml::Document] Parsed document
       def self.sort_attributes(doc)
         Canon::Xml::AttributeSorter.sort!(doc)
@@ -215,7 +215,7 @@ module Canon
         # existed). Collapse those self-inserted newlines to the same
         # canonical space — without this, format is not idempotent:
         # pass 1 emits "</p>\n<br>", pass 2 answers "</p> <br>"
-        # (the property suite, TODO.sota/03).
+        # (the property suite).
         html.gsub(AFTER_BLOCK_NEWLINE_PATTERN, '\1 \3')
       end
 

@@ -1,4 +1,4 @@
-# Allocation-budget reference lane (TODO.sota/04, W3.3): the budgets
+# Allocation-budget reference lane (W3.3): the budgets
 # are REFERENCE-LANE numbers — object counts shift with the platform,
 # the Ruby version's stdlib, and the engine resolution — so the gate
 # runs ONLY here (one pinned lane) and skips in every other leg

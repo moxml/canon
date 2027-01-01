@@ -4,7 +4,7 @@ require "spec_helper"
 require "yaml"
 
 # W6.3 review gates for the canonical-form documents
-# (TODO.sota/08): docs/_references/html-canonical-form.adoc and
+# docs/_references/html-canonical-form.adoc and
 # yaml-canonical-form.adoc must match SHIPPED behavior — the law
 # tokens asserted here read the formatters' own constants and
 # methods, so a formatter change without a doc update fails.

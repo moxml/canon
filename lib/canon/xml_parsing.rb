@@ -333,7 +333,7 @@ module Canon
       # Readonly by default: canon reads engine documents (conversion,
       # serialization) — leptris memoizes reads on readonly documents,
       # and mutation is refused loudly rather than silently corrupting.
-      # Mutating lanes (the attribute sorter, TODO.sota/03) opt out
+      # Mutating lanes (the attribute sorter) opt out
       # explicitly with readonly: false.
       def moxml_parse(xml_string, options)
         readonly = options.fetch(:readonly, true)

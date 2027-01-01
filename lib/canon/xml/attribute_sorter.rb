@@ -6,8 +6,7 @@ module Canon
     # re-attached in lexicographic name order. Both canonical lanes
     # consume this — the HTML formatter base and the XML pretty
     # printer — so attribute order is invariant across formats and
-    # across input orderings (the equivalence-respect property,
-    # TODO.sota/03).
+    # across input orderings (the equivalence-respect property).
     module AttributeSorter
       module_function
 

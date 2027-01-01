@@ -4,7 +4,7 @@ require "spec_helper"
 require "yaml"
 
 # W6.3 review gate for docs/_references/comparison-theory.adoc
-# (TODO.sota/07): the theory document must match SHIPPED behavior —
+# the theory document must match SHIPPED behavior —
 # every registry dimension and behavior token appears in the
 # document, and every profile row equals the resolver's output.
 # A dimension or behavior added to the registry without a §2 entry,
