@@ -858,3 +858,17 @@ PDF/A-3-shaped containers with embedded XML streams;
 `cii-zugferd-2.6-extended.xml` is the ZUGFeRD 2.6 attachment),
 exercised by `spec/canon/profiles/einvoice/facturx_pdf_spec.rb`. This
 document is gated by `spec/canon/docs/einvoicing_spec.rb`.
+
+== 11. Application policy layer
+
+The e-invoicing profile is the reference implementation of
+`Canon::Policy` (moxml/canon#549): `Canon::Profiles::Einvoice.policy`
+returns the registered `:einvoice` policy carrying identity selectors,
+typed comparators, change classification, validation-result ingestion
+and schema-version declarations. `Einvoice.compare` / `equivalent?` /
+`validate` accept `policy:` (a `Canon::Policy`, registered name, or nil
+for the reference policy), `Einvoice.classify` classifies a
+`Difference` through that policy, and `DiffResult#classified_differences`
+pairs every `Difference` with a `Canon::Policy::ChangeClassification`.
+See link:_references/policies[Policies and profiles] for the full API,
+boundary rules and the non-einvoice OpenAPI example policy.

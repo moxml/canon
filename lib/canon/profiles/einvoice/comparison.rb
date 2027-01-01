@@ -189,6 +189,26 @@ module Canon
             "to #{@after.inspect}"
         end
 
+        # Converts this difference into a Canon::Policy::Change suitable
+        # for policy classification (path, kind, before/after and
+        # facet/key/field context).
+        #
+        # @return [Canon::Policy::Change]
+        def to_policy_change
+          Canon::Policy::Change.new(
+            path: policy_path,
+            kind: policy_kind,
+            before: @before,
+            after: @after,
+            context: {
+              facet: @facet,
+              key: @key,
+              field: @field,
+              line: @line&.to_h,
+            },
+          )
+        end
+
         # @return [Hash] structured representation
         def to_h
           if @line
@@ -212,6 +232,59 @@ module Canon
         def hash
           [self.class, @facet, @kind, @key, @field, @before, @after,
            @line].hash
+        end
+
+        private
+
+        def policy_path
+          case @facet
+          when :header then "header/#{@field}"
+          when :party then "party/#{@key}/#{@field}"
+          when :line
+            @field ? "line/#{@key}/#{@field}" : "line/#{@key}"
+          when :totals then "totals/#{@field}"
+          else "#{@facet}/#{@field || @key}"
+          end
+        end
+
+        def policy_kind
+          if @facet == :line && %i[added removed].include?(@kind)
+            @kind
+          else
+            :changed
+          end
+        end
+      end
+
+      # A Difference paired with its policy classification.
+      class ClassifiedDifference
+        # @return [Difference] the underlying difference
+        attr_reader :difference
+        # @return [Canon::Policy::ChangeClassification] classification
+        attr_reader :classification
+
+        def initialize(difference, classification)
+          @difference = difference
+          @classification = classification
+        end
+
+        # @return [Hash] `{ difference: ..., classification: ... }`
+        def to_h
+          {
+            difference: @difference.to_h,
+            classification: @classification.to_h,
+          }
+        end
+
+        def ==(other)
+          other.is_a?(ClassifiedDifference) &&
+            other.difference == @difference &&
+            other.classification == @classification
+        end
+        alias eql? ==
+
+        def hash
+          [self.class, @difference, @classification].hash
         end
       end
 
@@ -285,6 +358,19 @@ module Canon
             @totals_changes.map { |change| totals_difference(change) },
           )
           items
+        end
+
+        # @param policy [Canon::Policy, Symbol, String, nil] policy used
+        #   to classify each difference (default `:einvoice`)
+        # @return [Array<ClassifiedDifference>] differences with policy
+        #   classifications
+        def classified_differences(policy: nil)
+          active = Einvoice.resolve_policy(policy)
+          differences.map do |difference|
+            ClassifiedDifference.new(
+              difference, Einvoice.classify(difference, policy: active)
+            )
+          end
         end
 
         # The tolerance rendered as an exact decimal string ("0", "0.01").
@@ -393,10 +479,14 @@ module Canon
         # @param profile [Symbol, String] profile selector
         # @param tolerance [Numeric, String, BigDecimal] monetary
         #   tolerance (default 0)
+        # @param policy [Canon::Policy, Symbol, String, nil] application
+        #   policy (default `:einvoice`)
         # @return [DiffResult]
         # @raise [ProfileMismatchError] different concrete profiles
         # @raise [InvalidToleranceError] invalid tolerance
-        def compare(first, second, profile: :auto, tolerance: 0)
+        def compare(first, second, profile: :auto, tolerance: 0,
+                    policy: nil)
+          active_policy = Einvoice.resolve_policy(policy)
           first_doc = Einvoice.coerce_document(first, profile: profile)
           second_doc = Einvoice.coerce_document(second, profile: profile)
           if first_doc.profile != second_doc.profile
@@ -409,20 +499,23 @@ module Canon
           first_facets = first_doc.facets
           second_facets = second_doc.facets
           added, removed, changed = compare_lines(
-            first_facets[:lines], second_facets[:lines], tol
+            first_facets[:lines], second_facets[:lines], tol, active_policy
           )
           DiffResult.new(
             profile: first_doc.profile,
             tolerance: tol,
             header_changes: compare_header(first_facets[:header],
-                                           second_facets[:header]),
+                                           second_facets[:header],
+                                           active_policy),
             party_changes: compare_parties(first_facets[:parties],
-                                           second_facets[:parties]),
+                                           second_facets[:parties],
+                                           active_policy),
             lines_added: added,
             lines_removed: removed,
             lines_changed: changed,
             totals_changes: compare_totals(first_facets[:totals],
-                                           second_facets[:totals], tol),
+                                           second_facets[:totals], tol,
+                                           active_policy),
           )
         end
 
@@ -442,76 +535,56 @@ module Canon
 
         # Renders an exact decimal Rational as a plain decimal string.
         def decimal_string(value)
-          value = Rational(value)
-          return value.numerator.to_s if value.denominator == 1
-
-          scale = 0
-          power = 1
-          while scale <= 30
-            scaled = value * power
-            if scaled.denominator == 1
-              return format_scaled(scaled.to_i, scale)
-            end
-
-            power *= 10
-            scale += 1
-          end
-          value.to_s
+          Canon::Policy::Comparator.decimal_string(value)
         end
 
-        def format_scaled(integer, scale)
-          sign = integer.negative? ? "-" : ""
-          digits = integer.abs.to_s
-          if digits.length <= scale
-            digits = ("0" * (scale - digits.length + 1)) + digits
-          end
-          split = digits.length - scale
-          fractional = digits[split..].sub(/0+\z/, "")
-          fractional = "0" if fractional.empty?
-          "#{sign}#{digits[0...split]}.#{fractional}"
-        end
-
-        def compare_header(first, second)
+        def compare_header(first, second, policy)
           Einvoice::HEADER_FIELDS.filter_map do |field|
+            next unless policy.allowed_path?("header/#{field}")
+
             before = first[field]
             after = second[field]
-            next if before == after
+            next if policy.compare_values(:string, before, after)
 
             FieldChange.new(field, before, after)
           end
         end
 
-        def compare_parties(first, second)
-          alignment = party_alignment(first, second)
+        def compare_parties(first, second, policy)
+          alignment = party_alignment(first, second, policy)
           %i[supplier customer].filter_map do |role|
             aligned_role = alignment.fetch(role)
             before_party = first[role]
             after_party = second[aligned_role]
-            changes = party_field_changes(before_party, after_party)
-            unless aligned_role == role
+            changes = party_field_changes(before_party, after_party, role,
+                                          policy)
+            if aligned_role != role && policy.allowed_path?("party/#{role}/role")
               changes.unshift(FieldChange.new(:role, role.to_s,
                                               aligned_role.to_s))
             end
             next if changes.empty?
 
             PartyChange.new(
-              role, party_identity_value(before_party, after_party), changes
+              role,
+              party_identity_value(before_party, after_party, policy), changes
             )
           end
         end
 
-        def party_field_changes(before_party, after_party)
+        def party_field_changes(before_party, after_party, role, policy)
           Einvoice::PARTY_FIELDS.filter_map do |field|
+            next unless policy.allowed_path?("party/#{role}/#{field}")
+
             before = before_party[field]
             after = after_party[field]
-            next if before == after
+            next if policy.compare_values(:string, before, after)
 
             FieldChange.new(field, before, after)
           end
         end
 
-        def party_alignment(first, second)
-          if swapped_parties?(first, second)
+        def party_alignment(first, second, policy)
+          if swapped_parties?(first, second, policy)
             { supplier: :customer, customer: :supplier }
           else
             { supplier: :supplier, customer: :customer }
@@ -520,11 +593,11 @@ module Canon
 
         # True when the two invoices' supplier and customer identities
         # exchanged places (identity = endpoint ID, else name).
-        def swapped_parties?(first, second)
-          first_supplier = party_identity(first[:supplier])
-          first_customer = party_identity(first[:customer])
-          second_supplier = party_identity(second[:supplier])
-          second_customer = party_identity(second[:customer])
+        def swapped_parties?(first, second, policy)
+          first_supplier = party_identity(first[:supplier], policy)
+          first_customer = party_identity(first[:customer], policy)
+          second_supplier = party_identity(second[:supplier], policy)
+          second_customer = party_identity(second[:customer], policy)
           return false if [first_supplier, first_customer, second_supplier,
                            second_customer].any?(&:nil?)
           return false if first_supplier == first_customer
@@ -533,34 +606,33 @@ module Canon
             first_customer == second_supplier
         end
 
-        def party_identity(party)
-          return nil if party.nil?
-
-          if party[:endpoint_id]
-            [:endpoint_id, party[:endpoint_id]]
-          elsif party[:name]
-            [:name, party[:name]]
-          end
+        def party_identity(party, policy = nil)
+          active_policy = Einvoice.resolve_policy(policy)
+          active_policy.select_identity(:party_identity, party)
         end
 
-        def party_identity_value(before_party, after_party)
-          identity = party_identity(before_party) ||
-            party_identity(after_party)
+        def party_identity_value(before_party, after_party, policy)
+          identity = party_identity(before_party, policy) ||
+            party_identity(after_party, policy)
           identity&.last
         end
 
-        def compare_lines(first_lines, second_lines, tolerance)
-          before_map = keyed_lines(first_lines)
-          after_map = keyed_lines(second_lines)
-          added = (after_map.keys - before_map.keys).sort.map do |key|
+        def compare_lines(first_lines, second_lines, tolerance, policy)
+          before_map = keyed_lines(first_lines, policy)
+          after_map = keyed_lines(second_lines, policy)
+          added = (after_map.keys - before_map.keys).sort.filter_map do |key|
+            next unless policy.allowed_path?("line/#{key}")
+
             snapshot_line(key, after_map[key])
           end
-          removed = (before_map.keys - after_map.keys).sort.map do |key|
+          removed = (before_map.keys - after_map.keys).sort.filter_map do |key|
+            next unless policy.allowed_path?("line/#{key}")
+
             snapshot_line(key, before_map[key])
           end
           changed = (before_map.keys & after_map.keys).sort.filter_map do |key|
-            changes = line_field_changes(before_map[key], after_map[key],
-                                         tolerance)
+            changes = line_field_changes(key, before_map[key], after_map[key],
+                                         tolerance, policy)
             next if changes.empty?
 
             LineChange.new(key, changes)
@@ -568,9 +640,10 @@ module Canon
           [added, removed, changed]
         end
 
-        def keyed_lines(lines)
+        def keyed_lines(lines, policy = nil)
+          active_policy = Einvoice.resolve_policy(policy)
           lines.each_with_index.with_object({}) do |(line, index), result|
-            base = line[:id]
+            base = active_policy.select_identity(:line_id, line)
             base = "(line #{index + 1})" if base.nil? || base.empty?
             key = unique_key(base, result)
             result[key] = line
@@ -592,55 +665,54 @@ module Canon
           Line.new(key, fields)
         end
 
-        def line_field_changes(before_line, after_line, tolerance)
+        def line_field_changes(key, before_line, after_line, tolerance,
+                               policy)
           Einvoice::LINE_FIELDS.filter_map do |field|
+            next unless policy.allowed_path?("line/#{key}/#{field}")
+
             before = before_line[field]
             after = after_line[field]
-            next if line_field_equal?(field, before, after, tolerance)
+            next if line_field_equal?(field, before, after, tolerance, policy)
 
             FieldChange.new(field, before, after)
           end
         end
 
-        def line_field_equal?(field, before, after, tolerance)
+        def line_field_equal?(field, before, after, tolerance, policy)
           if LINE_MONETARY_FIELDS.include?(field)
-            numbers_equal?(before, after, tolerance, numeric_tolerance: true)
+            policy.compare_values(:decimal, before, after,
+                                  tolerance: tolerance)
           elsif LINE_NUMERIC_FIELDS.include?(field)
-            numbers_equal?(before, after, tolerance, numeric_tolerance: false)
+            policy.compare_values(:decimal, before, after)
           else
-            before == after
+            policy.compare_values(:string, before, after)
           end
         end
 
-        def compare_totals(first, second, tolerance)
+        def compare_totals(first, second, tolerance, policy)
           Einvoice::TOTAL_FIELDS.filter_map do |field|
+            next unless policy.allowed_path?("totals/#{field}")
+
             before = first[field]
             after = second[field]
-            next if numbers_equal?(before, after, tolerance,
-                                   numeric_tolerance: true)
+            next if policy.compare_values(:decimal, before, after,
+                                          tolerance: tolerance)
 
             FieldChange.new(field, before, after)
           end
         end
 
-        def numbers_equal?(before, after, tolerance, numeric_tolerance:)
-          return before == after if before.nil? || after.nil?
-
-          left = decimal(before)
-          right = decimal(after)
-          return before == after if left.nil? || right.nil?
-          return left == right unless numeric_tolerance
-
-          (left - right).abs <= tolerance
+        def numbers_equal?(before, after, tolerance, numeric_tolerance: true,
+                           policy: nil)
+          active_policy = Einvoice.resolve_policy(policy)
+          active_policy.compare_values(
+            :decimal, before, after,
+            tolerance: numeric_tolerance ? tolerance : nil
+          )
         end
 
         def decimal(value)
-          text = value.to_s.strip
-          return nil if text.empty?
-
-          Rational(text)
-        rescue ArgumentError, TypeError, ZeroDivisionError
-          nil
+          Canon::Policy::Comparator.parse_decimal(value)
         end
       end
     end

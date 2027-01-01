@@ -141,6 +141,7 @@ Choose your interface:
 * link:_references/yaml-schema-aware-diff[YAML schema-aware diff] - Native YAML tags, anchors/aliases, merge keys, multi-document streams and JSON Schema 2020-12 binding
 * link:_references/toml-schema-aware-diff[TOML schema-aware diff] - Native TOML 1.1 types, tables/inline tables/dotted keys, arrays of tables and JSON Schema 2020-12 mapping (no null)
 * link:_references/schema-aware-merge[Schema-aware merge] - Schema-driven ordering, identity, choice/substitution conflicts, typed values and schema conflict annotations for `canon merge --schema` (L3)
+* link:_references/policies[Policies and profiles] - Application policy layer: identity, comparators, paths, classification, validation ingestion and schema versions
 * link:_references/cose-scitt-c2pa[COSE_Sign1, SCITT and C2PA] - Deterministic CBOR preimages, receipts and claim signatures for transparency and content provenance
 * link:features/configuration-profiles/[Configuration Profiles] - YAML presets with element-level whitespace control
 * link:understanding/architecture/#match-profiles[Match Profiles] - Pre-configured comparison strategies

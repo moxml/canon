@@ -1,0 +1,376 @@
+= Application policies and profiles (moxml/canon#549)
+
+Canon's core guarantees *schema-level* correctness: structure, types,
+identity declarations, canonicalization and compatibility primitives.
+Domain rules belong to an application *policy* (also called a profile):
+which items align by which identity, which typed values are equivalent
+within which tolerance, which paths are ignored or included, how changes
+are labelled and scored, how external validator results are ingested,
+and which schema versions may act as source or target.
+
+Policies are deliberately partial. A policy packages application rules
+on top of the core; it is not a tax-law, OpenAPI or domain rule engine.
+Canon ships `Canon::Profiles::Einvoice` as a reference policy and leaves
+the rules canon cannot decide to users or reference profiles.
+
+== 1. Boundary: core vs policy
+
+[cols="1,2a",options="header"]
+|===
+| Layer | Responsibility
+
+| Canon core
+| Schema-level structure, types, canonical forms and digests,
+identity declarations, compatibility primitives, deterministic
+difference/merge mechanics. The core never guesses a domain rule.
+
+| Application policy
+| Identity selectors, typed comparators and tolerances, ignore/include
+paths, change classification (labels, severities, explanations),
+validation-result ingestion (Schematron SVRL, XSD, JSON Schema), and
+schema-version direction. Policies are registered under a name, can be
+derived from a reference profile, and are supplied to profile APIs.
+|===
+
+== 2. Policy instances and registry
+
+A policy is created with `Canon::Policy.new(name, label:, description:)`
+and configured in its block, or registered directly:
+
+[source,ruby]
+----
+policy = Canon::Policy.new(:openapi_compat,
+                           label: "OpenAPI compatibility policy") do |p|
+  p.identity(:operation_id) { |operation| operation[:operationId] }
+  p.schema_version(:openapi_31, direction: :both)
+  p.schema_version(:openapi_32, direction: :target)
+end
+
+Canon::Policy.register(policy)
+Canon::Policy.fetch(:openapi_compat)   # => #<Canon::Policy ...>
+Canon::Policy.registered?(:openapi_compat)
+Canon::Policy.names
+----
+
+`Canon::Policy.register(:name, base: :einvoice) { |p| ... }` builds and
+registers a policy in one call; `register(policy, replace: true)`
+replaces an existing registration. `Canon::Policy.fetch(name)` raises
+`Canon::Policy::UnknownPolicyError` for an unknown name, and
+duplicate names raise `Canon::Policy::DuplicatePolicyError`.
+`Canon::Policy.unregister(name)` removes a registration (used by tests
+for isolation).
+
+`policy.derive(name) { |p| ... }` copies the identities, comparators,
+ignore/include paths, classification hooks, default classification,
+validation ingesters and schema versions from the receiver, then applies
+the block. `policy.to_h` returns a JSON-ready description of the policy
+(name, label, description, identity/comparator names, path patterns and
+schema versions). Derive from the e-invoicing reference policy to
+customize one rule without copying the rest:
+
+[source,ruby]
+----
+einvoice = Canon::Profiles::Einvoice.policy
+no_notes = einvoice.derive(:einvoice_no_notes) do |p|
+  p.ignore_paths "header/notes"
+end
+----
+
+== 3. Identity selectors
+
+`identity(name) { |item| ... }` registers a selector returning an
+alignment key for a domain item (line, party, operation, ...).
+Selectors must be a `Proc` or `Method`; invalid selectors raise
+`Canon::Policy::InvalidPolicyError`.
+
+[source,ruby]
+----
+policy.identity(:line_id) { |line| line[:id] }
+policy.identity_names               # => [:line_id]
+policy.identity?(:line_id)          # => true
+policy.select_identity(:line_id, { id: "L-1" })  # => "L-1"
+----
+
+`select_identity` raises `Canon::Policy::UnknownIdentityError` for an
+unknown selector name. The `Canon::Policy::Identity` value object
+exposes `name`, `selector`, `call(item)` and `to_h`;
+`identity_definitions` returns the registered identity objects.
+
+== 4. Typed value comparators and tolerances
+
+`comparator(name) { |before, after, tolerance:, context:| ... }`
+registers a comparator callable returning truthy when two values are
+equivalent. Built-ins are installed on every policy:
+
+* `:string` — exact equality (`before == after`);
+* `:decimal` — exact decimal comparison. Numeric strings are parsed as
+  exact `Rational` values (no binary floating point); non-decimal values
+  fall back to raw equality. An optional `tolerance:` must be a
+  non-negative exact decimal (`Numeric`, `String`, `Rational` or
+  `BigDecimal`); a negative or non-numeric tolerance raises
+  `Canon::Policy::InvalidToleranceError`.
+
+[source,ruby]
+----
+policy.comparator(:case_insensitive) do |before, after, **_options|
+  before.to_s.casecmp?(after.to_s)
+end
+policy.comparator_names
+# => [:string, :decimal, :case_insensitive]
+policy.compare_values(:case_insensitive, "ABC", "abc")  # => true
+policy.compare_values(:decimal, "1.00", "1.0")          # => true
+policy.compare_values(:decimal, "100.00", "100.01",
+                      tolerance: "0.01")                # => true
+----
+
+`compare_values(name, before, after, tolerance:, context:)` raises
+`Canon::Policy::UnknownComparatorError` for an unknown name; an invalid
+custom callable raises `Canon::Policy::InvalidComparatorError` at
+registration. A custom comparator must accept the `tolerance:` and
+`context:` keywords (or absorb extra keywords with `**_options`, as
+above). The built-in callables live in `Canon::Policy::Comparator`.
+
+== 5. Ignore and include paths
+
+Paths are slash-separated strings such as `header/notes`,
+`party/supplier/name`, `line/1/amount`, `line/1` and
+`totals/payable_amount`. Patterns may be exact strings, globs
+(`party/*/name`, `totals/*`), `Regexp` values, or `Proc` values
+receiving the path and returning truthy to match. Invalid patterns raise
+`Canon::Policy::InvalidPathError`.
+
+[source,ruby]
+----
+policy.ignore_paths "header/notes", "line/*/quantity"
+policy.include_paths "totals/*", %r{\Aline/\d+/amount\z}
+policy.ignored?("header/notes")        # => true
+policy.included?("totals/tax_amount")  # => true
+policy.allowed_path?("header/number")  # => false (not included)
+----
+
+`ignored?(path)` tests the ignore patterns; `included?(path)` is true
+when no include patterns are registered or when one matches;
+`allowed_path?(path)` is true when the path is neither ignored nor
+excluded by include patterns. Include patterns restrict comparison to
+matching paths.
+
+== 6. Change classification
+
+`classifier { |change| ... }` registers a classification hook.
+Hooks run in registration order; each receives a
+`Canon::Policy::Change` with `path`, `kind`, `before`, `after` and
+`context` (an arbitrary hash, e.g. `facet:`, `key:`, `field:` in the
+e-invoicing profile) and returns:
+
+* a `Canon::Policy::ChangeClassification` (`label:`, `severity:`,
+  `explanation:`);
+* a Hash with those keys (symbol or string keys);
+* a String or Symbol used as the label; or
+* `nil` to defer to the next hook.
+
+The first non-nil result wins; when no hook matches, the default
+classification is used (`set_default_classification(label:, severity:,
+explanation:)` or `change.kind.to_s` with severity `:info`). Severities
+are `:info`, `:warning` and `:error`; unknown severities raise
+`Canon::Policy::InvalidClassificationError`. `clear_classifiers`
+removes the inherited hooks when a derived policy replaces the base
+profile's classification rules.
+
+[source,ruby]
+----
+policy.classifier do |change|
+  if change.kind == :removed
+    { label: "breaking removal", severity: :error,
+      explanation: "A documented element was removed." }
+  elsif change.path.start_with?("components/schemas/")
+    { label: "schema shape change", severity: :warning,
+      explanation: "A component schema changed." }
+  end
+end
+policy.classify(Canon::Policy::Change.new(
+  path: "paths/~1pets/delete", kind: :removed
+)).to_h
+# => { label: "breaking removal", severity: :error, ... }
+----
+
+`ChangeClassification` exposes `label`, `severity`, `explanation`,
+`to_h` and value equality. `Change` is constructed with `path:`, `kind:`,
+`before:`, `after:` and `context:` and has `to_h` and value equality;
+coercion rejects other types with `Canon::Policy::InvalidChangeError`.
+
+== 7. Validation-result ingestion
+
+Policies ingest external validation results without coupling the core to
+one validator:
+
+* `:svrl` — Schematron SVRL XML (`failed-assert` and
+  `successful-report`, with `location`, `test`, `role` and `id`
+  attributes and a `text` child), or a Hash/Array of structured issues
+  (`failed_asserts`, `reports`, `issues`/`errors`). `failed-assert`
+  defaults to `:error`, `successful-report` to `:info`, and `role`
+  aliases such as `warn` normalize to canon severities.
+* `:xsd` — `true`/`false`, a Hash (`valid:`, `errors:`/`issues:`/
+  `messages:`), an issue Hash, an Array of issues, or xmllint-style
+  error lines.
+* `:json_schema` — `true`/`false`, a Hash (`valid:`, `errors:`/`issues:`),
+  an issue Hash, an Array, or a String. JSON Schema output fields map
+  as `instanceLocation`/`path` → `location`, `keywordLocation`/`test` →
+  `test`, `error`/`message` → `message`.
+
+`ingest_validation(format, result, source:)` returns normalized
+`Canon::Policy::ValidationIssue` entries (`source`, `severity`,
+`message`, `location`, `line`, `column`, `test`, `code`). Custom formats
+are registered with `validation_ingester(:format) { |result, source| ... }`
+and may return a `ValidationIssue`, Hash, String, Array of those, or
+nil. Invalid results raise `Canon::Policy::InvalidValidationError`;
+unknown formats raise `Canon::Policy::UnsupportedValidationFormatError`.
+
+[source,ruby]
+----
+policy.ingest_validation(
+  :json_schema,
+  { valid: false,
+    errors: [{ keywordLocation: "#/type", instanceLocation: "/total",
+               error: "is not a number" }] }
+).first.to_h
+# => { source: :json_schema, severity: :error, message: "is not a number",
+#      location: "/total", test: "#/type", ... }
+
+report = policy.validation_report(
+  svrl: svrl_xml,
+  xsd: { valid: true },
+  json_schema: { valid: false, errors: ["schema mismatch"] }
+)
+report.policy      # => :einvoice
+report.sources     # => [:svrl, :xsd, :json_schema]
+report.valid?      # => false
+report.errors      # error-severity issues
+report.exit_code   # => 1
+----
+
+`Canon::Policy::ValidationReport` exposes `policy`, `sources`, `issues`,
+`valid?`, `errors`, `warnings`, `infos`, `exit_code`, `to_h` and value
+equality. The e-invoicing profile's `ValidationIssue` is the same class
+as `Canon::Policy::ValidationIssue`.
+
+== 8. Schema versions and direction
+
+`schema_version(name, direction: :both, label:)` declares a schema
+version and the direction(s) it may participate in:
+
+* `:source` — old/input side only;
+* `:target` — new/output side only;
+* `:both` — either side (the default).
+
+[source,ruby]
+----
+policy.schema_version(:en16931_2017, direction: :both,
+                                     label: "EN 16931:2017")
+policy.schema_version(:openapi_32, direction: :target,
+                                   label: "OpenAPI 3.2")
+policy.direction_for(:openapi_32)             # => :target
+policy.allowed_direction?(:openapi_32, :target) # => true
+policy.allowed_direction?(:openapi_32, :source) # => false
+policy.schema_versions.map(&:to_h)
+----
+
+`Canon::Policy::SchemaVersion` exposes `name`, `direction`, `label`,
+`allows?(direction)` and `to_h`. Invalid directions raise
+`Canon::Policy::InvalidSchemaVersionError`; unknown versions raise
+`Canon::Policy::UnknownSchemaVersionError`. A `:both` version allows
+`:source`, `:target` and `:both`; a one-direction version allows only
+its direction; querying `:both` is allowed only by a `:both` version.
+
+== 9. E-invoicing reference profile
+
+`Canon::Profiles::Einvoice.policy` returns the registered policy
+`:einvoice` (built on first access by
+`Canon::Profiles::Einvoice::PolicyDefinition`). It carries:
+
+* identity selectors `:line_id` (line `:id` field) and
+  `:party_identity` (`[:endpoint_id, value]` or `[:name, value]`), used
+  by faceted line/party alignment;
+* comparators `:decimal` (monetary line fields, numeric line fields and
+  totals, with exact `Rational` arithmetic and tolerance) and `:string`
+  (all other fields);
+* classification hooks: party role swaps are `:warning` labels
+  ("party role swapped"), line additions are `:info` ("line added"),
+  line removals are `:warning` ("line removed"), monetary line/total
+  changes are `:warning` ("monetary amount changed" / "monetary total
+  changed"), header and other fields carry descriptive labels, and the
+  default is "invoice change" (`:info`);
+* schema versions `:en16931_2017`, `:en16931_2026`, `:facturx`,
+  `:xrechnung`, `:peppol_bis`, `:ksef_fa3` (all `:both`);
+* built-in `:svrl` and `:xsd` validation ingestion, used by
+  `Einvoice.validate`.
+
+The profile remains deliberately partial: canon bundles no XSD or
+Schematron rule files and no tax-law rule engine. Comparison and
+validation accept `policy:` (a `Canon::Policy`, registered name, or nil
+for `:einvoice`):
+
+[source,ruby]
+----
+result = Canon::Profiles::Einvoice.compare(first, second,
+                                           tolerance: "0.01",
+                                           policy: custom_policy)
+result.classified_differences.each do |classified|
+  classified.difference.to_h
+  classified.classification.to_h  # label, severity, explanation
+end
+
+Canon::Profiles::Einvoice.classify(difference)  # policy classification
+Canon::Profiles::Einvoice.equivalent?(first, second, policy: custom_policy)
+Canon::Profiles::Einvoice.validate(invoice,
+  schematron_result: svrl, policy: custom_policy)
+----
+
+`DiffResult#classified_differences(policy:)` returns
+`ClassifiedDifference` values pairing each `Difference` with its
+`ChangeClassification`. Existing `DiffResult#to_h`, `differences` and
+`equivalent?` outputs are unchanged.
+
+== 10. Non-einvoice example: OpenAPI compatibility policy
+
+The OpenAPI policy below uses only the public policy API; it is
+application policy, not canon core. Schema versions capture
+request/response compatibility direction (3.2 may be a target; 3.1 may
+be either side), removals are breaking, component schema edits are
+warnings, and `x-internal` paths are ignored:
+
+[source,ruby]
+----
+openapi = Canon::Policy.register(:openapi_compat,
+                                 label: "OpenAPI compatibility policy") do |p|
+  p.identity(:operation_id) { |operation| operation[:operationId] }
+  p.comparator(:case_insensitive) do |before, after, **_options|
+    before.to_s.casecmp?(after.to_s)
+  end
+  p.ignore_paths "paths/*/x-internal", %r{\Adescription\z}
+  p.classifier do |change|
+    if change.kind == :removed
+      { label: "breaking removal", severity: :error,
+        explanation: "A documented element was removed." }
+    elsif change.path.start_with?("components/schemas/")
+      { label: "schema shape change", severity: :warning,
+        explanation: "A component schema changed." }
+    end
+  end
+  p.schema_version(:openapi_31, direction: :both, label: "OpenAPI 3.1")
+  p.schema_version(:openapi_32, direction: :target, label: "OpenAPI 3.2")
+end
+
+openapi.select_identity(:operation_id, { operationId: "listPets" })
+openapi.compare_values(:case_insensitive, "GET", "get")
+openapi.allowed_path?("paths/~1pets/x-internal")   # => false
+openapi.classify(Canon::Policy::Change.new(
+  path: "paths/~1pets/delete", kind: :removed
+)).severity                                       # => :error
+openapi.allowed_direction?(:openapi_32, :target)  # => true
+openapi.allowed_direction?(:openapi_32, :source)  # => false
+----
+
+This example is exercised by `spec/canon/policy_spec.rb`; the
+e-invoicing integration is exercised by
+`spec/canon/profiles/einvoice/policy_spec.rb` and the documentation
+tokens by `spec/canon/docs/policies_spec.rb`.

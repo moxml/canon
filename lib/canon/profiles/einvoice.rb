@@ -301,6 +301,7 @@ module Canon
       autoload :Batch, "canon/profiles/einvoice/batch"
       autoload :Canonical, "canon/profiles/einvoice/canonical"
       autoload :Cii, "canon/profiles/einvoice/cii"
+      autoload :ClassifiedDifference, "canon/profiles/einvoice/comparison"
       autoload :Command, "canon/profiles/einvoice/command"
       autoload :Comparison, "canon/profiles/einvoice/comparison"
       autoload :DiffResult, "canon/profiles/einvoice/comparison"
@@ -312,6 +313,7 @@ module Canon
       autoload :Line, "canon/profiles/einvoice/comparison"
       autoload :LineChange, "canon/profiles/einvoice/comparison"
       autoload :PartyChange, "canon/profiles/einvoice/comparison"
+      autoload :PolicyDefinition, "canon/profiles/einvoice/policy"
       autoload :Query, "canon/profiles/einvoice/query"
       autoload :Ubl, "canon/profiles/einvoice/ubl"
       autoload :Validation, "canon/profiles/einvoice/validation"
@@ -341,6 +343,46 @@ module Canon
         # input-normalization seam for compare and validate.
         def coerce_document(input, profile: :auto)
           input.is_a?(Document) ? input : document(input, profile: profile)
+        end
+
+        # The registered reference policy for EN 16931 e-invoicing
+        # (Canon::Policy name `:einvoice`). Builds and registers it on
+        # first access.
+        #
+        # @return [Canon::Policy]
+        def policy
+          return Canon::Policy.fetch(PolicyDefinition::NAME) if
+            Canon::Policy.registered?(PolicyDefinition::NAME)
+
+          PolicyDefinition.build
+        end
+
+        # Resolves a policy argument (nil, Canon::Policy, or registered
+        # policy name) to a Canon::Policy instance.
+        def resolve_policy(policy)
+          return self.policy if policy.nil?
+          return policy if policy.is_a?(Canon::Policy)
+          if policy.is_a?(Symbol) || policy.is_a?(String)
+            return Canon::Policy.fetch(policy)
+          end
+
+          raise Canon::Policy::InvalidPolicyError,
+                "Expected a Canon::Policy or registered policy name, " \
+                "got #{policy.class}"
+        end
+
+        # Classifies a change (an Einvoice::Difference or a
+        # Canon::Policy::Change/Hash) using the active policy.
+        #
+        # @return [Canon::Policy::ChangeClassification]
+        def classify(change, policy: nil)
+          active = resolve_policy(policy)
+          target = if change.is_a?(Difference)
+                     change.to_policy_change
+                   else
+                     change
+                   end
+          active.classify(target)
         end
 
         # The profile's canonical form (see {Canonical} for the rules):
@@ -382,17 +424,23 @@ module Canon
         # @param profile [Symbol, String] profile selector
         # @param tolerance [Numeric, String, BigDecimal] monetary
         #   tolerance (default 0 — exact BigDecimal comparison)
+        # @param policy [Canon::Policy, Symbol, String, nil] application
+        #   policy (default the registered `:einvoice` reference policy)
         # @return [DiffResult] structured differences
-        def compare(first, second, profile: :auto, tolerance: 0)
+        def compare(first, second, profile: :auto, tolerance: 0,
+                    policy: nil)
           Comparison.compare(first, second, profile: profile,
-                                            tolerance: tolerance)
+                                            tolerance: tolerance,
+                                            policy: policy)
         end
 
         # True when two invoices are equivalent under {compare}: no
         # header, party, line or totals differences outside tolerance.
-        def equivalent?(first, second, profile: :auto, tolerance: 0)
+        def equivalent?(first, second, profile: :auto, tolerance: 0,
+                        policy: nil)
           compare(first, second, profile: profile,
-                                 tolerance: tolerance).equivalent?
+                                 tolerance: tolerance,
+                                 policy: policy).equivalent?
         end
 
         # Detects the concrete invoice profile from the document root, or
@@ -471,10 +519,12 @@ module Canon
         #   argv (or command line) run with the XML on stdin
         # @return [ValidationReport]
         def validate(input, profile: :auto, schematron_result: nil,
-                     xsd_result: nil, validators: [], command: nil)
+                     xsd_result: nil, validators: [], command: nil,
+                     policy: nil)
           Validation.validate(
             input, profile: profile, schematron_result: schematron_result,
-                   xsd_result: xsd_result, validators: validators, command: command
+                   xsd_result: xsd_result, validators: validators,
+                   command: command, policy: policy
           )
         end
 
