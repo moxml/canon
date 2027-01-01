@@ -95,19 +95,37 @@ module Canon
           Einvoice.hexdigest(algorithm, form)
         end
 
+        # The EN 16931 version encoded in the BT-24 guideline identifier
+        # (`"2017"`, `"2026"` or nil).
+        def en16931_version
+          Einvoice.en16931_version(facets[:header][:customization_id])
+        end
+
+        # The EN 16931 edition symbol (`:en16931_2017`,
+        # `:en16931_2026` or nil).
+        def en16931_edition
+          Einvoice.en16931_edition(facets[:header][:customization_id])
+        end
+
         # The Factur-X conformance level encoded in the guideline URN
         # (minimum, basicwl, basic, en16931, extended), or nil.
         def facturx_level
           Einvoice.facturx_level(facets[:header][:customization_id])
         end
 
-        # True when the guideline URN is a Factur-X (ZUGFeRD 2.x) URN.
+        # True when the guideline URN is a Factur-X or ZUGFeRD guideline
+        # URN.
         def facturx?
           !facturx_level.nil?
         end
 
-        # Invoice metadata summary: profile, syntax, header identifiers
-        # and Factur-X detection.
+        # The Factur-X guideline family (`:facturx`, `:zugferd` or nil).
+        def facturx_family
+          Einvoice.facturx_family(facets[:header][:customization_id])
+        end
+
+        # Invoice metadata summary: profile, syntax, header identifiers,
+        # EN 16931 version and Factur-X/ZUGFeRD detection.
         #
         # @return [Hash] symbol-keyed metadata
         def metadata
@@ -121,8 +139,11 @@ module Canon
             currency: header[:currency],
             customization_id: header[:customization_id],
             profile_id: header[:profile_id],
+            en16931_version: en16931_version,
+            en16931_edition: en16931_edition,
             facturx: facturx?,
             facturx_level: facturx_level,
+            facturx_family: facturx_family,
           }
         end
       end

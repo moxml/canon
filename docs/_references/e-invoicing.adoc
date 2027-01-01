@@ -16,11 +16,12 @@ review-gate pattern); the synthetic fixtures carry provenance in
 == 1. Scope and non-goals
 
 EN 16931 e-invoices travel in two XML syntaxes: OASIS UBL 2.1
-(Invoice and CreditNote) and UN/CEFACT CII (CrossIndustryInvoice
-D16B), with national and community flavours layered on top
-(XRechnung, Peppol BIS Billing 3.0, Factur-X/ZUGFeRD 2.x hybrid
-PDF/XML). Canon provides three deterministic surfaces over those
-documents:
+(Invoice and CreditNote, with the 2026 edition's UBL 2.5 binding) and
+UN/CEFACT CII (CrossIndustryInvoice D16B for the 2017 edition, D25A
+for the 2026 edition), with national and community flavours layered on
+top (XRechnung, Peppol BIS Billing 3.0, Factur-X/ZUGFeRD 2.x hybrid
+PDF/XML, including Factur-X 1.10 / ZUGFeRD 2.6 on CII D25A-1). Canon
+provides three deterministic surfaces over those documents:
 
 * *Canonical form and digest* — byte-deterministic canonical XML and
   its OpenSSL hex digest, stable across formatting, namespace-prefix,
@@ -59,6 +60,11 @@ The facade is `Canon::Profiles::Einvoice`:
 `Canon::Profiles::Einvoice.document`,
 `Canon::Profiles::Einvoice.facturx_level`,
 `Canon::Profiles::Einvoice.facturx_guideline?`,
+`Canon::Profiles::Einvoice.facturx_family`,
+`Canon::Profiles::Einvoice.en16931_version`,
+`Canon::Profiles::Einvoice.en16931_edition`,
+`Canon::Profiles::Einvoice.detect_en16931_version`,
+`Canon::Profiles::Einvoice.detect_version`,
 `Canon::Profiles::Einvoice.normalize_profile` and
 `Canon::Profiles::Einvoice.syntax_for`.
 
@@ -106,9 +112,57 @@ non-invoice document raises `UnsupportedDocumentError`.
 
 Factur-X (ZUGFeRD 2.x) XML is CII syntax. `facturx?` is true when
 the guideline identifier (`cbc:CustomizationID` / CII guideline
-`ram:ID`) starts with `urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:`
-and `facturx_level` returns the conformance level — one of
-`minimum`, `basicwl`, `basic`, `en16931`, `extended` — or `nil`.
+`ram:ID`) matches a recognized Factur-X or ZUGFeRD guideline:
+`urn:factur-x.eu:1p0:<level>` (standalone MINIMUM
+`urn:factur-x.eu:1p0:minimum` and BASIC WL `urn:factur-x.eu:1p0:basicwl`),
+`urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:<level>`
+(BASIC and the legacy prefix form), `urn:cen.eu:en16931:2017#conformant#urn:factur-x.eu:1p0:extended`
+(EXTENDED), and the legacy ZUGFeRD forms
+`urn:cen.eu:en16931:2017#compliant#urn:zugferd.de:2p0:basic` and
+`urn:cen.eu:en16931:2017#conformant#urn:zugferd.de:2p0:extended`.
+`facturx_level` returns the conformance level — one of `minimum`,
+`basicwl`, `basic`, `en16931`, `extended` — or `nil`;
+`facturx_family` returns `:facturx` for the
+`urn:factur-x.eu:1p0:` forms and `:zugferd` for the
+`urn:zugferd.de:2p0:` forms, or `nil`. The plain EN 16931 profile
+guideline `urn:cen.eu:en16931:2017` is shared with non-Factur-X
+invoices and is therefore not classified as Factur-X on the XML
+identifier alone.
+
+Factur-X 1.10 / ZUGFeRD 2.6 (CII D25A-1, effective 2027-01-04;
+`FACTURX_1_10_RELEASE`) keeps the guideline identifiers unchanged from
+Factur-X 1.09 / ZUGFeRD 2.5 — the specification states that BT-24 and
+`fx:Version` do not identify a specific Factur-X release — so the
+identifier tables `FACTURX_1_10_IDENTIFIERS` and
+`ZUGFERD_2_6_IDENTIFIERS` are recognized, not asserted as a release
+claim.
+
+=== 3.1 EN 16931 edition detection
+
+The EN 16931 edition is carried in BT-24 (`cbc:CustomizationID` in
+UBL, guideline `ram:ID` in CII): the edition cannot be inferred from
+the XML namespaces, which are identical across CII D16B/D22B/D25A and
+UBL 2.x. `EN16931_2017_URN` is `urn:cen.eu:en16931:2017` and
+`EN16931_2026_URN` is `urn:cen.eu:en16931:2026`; `EN16931_VERSIONS`
+lists `"2017"` and `"2026"`, and `EN16931_EDITIONS` maps them to
+`:en16931_2017` and `:en16931_2026`. `en16931_version(guideline_id)` returns `"2017"` for
+`urn:cen.eu:en16931:2017` and its `#`/`:` suffixes (including CIUSes
+such as Factur-X/ZUGFeRD BASIC and EXTENDED) and `"2026"` for
+`urn:cen.eu:en16931:2026` and its suffixes (for example a national
+2026 CIUS root), or `nil` for non-EN-16931 guidelines (including
+standalone Factur-X MINIMUM and BASIC WL). `en16931_edition` maps the
+version to `:en16931_2017` or `:en16931_2026`; `en16931_version` on a
+`Document`/`metadata` reads the document's BT-24,
+`detect_en16931_version(input)` returns the document version and
+`detect_version(input)` returns the version and Factur-X flavour
+summary. The UBL 2.5 and CII D25A 2026 bindings relocate BT-10: UBL
+`cac:BuyerAssignedReference/cbc:BuyerReference` and CII
+`ram:BuyerReferenceID` are extracted alongside their 2017 paths, so
+both editions compare on the same semantic facets and differ on
+`customization_id` when only the edition changes. The dual-version
+window 1 October 2027 – 30 September 2028 is recorded as
+`EN16931_DUAL_VERSION_WINDOW` (`from: "2027-10-01"`,
+`to: "2028-09-30"`).
 
 == 4. Canonical form and digest
 
@@ -159,7 +213,8 @@ unique — violations raise `InvalidPrefixError`.
 
 `metadata(input)` returns a symbol-keyed summary: `profile`, `syntax`,
 `number`, `type_code`, `issue_date`, `currency`, `customization_id`,
-`profile_id`, `facturx`, `facturx_level`.
+`profile_id`, `en16931_version`, `en16931_edition`, `facturx`,
+`facturx_level`, `facturx_family`.
 
 === 4.1 Recursive invoice-batch digest
 
