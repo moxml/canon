@@ -492,3 +492,86 @@ Synthetic workbook fixtures live in `spec/support/xlsx_fixtures.rb`
 errors, styles, sheet states and malformed variants); the specs are
 `spec/canon/package/xlsx_spec.rb` and the documentation gate in
 `spec/canon/docs/package_formats_spec.rb`.
+
+== 10. Package part-diff depth (moxml/canon#536)
+
+`Canon::Package.diff` classifies every part into a stable family and
+reports leaf-level `Canon::Package::PartDetail` differences for the
+structured part families.
+
+=== 10.1 Part families
+
+`Canon::Package::PartFamilies.family_for(path, content_type = nil)`
+returns one of `Canon::Package::PartFamilies::FAMILIES`:
+`:content_types` (`[Content_Types].xml`), `:relationships` (`*.rels`),
+`:embedded` (`/embeddings/`, `/objects/`, `Object *`, `.bin`, `.ole`,
+`.doc`/`.docx`, `.xls`/`.xlsx`, `.ppt`/`.pptx`, `.pdf`, OLE-object
+MIME types), `:font` (`/fonts/`, `.ttf`, `.otf`, `.woff`, `.woff2`,
+`.ttc`, `.eot`, `font/*` or `x-font` MIME types), `:media`
+(`/media/`, `/pictures/`, image/audio/video extensions or MIME types),
+`:document` (main document/workbook/presentation parts and `.xhtml`),
+`:styles` (`*styles.xml`, `.css`), `:metadata` (`docProps/*`,
+`meta.xml`, `mimetype`, `.opf`, `.ncx`) and `:other`.
+
+Every `Canon::Package::PartDiff` exposes `family` and includes it in
+`to_h`, equality and `hash`. `Canon::Package::DiffResult#by_family`
+groups changed/added/removed parts by family (keys are the families
+present in the diff, in part path byte order within each family), and
+`Canon::Package::DiffResult#family_counts` returns an entry for every
+member of `FAMILIES` with `added`, `removed`, `changed` and `total`
+counts.
+
+=== 10.2 Relationships
+
+For `:relationships` parts, `Canon::Package::PartDetails` parses
+`Relationship` elements (attributes `Id`, `Type`, `Target`,
+`TargetMode`) and compares entries by `Id` with stable paths:
+
+* added/removed entries: `<part>#/Relationship[@Id='<id>']`, with the
+  entry hash `{id:, type:, target:, target_mode:}` in `after`/`before`;
+* changed fields: `<part>#/Relationship[@Id='<id>']/type`,
+  `/target` or `/target_mode`, with `field` set to `:type`, `:target`
+  or `:target_mode` and scalar `before`/`after` values.
+
+Entry and field digests are computed with the package digest algorithm
+(default `sha256`) over the RFC 8785 canonical JSON
+(`Canon::Json::JCS.serialize`) of the value: `digest_b` for added
+entries, `digest_a` for removed entries, and both for changed fields.
+Details are sorted by report path and kind.
+
+=== 10.3 Content types
+
+For `:content_types` parts, `Default` and `Override` entries are
+compared by lowercased `Extension` / `PartName` with paths:
+
+* `<part>#/Default[@Extension='<extension>']` and
+  `<part>#/Override[@PartName='<part-name>']` for added/removed entries,
+  with entry hashes `{extension:, content_type:}` and
+  `{part_name:, content_type:}`;
+* `<part>#/Default[@Extension='...']/content_type` or
+  `<part>#/Override[@PartName='...']/content_type` for changed content
+  types, with `field: :content_type` and scalar `before`/`after`.
+
+Entry and field digests follow the same canonical-JSON rule as
+relationships.
+
+=== 10.4 Media, fonts and embedded parts
+
+For `:media`, `:font` and `:embedded` parts, each `PartDetail` uses the
+part path with the part-level `kind` (`:added`, `:removed` or
+`:changed`), `before`/`after` snapshots `{size:, digest:}` (absent side
+`nil`) and `digest_a`/`digest_b` equal to the part digests. Parts in
+`:document`, `:styles`, `:metadata` and `:other` families carry no
+leaf details (`details` is `[]`); changed XML/HTML parts keep their
+semantic comparison.
+
+=== 10.5 Refusals and specs
+
+Malformed relationships or content types raise
+`Canon::Package::PartParseError`: wrong root element or namespace,
+missing/duplicate relationship `Id`, missing or empty `Default`
+`Extension`/`ContentType`, missing or empty `Override`
+`PartName`/`ContentType`, and duplicate content-type entries. An
+unknown `PartDetail` kind raises `ArgumentError`. The specs are
+`spec/canon/package/part_diff_depth_spec.rb` and the documentation
+gate in `spec/canon/docs/package_formats_spec.rb`.

@@ -288,6 +288,67 @@ RSpec.describe "package-formats document review" do
     expect(same.equivalent?).to be(true)
   end
 
+  it "cites package part-diff depth tokens" do
+    %w[
+      moxml/canon#536 Canon::Package::PartFamilies
+      Canon::Package::PartDetail Canon::Package::PartDetails
+      PartFamilies.family_for PartFamilies::FAMILIES family_counts
+      by_family target_mode part_name Canon::Json::JCS
+      part_diff_depth_spec.rb
+    ].each do |token|
+      expect(doc).to include(token), "part-diff token #{token} not documented"
+    end
+  end
+
+  it "cites package part-diff families and detail paths" do
+    %w[
+      :content_types :relationships :media :font :embedded :document
+      :styles :metadata :other #/Relationship[@Id='<id>']
+      #/Default[@Extension='<extension>']
+      #/Override[@PartName='<part-name>'] /target_mode /content_type
+    ].each do |token|
+      expect(doc).to include(token), "part-diff token #{token} not documented"
+    end
+  end
+
+  it "exercises the package part-diff depth laws the doc states" do
+    reference = PackageFixtures.ooxml
+    changed_rels = PackageFixtures::OOXML_DOCUMENT_RELS
+      .sub('Target="styles.xml"', 'Target="styles-v2.xml"')
+    changed = PackageFixtures.ooxml(
+      overrides: {
+        "word/_rels/document.xml.rels" => changed_rels,
+        "word/media/image1.png" => "\x89PNG\r\n\x1A\nchanged".b,
+      },
+    )
+    result = Canon::Package.diff(reference, changed)
+    rel = result.changed_parts.find do |part|
+      part.path == "word/_rels/document.xml.rels"
+    end
+    expect(rel.family).to eq(:relationships)
+    expect(rel.details.map(&:path)).to eq(
+      ["word/_rels/document.xml.rels#/Relationship[@Id='rId1']/target"],
+    )
+    media = result.changed_parts.find { |part| part.family == :media }
+    expect(media.details.first.to_h).to include(
+      path: "word/media/image1.png", kind: :changed,
+      before: { size: media.size_a, digest: media.digest_a },
+      after: { size: media.size_b, digest: media.digest_b }
+    )
+    expect(result.by_family[:relationships]).to eq([rel])
+    expect(result.family_counts).to eq(
+      content_types: { added: 0, removed: 0, changed: 0, total: 0 },
+      relationships: { added: 0, removed: 0, changed: 1, total: 1 },
+      media: { added: 0, removed: 0, changed: 1, total: 1 },
+      font: { added: 0, removed: 0, changed: 0, total: 0 },
+      embedded: { added: 0, removed: 0, changed: 0, total: 0 },
+      document: { added: 0, removed: 0, changed: 0, total: 0 },
+      styles: { added: 0, removed: 0, changed: 0, total: 0 },
+      metadata: { added: 0, removed: 0, changed: 0, total: 0 },
+      other: { added: 0, removed: 0, changed: 0, total: 0 },
+    )
+  end
+
   it "exercises the error and limit laws the doc states" do
     unsafe = ZipBuilder.build(
       PackageFixtures.ooxml_entries + [{ name: "../evil.xml", data: "<x/>" }],
