@@ -108,11 +108,11 @@ RSpec.describe "parity-matrix document review" do
     c_abi_symbols = c_abi.dig("runtimes", "rust", "symbols")
     expect(wasm_symbols).to all(start_with("wasm:"))
     expect(c_abi_symbols).to all(start_with("c_abi:"))
-    # The face lists mirror canon-rs 0.1.12's src/wasmface.rs and
+    # The face lists mirror canon-rs's src/wasmface.rs and
     # canon-c/include/canon.h exports exactly (its parity contract test
     # asserts set equality against the source, so the counts are exact).
-    expect(wasm_symbols.length).to eq(43)
-    expect(c_abi_symbols.length).to eq(41)
+    expect(wasm_symbols.length).to eq(92)
+    expect(c_abi_symbols.length).to eq(90)
     expect(wasm_symbols).to include(
       "wasm:merge_options", "wasm:diff_options", "wasm:equivalent_options",
       "wasm:jsonld_canonical_rdf", "wasm:yaml_multidoc_canonical_form",
