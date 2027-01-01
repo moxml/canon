@@ -41,10 +41,16 @@ _site
 /docs/_references/parity-matrix.json
 /docs/_references/.pin-parity-matrix.json
 
-# W3C C14N example fixtures are derived from the pinned moxml/conformance
-# corpus by scripts/fetch-conformance-views.sh (moxml/conformance#2);
-# the hand-maintained copies are gone and must not be committed again.
+# Corpus-derived consumer fixture views are rendered from the pinned
+# moxml/conformance corpus by scripts/fetch-conformance-views.sh
+# (moxml/conformance#2); the hand-maintained copies are gone and must not
+# be committed again. The tracked provenance documents (jcs PROVENANCE.txt,
+# agent_payload PROVENANCE.md and canonical-only a2a/durga vectors) stay.
 /spec/fixtures/c14n/
+/spec/fixtures/jcs_vectors/vectors.json
+/spec/fixtures/agent_payload/vectors.json
+/spec/fixtures/rdfc10/
+/spec/fixtures/jsonld/
 
 # Pinned conformance corpus and report artifact (moxml/conformance#2).
 /vendor/conformance/
