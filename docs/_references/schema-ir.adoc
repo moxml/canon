@@ -1,0 +1,170 @@
+= Schema IR and typed instance model
+
+This document specifies canon's schema layer (moxml/canon#543):
+the Schema IR, the JSON Schema 2020-12 loader, the schema-typed
+instance model and the layering contract that keeps schema-aware
+comparison off the canonical wire bytes. Reviewed by
+`spec/canon/docs/schema_ir_spec.rb` (the W6.3 review-gate pattern).
+
+== 1. Layers and the invariant
+
+Canon separates five layers:
+
+L0 — wire canonical form:: C14N, JCS, CBOR, RDFC-1.0, canonical
+YAML and canonical TOML. Produced by the canonicalizers and digests;
+never rewritten by schema processing.
+
+L1 — format-native parsed model:: the XML tree and the
+JSON/YAML/TOML data model produced by the format parsers.
+
+L2 — schema-typed model:: `Canon::Schema::Node`, `Canon::Schema::IR`
+and `Canon::Schema::TypedDocument`/`TypedNode`: schema declarations
+and typed values with validity annotations.
+
+L3 — schema-aware diff and merge:: consumers of the L2 model
+(schema-aware comparison, merge and compatibility).
+
+L4 — application policy/profile:: `Canon::Policy` and profiles such
+as `Canon::Profiles::Einvoice`, which sit above the schema layer.
+
+The documented invariant is: *schema-aware comparison never changes
+canonical wire bytes or digests*. Typing reads a parsed value tree
+and annotates it; it never re-serializes the document. Canonical
+forms and digests computed before and after typing are identical.
+
+== 2. Schema IR
+
+`Canon::Schema::Node` is the single declaration node for JSON Schema
+2020-12 and the XML, YAML and TOML schema constructs:
+XML element/attribute/text/namespace, YAML mapping/sequence/scalar/
+tag/multi-doc, TOML table/array-of-tables/inline-table/dotted-key/
+scalar, and JSON object/array/scalar. Node attributes carry:
+
+* `kind`, `name`, `path`, `metadata`, and JSON Schema `types`;
+* `content_model` (`Canon::Schema::ContentModel`) with kinds
+  `:sequence`, `:all` (alias `:unordered`), `:choice` and
+  `:wildcard` (namespace and `processContents` strict/lax/skip);
+* `cardinality` (`Canon::Schema::Cardinality`: min/max, required,
+  optional, unbounded, `allows?`);
+* `nillable`, `default`/`default_value`, `fixed`/`fixed_value`,
+  `const`/`const_value` and `enum`, with `default?`/`fixed?`/
+  `const?` distinguishing an absent declaration from an explicit
+  `nil`;
+* `identities` (`Canon::Schema::Identity`): `xs:key`, `xs:unique`,
+  `xs:keyref`, `xs:ID`, `xml:id` and JSON Schema/TOML key hints
+  (`:key_hint`, `:unique_hint`);
+* `datatype` (`Canon::Schema::Datatype`), `value_space`
+  (`Canon::Schema::ValueSpace`) and `facets` (numeric, string,
+  array and object facets);
+* `ordering` (`:ordered`, `:unordered`, `:any`), `required`,
+  `items`, `prefixItems`, `contains`, `properties`,
+  `patternProperties`, `additionalProperties`,
+  `unevaluatedProperties`, `propertyNames`, `$ref`, `anyOf`,
+  `oneOf`, `allOf`, `not`, `dependentRequired` and
+  `dependentSchemas`.
+
+`Canon::Schema::IR` is a loaded schema: `dialect`, `root`,
+`definitions` and `raw`. Local references (`#`, `#/$defs/...`,
+`#/...`) resolve through `resolve_ref`, `resolve_node` (alias
+`deref`), `definition` and `node_at`. Remote references are never
+fetched: every non-local reference raises
+`Canon::Schema::RemoteRefError`. `Node#to_h`/`Node.from_h` and
+`IR#to_h`/`IR.from_h` round-trip declarations without loss.
+
+`Canon::Schema::Node.new` / `Node.from_h` preserve the XML, YAML
+and TOML constructs through the same attributes: `:element`,
+`:attribute`, `:text` and `:namespace` nodes use `content_model`,
+`cardinality`, `nillable`, identities and namespaces; `:mapping`,
+`:sequence`, `:scalar` and `:multi_doc` annotations use `metadata`
+and `ordering`; `:table`, `:array_of_tables`, `:inline_table` and
+`:dotted_key` nodes use datatypes and value spaces (including TOML
+date-times).
+
+== 3. JSON Schema 2020-12 loader
+
+`Canon::Schema.load_json_schema(source, dialect: nil)` (alias
+`Canon::Schema::JSONSchema.load`) loads a Hash or JSON String into
+an `IR`. The supported dialect is
+`Canon::Schema::JSON_SCHEMA_2020_12`
+(`https://json-schema.org/draft/2020-12/schema`, with the `http`
+spelling and trailing `#` normalized); any other dialect raises
+`Canon::Schema::UnsupportedDialectError`.
+
+The loader covers type sets (`type` single or array, including
+`null` and `nullable`), `enum`, `const`, `default`, `fixed`/
+`x-fixed`, numeric facets (`minimum`, `maximum`, `exclusiveMinimum`,
+`exclusiveMaximum`, `multipleOf`), string facets (`minLength`,
+`maxLength`, `pattern`, `format`, `contentEncoding`,
+`contentMediaType`), array facets and declarations (`items`,
+`prefixItems`, `contains`, `minItems`, `maxItems`, `uniqueItems`,
+`minContains`, `maxContains`), object declarations (`properties`,
+`patternProperties`, `additionalProperties`,
+`unevaluatedProperties`, `propertyNames`, `required`,
+`minProperties`, `maxProperties`), combinators (`anyOf`, `oneOf`,
+`allOf`, `not`), dependencies (`dependentRequired`,
+`dependentSchemas`), annotations (`$id`, `$anchor`, `$comment`,
+`title`, `description`, `examples`, `deprecated`, `readOnly`,
+`writeOnly`), profile identities (`x-key`, `x-primary-key`,
+`x-identity`, `x-identities`, `x-unique`, `x-key-name`), local
+`$ref` resolution and safe refusal of remote refs. `$dynamicRef`
+raises `Canon::Schema::InvalidSchemaError`.
+
+String formats map to XML Schema datatypes and value spaces:
+`date-time` to `xs:dateTime`, `date` to `xs:date`, `time` to
+`xs:time`, `duration` to `xs:duration`, `uri`/`iri` to `xs:anyURI`;
+numeric and container types map to `xs:integer`, `xs:decimal`,
+`xs:boolean`, `null`, `list` and `map`. XML/XSD/DTD/RELAX NG and
+SHACL/ShEx adapters are tracked in moxml/canon#546 and #552;
+native YAML/TOML typing in #547 and #548.
+
+== 4. Schema-typed instance model
+
+`Canon::Schema.typed_document(document, schema, format: :json)`
+builds a `Canon::Schema::TypedDocument` from JSON/YAML/TOML text or
+a parsed Ruby value tree and an `IR`, `Node` or schema Hash/String.
+Formats are `:json`, `:yaml` and `:toml`; any other format raises
+`Canon::Schema::InvalidSchemaError`.
+
+A `Canon::Schema::TypedNode` carries its instance `path` (escaped JSON Pointer),
+governing `schema_node`, typed `value` and `raw_value`, presence
+flags (`present`/`explicit?`, `defaulted`/`defaulted?`,
+`absent?`, `resolved?`), format-native `tag` (`:mapping`,
+`:sequence`, `:table`, `:array`, `:integer`, `:float`, `:string`,
+`:date`, `:time`, `:date_time`, ...), `datatype`, `value_space`,
+`ordering`, positional `children`, named `properties`, local
+`violations`, `valid?`, `property`, `child`, `node_at` and
+`resolved_value` (defaults materialized recursively). Schema
+defaults are materialized on missing properties with `defaulted`
+true; `required` still annotates the missing explicit property.
+Presence checks distinguish an explicit `nil` default from an absent
+declaration.
+
+Validity annotations are `Canon::Schema::TypedViolation` values with
+`path`, `schema_path`, `keyword` (`:type`, `:required`, `:enum`,
+`:const`, `:fixed`, `:minimum`, `:maximum`, `:exclusiveMinimum`,
+`:exclusiveMaximum`, `:multipleOf`, `:minLength`, `:maxLength`,
+`:pattern`, `:minItems`, `:maxItems`, `:uniqueItems`, `:contains`,
+`:minProperties`, `:maxProperties`, `:dependentRequired`,
+`:anyOf`, `:oneOf`, `:allOf`, `:not`,
+`:additionalProperties`, `:unevaluatedProperties`, `:never`) and
+`message`. `TypedDocument#valid?` is true when no node carries a
+violation; `violations` collects them depth-first.
+`TypedDocument#to_h`/`from_h` and `TypedNode#to_h`/`from_h`
+round-trip declarations and annotations without loss.
+
+== 5. Errors
+
+All schema errors derive from `Canon::Schema::Error`, itself a
+`Canon::Error`: `InvalidSchemaError` (malformed schema, unsupported
+construct or format), `UnsupportedDialectError` (non-2020-12 JSON
+Schema dialect) and `RemoteRefError` (network reference refused).
+
+== 6. Related work
+
+L3 schema-aware diff and merge consume this layer in
+moxml/canon#544, #545 and #550; RDF schema-aware diff and policy
+hooks in #553, #554; XML schema and native YAML/TOML adapters in
+#546, #547 and #548; the application policy layer in
+`Canon::Policy` (moxml/canon#549). The wire canonical
+forms themselves are specified in the C14N, JCS, CBOR, RDFC-1.0,
+YAML and TOML reference documents.
