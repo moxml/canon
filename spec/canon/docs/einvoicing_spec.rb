@@ -51,6 +51,8 @@ RSpec.describe "e-invoicing document review" do
       Canon::Profiles::Einvoice.xrechnung_extension_identifier?
       Canon::Profiles::Einvoice.xrechnung_legacy_identifier?
       Canon::Profiles::Einvoice.peppol_bis_identifier?
+      Canon::Profiles::Einvoice.pdf_attachment
+      Canon::Profiles::Einvoice.extract_pdf_xml Canon::Profiles::Einvoice.document_from_pdf
       Canon::Profiles::Einvoice.normalize_profile
       Canon::Profiles::Einvoice.syntax_for
     ].each do |token|
@@ -60,12 +62,13 @@ RSpec.describe "e-invoicing document review" do
       UnsupportedDocumentError UnsupportedProfileError
       ProfileMismatchError InvalidToleranceError
       InvalidValidationResultError InvalidPrefixError BatchError
+      InvalidPdfError MissingEmbeddedXmlError AmbiguousPdfAttachmentError
+      PdfSizeLimitError
     ].each do |error_name|
       expect(doc).to include(error_name)
       expect(einvoice.const_defined?(error_name)).to be(true)
     end
-    expect(doc).to include("DEFAULT_ALGORITHM")
-    expect(doc).to include(einvoice::DEFAULT_ALGORITHM)
+    expect(doc).to include("DEFAULT_ALGORITHM", einvoice::DEFAULT_ALGORITHM)
   end
 
   it "cites profiles, prefix registry and canonical-form laws" do
@@ -244,6 +247,36 @@ RSpec.describe "e-invoicing document review" do
       .equivalent?).to be(false)
   end
 
+  it "cites Factur-X PDF extraction tokens and exercises fixtures" do
+    %w[
+      FacturxPdf DEFAULT_MAX_PDF_BYTES DEFAULT_MAX_XML_BYTES
+      FlateDecode ObjStm factur-x.xml zugferd-invoice.xml xrechnung.xml
+      InvalidPdfError MissingEmbeddedXmlError AmbiguousPdfAttachmentError
+      PdfSizeLimitError 50\ MiB 10\ MiB byte-for-byte
+      facturx-hybrid.pdf zugferd-hybrid.pdf cii-zugferd-2.6-extended.xml
+    ].each do |token|
+      expect(doc).to include(token), "PDF token #{token} not documented"
+    end
+    url = fixture("facturx-hybrid.pdf")
+    embedded = einvoice.pdf_attachment(url)
+    expect(embedded.filename).to eq("factur-x.xml")
+    expect(embedded.mime_type).to eq("text/xml")
+    expect(embedded.xml)
+      .to eq(File.binread(File.join(fixture_dir, "cii-facturx-1.10-extended.xml")))
+    expect(einvoice.extract_pdf_xml(url)).to eq(embedded.xml)
+    expect(einvoice.document_from_pdf(url).metadata)
+      .to include(facturx: true, facturx_level: "extended")
+    zugferd = fixture("zugferd-hybrid.pdf")
+    expect(einvoice.pdf_attachment(zugferd).filename)
+      .to eq("zugferd-invoice.xml")
+    expect(einvoice.document_from_pdf(zugferd).facturx_family)
+      .to eq(:zugferd)
+    expect { einvoice.pdf_attachment("not a pdf") }
+      .to raise_error(einvoice::InvalidPdfError)
+    expect { einvoice.pdf_attachment(url, max_pdf_bytes: 100) }
+      .to raise_error(einvoice::PdfSizeLimitError)
+  end
+
   it "cites every facet field and exercises extraction on both syntaxes" do
     {
       "HEADER_FIELDS" => einvoice::HEADER_FIELDS,
@@ -393,6 +426,7 @@ RSpec.describe "e-invoicing document review" do
       spec/canon/profiles/einvoice/validation_spec.rb
       spec/canon/profiles/einvoice/batch_spec.rb
       spec/canon/profiles/einvoice/national_profiles_spec.rb
+      spec/canon/profiles/einvoice/facturx_pdf_spec.rb
       spec/canon/profiles/einvoice_cli_spec.rb
       spec/canon/docs/einvoicing_spec.rb
       ubl-invoice-reformatted.xml
@@ -408,6 +442,7 @@ RSpec.describe "e-invoicing document review" do
       ubl-peppol-bis-3.xml ubl-peppol-bis-3-reformatted.xml
       ubl-peppol-bis-3-changed.xml ksef-fa3.xml
       ksef-fa3-reformatted.xml ksef-fa3-changed.xml
+      cii-zugferd-2.6-extended.xml facturx-hybrid.pdf zugferd-hybrid.pdf
       schematron-failed.svrl.xml schematron-pass.svrl.xml
       xsd-errors.json xsd-errors.txt
     ].each do |name|

@@ -284,6 +284,20 @@ module Canon
       # with the failing relative path in the message.
       class BatchError < Error; end
 
+      # Raised when a Factur-X / ZUGFeRD PDF container is malformed,
+      # encrypted or uses an unsupported feature.
+      class InvalidPdfError < Error; end
+
+      # Raised when a PDF contains no embedded XML attachment.
+      class MissingEmbeddedXmlError < Error; end
+
+      # Raised when a PDF contains multiple ambiguous XML attachments.
+      class AmbiguousPdfAttachmentError < Error; end
+
+      # Raised when a PDF input or decoded embedded stream exceeds its
+      # configured byte limit.
+      class PdfSizeLimitError < Error; end
+
       autoload :Batch, "canon/profiles/einvoice/batch"
       autoload :Canonical, "canon/profiles/einvoice/canonical"
       autoload :Cii, "canon/profiles/einvoice/cii"
@@ -292,6 +306,7 @@ module Canon
       autoload :DiffResult, "canon/profiles/einvoice/comparison"
       autoload :Difference, "canon/profiles/einvoice/comparison"
       autoload :Document, "canon/profiles/einvoice/document"
+      autoload :FacturxPdf, "canon/profiles/einvoice/facturx_pdf"
       autoload :FieldChange, "canon/profiles/einvoice/comparison"
       autoload :Ksef, "canon/profiles/einvoice/ksef"
       autoload :Line, "canon/profiles/einvoice/comparison"
@@ -398,6 +413,46 @@ module Canon
         # @return [Hash] symbol-keyed metadata
         def metadata(input, profile: :auto)
           coerce_document(input, profile: profile).metadata
+        end
+
+        # Extracts the embedded XML attachment from a Factur-X / ZUGFeRD
+        # PDF container, returning a {FacturxPdf::Embedded} with the
+        # exact embedded bytes and attachment metadata.
+        #
+        # @param pdf [String] PDF document bytes
+        # @param max_pdf_bytes [Integer] input PDF byte limit
+        # @param max_xml_bytes [Integer] decoded stream byte limit
+        # @return [FacturxPdf::Embedded]
+        def pdf_attachment(pdf,
+                           max_pdf_bytes: FacturxPdf::DEFAULT_MAX_PDF_BYTES,
+                           max_xml_bytes: FacturxPdf::DEFAULT_MAX_XML_BYTES)
+          FacturxPdf.extract(
+            pdf, max_pdf_bytes: max_pdf_bytes,
+                 max_xml_bytes: max_xml_bytes
+          )
+        end
+
+        # Extracts the embedded XML bytes from a Factur-X / ZUGFeRD PDF.
+        def extract_pdf_xml(pdf,
+                            max_pdf_bytes: FacturxPdf::DEFAULT_MAX_PDF_BYTES,
+                            max_xml_bytes: FacturxPdf::DEFAULT_MAX_XML_BYTES)
+          pdf_attachment(
+            pdf, max_pdf_bytes: max_pdf_bytes,
+                 max_xml_bytes: max_xml_bytes
+          ).xml
+        end
+
+        # Parses the embedded XML of a Factur-X / ZUGFeRD PDF into a
+        # {Document}.
+        def document_from_pdf(pdf, profile: :auto,
+                              max_pdf_bytes: FacturxPdf::DEFAULT_MAX_PDF_BYTES,
+                              max_xml_bytes: FacturxPdf::DEFAULT_MAX_XML_BYTES)
+          embedded = pdf_attachment(
+            pdf, max_pdf_bytes: max_pdf_bytes,
+                 max_xml_bytes: max_xml_bytes
+          )
+          xml = embedded.xml.dup.force_encoding(Encoding::UTF_8)
+          Document.parse(xml, profile: profile)
         end
 
         # Validation hooks (see {Validation}): well-formedness plus the
