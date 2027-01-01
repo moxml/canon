@@ -41,6 +41,9 @@ jobs:
           ref: main
           path: canon-rs-upstream
 
+      - name: Derive the conformance views from the pinned corpus
+        run: bash canon-rs-upstream/scripts/fetch-conformance-views.sh
+
       - name: This repository's canon reproduces the canon-rs corpus
         run: bundle exec ruby -Ilib canon-rs-upstream/scripts/cross_runtime_identity.rb
 
