@@ -122,7 +122,7 @@ RSpec.describe "Supply-chain assurance document review" do
     %w[
       supply_chain.rb\ check supply_chain.rb\ sbom
       actions/attest-build-provenance@v2 actions/attest-sbom@v2
-      release-asset provenance
+      release-asset provenance refs/tags/v github.ref_name
     ].each do |token|
       expect(workflow).to include(token)
     end
