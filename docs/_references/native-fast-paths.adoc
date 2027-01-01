@@ -1,0 +1,154 @@
+= Native fast paths (Canon::Native)
+
+Canon ships an optional magnus 0.9.5 Rust extension, `Canon::Native`,
+wrapping canon-rs 0.1.11 for the hottest pure-Ruby operations. The gem
+remains fully functional without the extension: every fast path falls
+back to the pure-Ruby implementation, and capability detection reports
+what is available.
+
+== 1. Enabling the native extension
+
+Build the extension from the repository root:
+
+[source,sh]
+----
+bundle exec rake native:build
+----
+
+The build compiles `ext/canon_native` (magnus 0.9.5 over canon-rs
+0.1.11 with vendored engines; a C compiler is the only requirement) and
+places the shared library at
+`lib/canon/native/canon_native.<dlext>`. Alternatively:
+
+* build with `cd ext/canon_native && cargo build --release` and copy
+  `target/release/canon_native.<dlext>` to
+  `lib/canon/native/`; or
+* point `CANON_NATIVE_LIB` at a compiled extension file.
+
+`Canon::Native` is autoloaded on first reference. When the compiled
+extension is absent, `Canon::Native.available?` is `false` and direct
+native entry points raise `Canon::Native::NotBuiltError` with the build
+instructions; all pure-Ruby Canon APIs continue to work.
+
+== 2. Automatic routing and engine selection
+
+The Ruby hot paths accept a `native:` option with the same contract as
+Canon's other engine switches:
+
+* `:auto` (the default) selects the native lane when
+  `Canon::Native.available?` is true and otherwise uses pure Ruby.
+* `true` forces the native lane and raises
+  `Canon::Native::NotBuiltError` when the extension is not loaded.
+* `false` forces the pure-Ruby lane.
+* Any other value raises `Canon::Error`.
+
+Under `native: :auto` the following routes through `Canon::Native` when
+the extension is loaded, with identical results:
+
+[cols="1,2a",options="header"]
+|===
+| Path | Entry points
+
+| JCS
+| `Canon::Json::JCS.canonicalize` — RFC 8785 JSON canonicalization
+through `Canon::Native.jcs_canonicalize` (with a nesting-depth guard and
+pure-Ruby fallback so refusals keep Ruby exception classes/messages).
+
+| JSON Lines
+| `Canon::Multidoc::Jsonl` (`canonical_form`, `canonical_digest`,
+`digests`, `equivalent?`, `canonicalize_io`, `digest_io`) passes its
+`native:` option through to per-record JCS canonicalization; line
+framing and hazard limits stay in Ruby.
+
+| CBOR
+| `Canon::Cbor` (`canonical_form`, `canonical_digest`, `equivalent?`,
+`diff`) — deterministic CBOR (RFC 8949 Section 4.2.1).
+
+| RDFC-1.0
+| `Canon::Rdfc` (`canonicalize`, `canonical_digest`, `equivalent?`,
+`diff`) — RDF Dataset Canonicalization 1.0 for N-Quads.
+
+| Streaming
+| `Canon::Digest.digest_io` / `digest_file` and
+`Canon::Digest.canonicalize_io` — XML streams use the canon-rs
+`DigestStream`/`CanonicalStream` state machines under the default
+leptris XML engine configuration.
+
+| Semantic diff
+| `Canon::Comparison.semantic_diff` / `equivalent?` with
+`diff_algorithm: :semantic` — the canon-rs semantic matcher feeds the
+Ruby `OperationDetector`/`OperationConverter` when the native result
+is inside the parity contract.
+
+| Merge
+| `Canon::Merge.merge` for JSON/YAML Strings — canon-rs structural
+three-way merge with identical conflict shapes.
+|===
+
+Deliberate lane boundaries: HTML semantic diff keeps the pure-Ruby lane
+(canon-rs builds its own HTML tree with different rendered-DOM
+semantics); streaming JSON stays on the pure-Ruby pretty-form JSON
+contract; streaming YAML stays on the pure-Ruby Psych-event writer by
+default because canon-rs YAML differs on the yaml-test-suite corpus
+(`native: true` opts into the native YAML stream explicitly). Pure-Ruby
+fallback and explicit `native: false` always work.
+
+== 3. Capability detection
+
+`Canon::Native.capabilities` returns a frozen Hash describing the
+loaded engine without raising:
+
+[source,ruby]
+----
+caps = Canon::Native.capabilities
+caps[:available]   # => false when the extension is not built
+caps[:version]     # => "0.1.0" (extension version) when available
+caps[:operations]  # => { canonicalization: [...], streaming: [...],
+                   #      jcs: true, cbor: true, rdfc: true,
+                   #      semantic_diff: [...], merge: [...], patch: [...] }
+caps[:automatic]   # => [:jcs, :cbor, :rdfc, :xml_streaming,
+                   #     :semantic_diff, :merge]
+----
+
+The loaded and unloaded shapes carry the same keys: when unavailable,
+list values are empty and boolean values are false, `version` is nil
+and `automatic` is empty. Use `capabilities` to feature-detect the
+extension in application code; `available?` answers only whether the
+extension loaded.
+
+== 4. Parity and verification
+
+The native lanes are held to byte-for-byte parity with pure Ruby:
+
+* `spec/canon/native_differential_spec.rb` compares the native entry
+  points against the pure-Ruby implementation over the shared
+  conformance corpus and repository fixtures (JCS, JSON, YAML, XML,
+  HTML, CBOR, RDFC, patches, merge, semantic diff).
+* `spec/canon/native_fast_path_spec.rb` exercises the automatic
+  `native: :auto` defaults against explicit `native: false` across
+  every routed path (JCS, JSONL, CBOR, RDFC, streaming XML, semantic
+  diff) and checks `Canon::Native.capabilities` in both states.
+* The pure-Ruby fallback suite runs with `CANON_NATIVE_LIB` pointing at
+  an absent path (the extension-absent lane is covered by
+  `spec/canon/native_spec.rb`).
+
+`bundle exec rake performance:fast_paths` (`scripts/fast_paths_bench.rb`)
+micro-benchmarks each pure-vs-native lane using process CPU seconds and
+asserts result parity per row. The field board's semantic-diff table
+(`docs/_references/field-board.adoc`) reports the pure-Ruby and native
+fast-path columns; the native column is n/a when the extension is not
+built.
+
+== 5. Boundaries
+
+* Canonical wire bytes and digests are unchanged by the native engine:
+  schema and policy layers never rewrite canonical forms.
+* The native extension is a computation accelerator, not a validator:
+  document validation stays with moxml/leptris validators.
+* Layout of native entry points and options is documented in
+  `lib/canon/native.rb`; `Canon::Native.enabled?` is the single option
+  resolver all fast paths share.
+
+Related: `Canon::Cbor`, `Canon::Rdfc`, `Canon::Json::JCS`,
+`Canon::Multidoc::Jsonl`, `Canon::Digest`, `Canon::Comparison`,
+`Canon::Merge`; moxml/canon#482, moxml/canon#538.
