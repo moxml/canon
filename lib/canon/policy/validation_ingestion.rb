@@ -26,10 +26,14 @@ module Canon
           ingest_xsd(result, source: source)
         when :json_schema
           ingest_json_schema(result, source: source)
+        when :shacl
+          ingest_shacl(result, source: source)
+        when :shex
+          ingest_shex(result, source: source)
         else
           raise UnsupportedValidationFormatError,
                 "Unsupported validation result format: #{format.inspect} " \
-                "(expected :svrl, :xsd or :json_schema)"
+                "(expected :svrl, :xsd, :json_schema, :shacl or :shex)"
         end
       end
 
@@ -358,6 +362,222 @@ module Canon
           test: test,
           code: hash_value(hash, :code, :id, :rule),
         )
+      end
+
+      # -- SHACL -------------------------------------------------------
+
+      SHACL_NS = "http://www.w3.org/ns/shacl#"
+      SHACL_SEVERITIES = {
+        "violation" => :error,
+        "warning" => :warning,
+        "info" => :info,
+      }.freeze
+
+      # Ingests an external SHACL validation report (JSON text or Hash):
+      # `conforms` and `results` (focusNode, resultPath, value,
+      # sourceShape, sourceConstraintComponent, resultMessage,
+      # severity). Canon does not ship a SHACL reasoner; the report comes
+      # from a caller-supplied validator.
+      def ingest_shacl(result, source:)
+        case result
+        when true then []
+        when false, nil
+          [issue_from_message("SHACL validation failed (conforms is false)",
+                              source)]
+        when String
+          parsed = parse_validation_json(result, source, "SHACL")
+          ingest_shacl(parsed, source: source)
+        when Hash
+          shacl_hash(result, source: source)
+        when Array
+          result.flat_map { |item| ingest_shacl(item, source: source) }
+        else
+          raise InvalidValidationError,
+                "Unsupported SHACL result: #{result.class}"
+        end
+      end
+
+      def shacl_hash(hash, source:)
+        conforms = hash_value(hash, :conforms, "sh:conforms", "@conforms")
+        results = hash_value(hash, :results, "sh:result", "sh:results",
+                             "@results")
+        if conforms.nil? && results.nil? && issue_hash?(hash)
+          return [issue_from_hash(hash, source: source)]
+        end
+        if conforms.nil? && results.nil? && !hash.empty?
+          raise InvalidValidationError,
+                "Unsupported SHACL result hash keys: " \
+                "#{hash.keys.map(&:to_s).sort.join(', ')}"
+        end
+
+        conforms = normalize_boolean(conforms)
+        list = if results.nil?
+                 []
+               else
+                 (results.is_a?(Array) ? results : [results])
+               end
+        issues = list.map do |item|
+          shacl_issue(item, source)
+        end
+        if conforms == false && issues.empty?
+          issues << issue_from_message(
+            "SHACL validation failed (conforms is false)", source
+          )
+        end
+        issues
+      end
+
+      def shacl_issue(item, source)
+        unless item.is_a?(Hash)
+          return issue_from_hash({ message: item.to_s }, source: source)
+        end
+
+        severity = shacl_severity(
+          hash_value(item, :severity, "sh:resultSeverity", "sh:severity") ||
+            :error,
+        )
+        message = hash_value(item, :resultMessage, "sh:resultMessage",
+                             :message, :text)
+        message = Array(message).join("; ") if message.is_a?(Array)
+        focus = hash_value(item, :focusNode, "sh:focusNode")
+        path = hash_value(item, :resultPath, "sh:resultPath", :path)
+        value = hash_value(item, :value, "sh:value")
+        shape = hash_value(item, :sourceShape, "sh:sourceShape", :shape)
+        component = hash_value(
+          item, :sourceConstraintComponent, "sh:sourceConstraintComponent",
+          :constraint, :code
+        )
+        if message.nil? || message.to_s.strip.empty?
+          message = component || path || focus || "(SHACL violation)"
+        end
+        location = shacl_location(focus, path, value)
+        ValidationIssue.new(
+          source: source, severity: severity, message: message.to_s,
+          location: location, test: path, code: component || shape
+        )
+      end
+
+      def shacl_location(focus, path, value)
+        parts = []
+        parts << focus.to_s unless focus.nil?
+        parts << path.to_s unless path.nil?
+        location = parts.join(" ")
+        location = nil if location.empty?
+        value.nil? ? location : [location, "value=#{value}"].compact.join(" ")
+      end
+
+      def shacl_severity(value)
+        text = value.to_s.split("#").last.to_s.split(":").last.to_s
+        SHACL_SEVERITIES.fetch(text.downcase, ValidationIssue.normalize_severity(value))
+      end
+
+      # -- ShEx --------------------------------------------------------
+
+      def ingest_shex(result, source:)
+        case result
+        when true then []
+        when false, nil
+          [issue_from_message("ShEx validation failed", source)]
+        when String
+          parsed = parse_validation_json(result, source, "ShEx")
+          ingest_shex(parsed, source: source)
+        when Hash
+          shex_hash(result, source: source)
+        when Array
+          result.flat_map { |item| issue_from_hash({ message: item }, source: source) }
+        else
+          raise InvalidValidationError,
+                "Unsupported ShEx result: #{result.class}"
+        end
+      end
+
+      def shex_hash(hash, source:)
+        valid = normalize_boolean(hash_value(hash, :valid, :conforms))
+        errors = hash_value(hash, :errors, :results, :issues)
+        if valid.nil? && errors.nil? && issue_hash?(hash)
+          return [issue_from_hash(hash, source: source)]
+        end
+        if valid.nil? && errors.nil? && !hash.empty?
+          raise InvalidValidationError,
+                "Unsupported ShEx result hash keys: " \
+                "#{hash.keys.map(&:to_s).sort.join(', ')}"
+        end
+
+        issues = shex_issues(errors, source)
+        if valid == false && issues.empty?
+          issues << issue_from_message("ShEx validation failed", source)
+        end
+        issues
+      end
+
+      def shex_issues(errors, source)
+        list = case errors
+               when nil then []
+               when Array then errors
+               else [errors]
+               end
+        list.map do |item|
+          unless item.is_a?(Hash)
+            next issue_from_hash({ message: item.to_s }, source: source)
+          end
+
+          shex_issue(item, source)
+        end
+      end
+
+      def shex_issue(item, source)
+        severity = if item.key?(:severity) || item.key?("severity")
+                     item[:severity] || item["severity"]
+                   else
+                     :error
+                   end
+        message = hash_value(item, :message, :text, :reason, :detail)
+        node = hash_value(item, :node, :focusNode, :focus)
+        property = hash_value(item, :property, :path, :predicate)
+        shape = hash_value(item, :shape, :constraint, :sourceShape)
+        if message.nil? || message.to_s.strip.empty?
+          message = [shape, property, node].compact.join(" ")
+          message = "(ShEx violation)" if message.empty?
+        end
+        location = [node, property].compact.join(" ")
+        ValidationIssue.new(
+          source: source, severity: severity, message: message.to_s,
+          location: location.empty? ? nil : location,
+          test: property, code: shape || hash_value(item, :code)
+        )
+      end
+
+      def parse_validation_json(text, _source, label)
+        stripped = text.to_s.strip
+        unless stripped.start_with?("{", "[") ||
+            stripped == "true" || stripped == "false"
+          raise InvalidValidationError,
+                "Unsupported #{label} result: #{text.class}"
+        end
+        parsed = begin
+          Canon::JsonParsing.parse(stripped)
+        rescue StandardError => e
+          raise InvalidValidationError,
+                "Malformed #{label} validation JSON: #{e.message}"
+        end
+        if parsed == true || parsed == false || parsed.is_a?(Hash) ||
+            parsed.is_a?(Array)
+          parsed
+        else
+          raise InvalidValidationError,
+                "Unsupported #{label} validation JSON: #{parsed.class}"
+        end
+      end
+
+      def normalize_boolean(value)
+        return value if [true, false].include?(value)
+        return nil if value.nil?
+
+        text = value.to_s.strip.downcase
+        return true if %w[true yes 1].include?(text)
+        return false if %w[false no 0].include?(text)
+
+        value
       end
 
       # -- Shared helpers ----------------------------------------------

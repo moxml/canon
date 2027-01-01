@@ -17,6 +17,7 @@ module Canon
     autoload :ChangeClassification, "canon/policy/change"
     autoload :Comparator, "canon/policy/comparator"
     autoload :Identity, "canon/policy/identity"
+    autoload :Rdf, "canon/policy/rdf"
     autoload :SchemaVersion, "canon/policy/schema_version"
     autoload :ValidationIngestion, "canon/policy/validation_ingestion"
     autoload :ValidationIssue, "canon/policy/validation"
@@ -66,6 +67,13 @@ module Canon
 
     # Raised when a validation-result format has no ingester.
     class UnsupportedValidationFormatError < Error; end
+
+    # Raised for invalid RDF policy configuration or closure application.
+    class RdfPolicyError < Error; end
+
+    # Raised when an unsupported or unbounded reasoning profile is asked
+    # for (for example OWL-DL).
+    class UnsupportedReasoningError < RdfPolicyError; end
 
     class << self
       # Registers a policy under its name. Accepts a built Policy,
@@ -202,6 +210,7 @@ module Canon
       @default_classification = nil
       @validation_ingesters = {}
       @schema_versions = {}
+      @rdf = nil
       install_builtin_comparators
       apply_base(base) unless base.nil?
       yield self if block_given?
@@ -458,6 +467,54 @@ module Canon
       ValidationReport.new(policy: @name, sources: sources, issues: issues)
     end
 
+    # -- RDF semantics policy hooks -----------------------------------
+
+    # @return [Canon::Policy::Rdf] this policy's RDF semantics hooks
+    def rdf
+      @rdf ||= Rdf.new(self)
+    end
+
+    # Configures the optional RDF closure/materialization step before
+    # diff. Profiles are :rdfs or :owl_rl; OWL-DL and unbounded
+    # reasoning are refused. The adapter callable or external command
+    # must return a closed dataset.
+    def rdf_closure(profile: :rdfs, adapter: nil, command: nil,
+                    max_iterations: Rdf::DEFAULT_MAX_ITERATIONS,
+                    max_quads: Rdf::DEFAULT_MAX_QUADS, &block)
+      rdf.closure(profile: profile, adapter: adapter, command: command,
+                  max_iterations: max_iterations, max_quads: max_quads,
+                  &block)
+      self
+    end
+
+    # Enables or disables explicit owl:sameAs policy (disabled by
+    # default — open-world identity is never applied implicitly).
+    # rubocop:disable Style/OptionalBooleanParameter
+    def rdf_same_as(enabled = true)
+      rdf.same_as(enabled)
+      self
+    end
+
+    # Enables or disables the explicit class-hierarchy policy.
+    def rdf_class_hierarchy(enabled = true)
+      rdf.class_hierarchy(enabled)
+      self
+    end
+
+    # Enables or disables the explicit domain/range policy.
+    def rdf_domain_range(enabled = true)
+      rdf.domain_range(enabled)
+      self
+    end
+    # rubocop:enable Style/OptionalBooleanParameter
+
+    # Runs a policy-routed RDF diff: optional closure before the
+    # term-level RDFC-1.0 diff, validation-result ingestion and diff
+    # annotations.
+    def rdf_diff(first, second, closure: nil, validation: nil)
+      rdf.diff(first, second, closure: closure, validation: validation)
+    end
+
     # -- Schema version policy / direction ----------------------------
 
     # Declares a schema version and its allowed direction:
@@ -523,7 +580,12 @@ module Canon
         ignore_paths: @ignore_patterns.map(&:to_s),
         include_paths: @include_patterns.map(&:to_s),
         schema_versions: schema_versions.map(&:to_h),
-      }
+      }.tap do |hash|
+        if rdf.configured? || rdf.same_as? || rdf.class_hierarchy? ||
+            rdf.domain_range?
+          hash[:rdf] = rdf.to_h
+        end
+      end
     end
 
     private
@@ -549,6 +611,7 @@ module Canon
       source.schema_version_definitions.each do |version|
         @schema_versions[version.name] = version
       end
+      @rdf = Rdf.new(self, source: source.rdf)
     end
 
     def normalize_key(value)

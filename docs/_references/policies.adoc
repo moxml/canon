@@ -154,6 +154,10 @@ when no include patterns are registered or when one matches;
 excluded by include patterns. Include patterns restrict comparison to
 matching paths.
 
+RDF-specific policy hooks (closure adapters/commands, explicit sameAs,
+class-hierarchy/domain-range flags and SHACL/ShEx validation ingestion)
+are specified in link:rdf-policy[RDF semantics policy hooks].
+
 == 6. Change classification
 
 `classifier { |change| ... }` registers a classification hook.
