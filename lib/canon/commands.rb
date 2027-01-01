@@ -11,6 +11,7 @@ module Canon
     autoload :PatchCommand, "canon/commands/patch_command"
     autoload :ServeCommand, "canon/commands/serve_command"
     autoload :TrackedCommand, "canon/commands/tracked_command"
+    autoload :VerifyCommand, "canon/commands/verify_command"
     autoload :VersionCommand, "canon/commands/version_command"
   end
 end

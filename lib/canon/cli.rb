@@ -786,6 +786,70 @@ module Canon
       Commands::TrackedCommand.new(options).run(file)
     end
 
+    desc "verify FILE",
+         "Verify a signing envelope or inspect its canonical preimage"
+    long_desc <<~DESC
+      Inspect and verify an offline signing envelope (moxml/canon#527).
+
+      Supported envelope types (--type; auto-detected by default):
+
+      - auto: detect the type from the file content
+      - jcs: JSON Canonicalization Scheme (RFC 8785 / OSTERA TS 1000)
+      - jws: compact or JSON JWS with EdDSA, ES256/384/512, RS256/384/512
+        or PS256/384/512
+      - agent-card: A2A Agent Card with detached signatures
+      - data-integrity: W3C Data Integrity proof (eddsa-jcs-2022,
+        eddsa-rdfc-2022 and the post-quantum suites)
+      - cose: COSE_Sign1 / COSE_Sign1_Tagged
+      - scitt-statement: SCITT Signed Statement (RFC 9943)
+      - scitt-receipt: SCITT inclusion or consistency receipt (RFC 9942)
+      - c2pa: C2PA 2.2 detached claim signature (requires --payload CLAIM)
+
+      Public keys come from --key FILE (PEM/DER, raw Ed25519 bytes, or a
+      Multibase/did:key string) or --key-hex HEX (raw key bytes). Detached
+      payloads, SCITT receipt roots, and C2PA claim documents come from
+      --payload FILE; a .json claim file is canonicalized with
+      Canon::Cose::C2pa.claim_cbor before verification.
+
+      --json emits a machine-readable report including, where applicable,
+      the verified signing preimage (preimage_hex) and decoded envelope
+      fields.
+
+      Exit status: 0 when the envelope verifies, 1 when the signature or
+      payload is invalid, 2 when the input is malformed, unsupported, or
+      the command cannot run.
+
+      Examples:
+
+        $ canon verify signed-statement.json
+        $ canon verify signed.cose --type cose --key public.pem
+        $ canon verify claim.c2pa --type c2pa --payload claim.cbor --key public.pem
+        $ canon verify receipt.cbor --type scitt-receipt --payload root.bin --json
+        $ canon verify envelope.json --type jws --key key.pem --payload payload.bin
+    DESC
+    method_option :type,
+                  type: :string,
+                  enum: %w[auto jcs jws data-integrity agent-card cose
+                           scitt-statement scitt-receipt c2pa],
+                  default: "auto",
+                  desc: "Envelope type (default: auto)"
+    method_option :key,
+                  type: :string,
+                  desc: "Public key file (PEM/DER, raw bytes, or Multibase text)"
+    method_option :key_hex,
+                  type: :string,
+                  desc: "Public key as hexadecimal raw bytes"
+    method_option :payload,
+                  type: :string,
+                  desc: "Detached payload, receipt root, or C2PA claim file"
+    method_option :json,
+                  type: :boolean,
+                  default: false,
+                  desc: "Emit the verification report as JSON"
+    def verify(file)
+      Commands::VerifyCommand.new(options).run(file)
+    end
+
     desc "version",
          "Print the Canon version and the engine versions"
     long_desc <<~DESC
