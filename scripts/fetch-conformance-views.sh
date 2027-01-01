@@ -18,7 +18,7 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
-CONFORMANCE_REF="${CONFORMANCE_REF:-2675f7f9797ecdb214548ffad895b87fc228bf19}"
+CONFORMANCE_REF="${CONFORMANCE_REF:-0a7aefb3525f289a8d5ec43572f5d887075a0598}"
 fixtures="$here/spec/fixtures"
 target="$fixtures/c14n"
 pin="$target/.pin-conformance-views.json"
