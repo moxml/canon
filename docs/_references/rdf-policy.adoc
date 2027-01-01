@@ -1,0 +1,173 @@
+= RDF semantics policy hooks
+
+This document specifies canon's RDF semantics policy hooks
+(moxml/canon#554) on the application policy layer
+(link:policies[Policies]): optional closure/materialization via an
+external reasoner adapter or command, explicit `owl:sameAs`,
+class-hierarchy and domain/range policies, and SHACL/ShEx validation-result
+ingestion attached to RDF diff annotations. Reviewed by
+`spec/canon/docs/rdf_policy_spec.rb`.
+
+== 1. Scope: what is core and what is policy
+
+canon's core RDF guarantee is *term-level*: RDFC-1.0 canonicalization of
+N-Quads (`Canon::Rdfc.canonicalize`, `Canon::Rdfc.canonical_digest`) and
+the statement-level quad diff (`Canon::Rdfc.diff`). The default
+`Canon::Policy#rdf_diff` behavior is exactly that term-level RDF
+difference: blank nodes are canonically relabeled by RDFC-1.0, literal
+terms compare by lexical form, datatype and language tag, and no
+entailment, closure or identity inference is applied.
+
+Everything beyond term equality is opt-in application policy:
+
+* *closure/materialization* — an external reasoner adapter or command
+  (RDFS or OWL-RL profiles) may run *before* the diff; canon records that
+  closure was applied and the closed dataset still compares by RDFC-1.0
+  term equality;
+* *value-space equality* and *RDF entity diff* are separate layers
+  (#553/#554 policy work); the default quad diff is never rewritten;
+* *explicit `owl:sameAs`, class-hierarchy and domain/range* flags — all
+  disabled by default; `owl:sameAs` is never applied implicitly
+  (open-world identity policy), and enabling the flags documents the
+  risks and reports the applied policies and merged `owl:sameAs`
+  equivalence components;
+* *SHACL/ShEx validation results* — canon does not ship a SHACL or ShEx
+  reasoner/validator; it ingests reports produced by an external validator
+  (`:shacl` and `:shex` validation formats) and attaches them to the diff
+  annotations;
+* *OWL-DL equivalence/entailment and unbounded reasoning are out of
+  scope* and refused by the policy hooks.
+
+== 2. Closure adapter and external reasoner command
+
+`policy.rdf_closure(...)` configures at most one closure step for the
+policy (derived policies copy it):
+
+[source,ruby]
+----
+policy = Canon::Policy.new(:registry_rdf)
+policy.rdf_closure(
+  profile: :rdfs,                       # :rdfs or :owl_rl
+  adapter: ->(dataset, profile = :rdfs) {
+    Canon::Rdfc::Dataset.new(dataset.quads + inferred_quads)
+  },
+  max_iterations: 1,                    # bounded (1..100)
+  max_quads: Canon::Rdfc::MAX_QUADS,    # bounded output size
+)
+# or an external argv command reading N-Quads on stdin and writing
+# closed N-Quads on stdout:
+policy.rdf_closure(profile: :rdfs, command: ["reasoner", "--profile", "rdfs"])
+----
+
+* `adapter` is a `Proc` or `Method` receiving the parsed
+  `Canon::Rdfc::Dataset` (and the profile) and returning a
+  `Canon::Rdfc::Dataset`, an N-Quads String, or an Array of
+  `Canon::Rdfc::Quad` objects. Adapters return a closed dataset in one
+  invocation; the policy records `iterations: 1`.
+* `command` is an argv Array (never shell-interpolated) run via
+  `Open3.capture3` with the canonical N-Quads on stdin; non-zero exit
+  raises `Canon::Policy::RdfPolicyError` with stderr detail, and invalid
+  output is refused.
+* `profile` — only `:rdfs` and `:owl_rl` are accepted. `:owl_dl` (or any
+  unknown profile) raises `Canon::Policy::UnsupportedReasoningError`
+  because OWL-DL entailment is not a decidable bounded diff primitive.
+* `max_iterations` must be a positive Integer up to 100 and `max_quads` a
+  positive Integer bounded by `Canon::Rdfc::MAX_QUADS`; `nil` or oversized
+  bounds are refused (unbounded reasoning refusal).
+* The adapter output is unioned with the input, bounded by `max_quads`,
+  RDFC-1.0 canonicalized, and compared with the canonical input to record
+  `added_quads`. `ClosureResult` carries `applied?`, `profile`,
+  `reasoner`, `iterations`, `before_quads`, `after_quads`,
+  `added_quads`, `same_as_merges`, `policies`, `warnings` and the closed
+  canonical `nquads`.
+
+== 3. RDF diff with policy annotations
+
+[source,ruby]
+----
+result = policy.rdf_diff(first_nquads, second_nquads,
+                         closure: true, # default: apply when configured
+                         validation: { shacl: shacl_report_json })
+result.equivalent?     # term-level RDFC difference (after closure)
+result.valid?          # ingested validation report has no error
+result.closure         # first applied ClosureResult (or non-applied record)
+result.closures        # [first, second] closure records
+result.closure_applied?
+result.differences     # annotated differences (graph, kind, statement,
+                       # message, annotations)
+result.annotations     # { validation: { conforms:, issues: }, closure: ... }
+result.to_h
+----
+
+`closure: false` skips closure explicitly; `closure: true` without a
+configured adapter/command raises `Canon::Policy::RdfPolicyError`. With no
+closure configured and no validation, `policy.rdf_diff` returns the
+unchanged term-level RDFC-1.0 quad diff (`Canon::Rdfc.diff`):
+`:missing_quad` and `:extra_quad` differences over canonical N-Quads with
+empty annotations.
+
+== 4. Explicit `owl:sameAs`, class-hierarchy and domain/range policies
+
+`policy.rdf.same_as?`, `policy.rdf.class_hierarchy?` and
+`policy.rdf.domain_range?` are all `false` by default and are controlled
+through `policy.rdf_same_as(enabled)`, `policy.rdf_class_hierarchy(enabled)`
+and `policy.rdf_domain_range(enabled)`.
+
+* `owl:sameAs` is never applied implicitly: open-world identity is not a
+  term-equality rule. When explicitly enabled, the closure result reports
+  `policies[:same_as] == true`, emits a warning about the risk, and lists
+  the merged equivalence components found in the closed dataset
+  (`same_as_merges`, each a sorted array of term spellings connected by
+  `owl:sameAs`).
+* Class-hierarchy and domain/range flags report `policies[:class_hierarchy]`
+  and `policies[:domain_range]` and emit their closure-only warnings; the
+  core never infers types or domains without the configured closure.
+* `policy.to_h[:rdf]` exposes the flags and closure configuration.
+
+== 5. SHACL and ShEx validation-result ingestion
+
+The policy validation ingester gains `:shacl` and `:shex` formats alongside
+`:svrl`, `:xsd` and `:json_schema`:
+
+[source,ruby]
+----
+issues = policy.ingest_validation(:shacl, shacl_report_json)
+report = policy.validation_report(shacl: shacl_report_json,
+                                  shex: shex_report_json)
+----
+
+* SHACL (`:shacl`) ingests a validation report JSON text or Hash with
+  `conforms`/`sh:conforms` and `results`/`sh:result` entries carrying
+  `focusNode`, `resultPath`, `value`, `sourceShape`,
+  `sourceConstraintComponent`, `resultMessage` and `severity`
+  (`sh:Violation` -> `:error`, `sh:Warning` -> `:warning`,
+  `sh:Info` -> `:info`). `conforms: false` with no results yields a
+  generic error issue; malformed JSON raises
+  `Canon::Policy::InvalidValidationError`.
+* ShEx (`:shex`) ingests a validation result JSON text or Hash with
+  `valid`/`conforms` and `errors` entries (`node`, `property`, `shape`,
+  `message`, `severity`); `valid: false` with no errors yields a generic
+  error issue.
+* Validation issues are normalized as `Canon::Policy::ValidationIssue`
+  (source, severity, message, location, test, code) and attached to the
+  RDF diff: `DiffResult#validation` is the
+  `Canon::Policy::ValidationReport`,
+  `DiffResult#annotations[:validation]` carries `conforms` and issue
+  hashes, and each `AnnotatedDifference#annotations[:validation]` holds the
+  issues whose location/path/shape matches the difference statement.
+
+== 6. Fixtures, tests and scope statement
+
+Fixtures live in `spec/fixtures/rdf_policy/`: `base.nq`, `closed.nq`,
+`changed.nq`, `same_as.nq`, `shacl_report.json`, `shex_report.json` and
+the external reasoner stub `reasoner_stub.rb`. Specs live in
+`spec/canon/policy/rdf_spec.rb`.
+
+The following are out of scope: implementing RDFS/OWL-RL reasoners in canon (the closure
+step delegates to an adapter or external command), SHACL/ShEx parsing,
+validation algorithms and reasoners (moxml/reptirs supply the engine
+faces; canon ingests the external validation results), OWL-DL
+equivalence/entailment checking, and silent `owl:sameAs` identity across
+the open-world graph.
+
+Related: #549, #551, #552, #553, #554, umbrella #516.

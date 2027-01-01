@@ -1,0 +1,21 @@
+{
+  "conforms": false,
+  "results": [
+    {
+      "focusNode": "http://example.org/tom",
+      "resultPath": "http://example.org/name",
+      "value": "Tom",
+      "sourceShape": "http://example.org/shapes#PersonShape",
+      "sourceConstraintComponent": "http://www.w3.org/ns/shacl#DatatypeConstraintComponent",
+      "resultMessage": "name must be a string",
+      "severity": "sh:Violation"
+    },
+    {
+      "focusNode": "http://example.org/Cat",
+      "resultPath": "http://www.w3.org/2000/01/rdf-schema#subClassOf",
+      "sourceConstraintComponent": "http://www.w3.org/ns/shacl#MinCountConstraintComponent",
+      "resultMessage": "advisory",
+      "severity": "sh:Warning"
+    }
+  ]
+}

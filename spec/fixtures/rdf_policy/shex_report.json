@@ -1,0 +1,12 @@
+{
+  "valid": false,
+  "errors": [
+    {
+      "node": "http://example.org/tom",
+      "property": "http://example.org/name",
+      "shape": "http://example.org/shapes#PersonShape",
+      "message": "expected string literal",
+      "severity": "error"
+    }
+  ]
+}
