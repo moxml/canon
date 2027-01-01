@@ -383,6 +383,96 @@ ruby -rcanon -e 'puts Canon::AgentPayload.digest(File.read(ARGV[0]))' agent-card
 ruby -rcanon -e 'puts Canon::AgentPayload.jcs_preimage(File.read(ARGV[0]))' agent-card.json
 ----
 
+=== 7.7 A2A receipts, Agent Card JWS and PQ delegation (moxml/canon#524)
+
+Three layered helpers extend the base JCS facade. They share the same
+RFC 8785 preimage primitives; signature operations use
+`Canon::DataIntegrity::Crypto` (OpenSSL 3.5+) or OpenSSL keys for ECDSA
+and RSA.
+
+==== `Canon::AgentPayload::SignedReceipt` (A2A `signed-receipts/v1`)
+
+[source,ruby]
+----
+Canon::AgentPayload::SignedReceipt.content_id(receipt)
+Canon::AgentPayload::SignedReceipt.signature_preimage(receipt)
+Canon::AgentPayload::SignedReceipt.sign(receipt, private_key:, kid:, alg: "Ed25519")
+Canon::AgentPayload::SignedReceipt.verify(receipt, did_documents: {}, resolver: nil, trusted_public_keys: nil)
+----
+
+`content_id` is the lowercase hex SHA-256 of RFC 8785 JCS bytes of the
+receipt with `content_id` and `signature` removed; `signature_preimage`
+is the JCS receipt with `signature` removed (so `content_id` is signed).
+`verify` returns a `SignedReceipt::Result` with `.result`
+(`:valid` / `:invalid` / `:unverifiable_key`), `.code` (`VALID` /
+`INVALID` / `UNVERIFIABLE_KEY`) and `.reason` (`:key_resolved`,
+`:content_id_mismatch`, `:bad_signature`, `:key_not_in_did_document`,
+`:key_revoked`, `:did_unresolvable`, `:malformed`). Order: well-formed →
+integrity (`content_id`, then signature) → key trust. Ed25519 receipts
+use lowercase hex `signer_public_key` (64 chars) and `sig` (128 chars)
+and resolve the `did:web:` DID through the offline `did_documents` map
+or a `resolver:` callable; `publicKeyHex`, `publicKeyMultibase`
+(`z`/`u`/`f`) and OKP Ed25519 `publicKeyJwk` must decode to exactly the
+receipt's public key, and `revoked: true` is rejected. The optional
+`a2a-receipt-ml-dsa-65` profile uses base64 fields and
+`trusted_public_keys:` (an empty or nil list returns
+`:unverifiable_key`).
+
+==== `Canon::AgentPayload::AgentCard` and `Jws` (A2A v1.0 §8.4)
+
+[source,ruby]
+----
+Canon::AgentPayload::AgentCard.canonical_payload(card) # JCS minus "signatures"
+Canon::AgentPayload::AgentCard.sign(card, protected_header, private_key:, unprotected_header: nil)
+Canon::AgentPayload::AgentCard.verify(card, agent_card_signature, public_key: nil, key_resolver: nil)
+
+Canon::AgentPayload::Jws.compact_signing_input(protected_header, payload)
+Canon::AgentPayload::Jws.detached_signing_input(protected_header, payload)
+Canon::AgentPayload::Jws.sign(protected_header, payload, private_key:, alg: nil)
+Canon::AgentPayload::Jws.verify(protected_header, payload, signature, public_key: nil, key_resolver: nil)
+----
+
+An A2A `AgentCardSignature` is `{ "protected", "signature"[, "header"] }`:
+a detached JWS (RFC 7515 Appendix F) whose payload is the canonical card
+(JCS of the card with `signatures` removed). The protected header MUST
+carry `alg` and `kid` (`typ` SHOULD be `"JOSE"`); it is JCS-canonicalized
+when given as a Hash. The signing input is
+`BASE64URL(UTF8(protected header)) || '.' || BASE64URL(JCS(payload))`.
+Supported JWS algorithms: `EdDSA` (Ed25519), `ES256`/`ES384`/`ES512`
+(JOSE raw R||S signatures), `RS256`/`RS384`/`RS512`,
+`PS256`/`PS384`/`PS512`; `none` and unsupported algorithms are refused.
+Per §8.4.1 Protocol Buffer presence/default-value removal is the caller's
+preparation: these helpers remove only `signatures` and canonicalize.
+
+==== `Canon::AgentPayload::PqDelegation` (draft-durga-pquip-pqc-agentic-delegation-02)
+
+[source,ruby]
+----
+Canon::AgentPayload::PqDelegation.canonical_bytes(envelope)
+Canon::AgentPayload::PqDelegation.preimage(envelope)
+Canon::AgentPayload::PqDelegation.preimage_hex(envelope)
+Canon::AgentPayload::PqDelegation.composite_kid(ed25519_public_key:, ml_dsa_65_public_key:)
+Canon::AgentPayload::PqDelegation.sign(envelope, ed25519_private_key:, ml_dsa_65_private_key:)
+Canon::AgentPayload::PqDelegation.verify(envelope, ed25519_public_key:, ml_dsa_65_public_key:, verification_time:)
+----
+
+The signing transcript is `"PQ-AGENTIC-DELEGATION-V1" || 0x00 ||
+UTF8(JCS(envelope without "signatures"))` with no intermediate
+SHAKE256 pre-hash. Both `signatures.ed25519` (64-byte pure Ed25519) and
+`signatures.ml_dsa_65` (3,309-byte pure ML-DSA-65, empty context) sign
+the identical preimage; they are unpadded base64url (86 and 4,412
+characters). The composite key identifier is `"shake256:" ||
+base64url(SHAKE256(Ed25519_pk_32 || ML_DSA_65_pk_1952, 32))` (Ed25519
+first). `verify` returns `:valid`, `:malformed`, `:kid_mismatch`,
+`:signature_invalid` or `:expired` in the draft's strict order
+(MALFORMED → KID_MISMATCH → SIGNATURE_INVALID → EXPIRED → VALID), with
+integer `iat`/`exp` (`exp > iat`, safe integers) and clock window
+`[iat - 60, exp + 60]`. Duplicate JSON keys, legacy `sig`/`signature`
+members, padded or non-canonical base64url and wrong decoded lengths are
+`:malformed`. SHAKE256 is a pure-Ruby Keccak-f[1600] sponge
+(`Canon::AgentPayload::Sha3`) because the bundled openssl gem 3.3.x has
+no XOF squeeze API.
+
 == 8. Conformance vectors
 
 The vendored corpus is `spec/fixtures/agent_payload/vectors.json`
@@ -414,15 +504,26 @@ fixture.
   SHA-256; `cbor_refusals` — duplicate map key, invalid UTF-8 text
   string and truncated input.
 
-`spec/canon/agent_payload_spec.rb` and canon-rs `tests/agent_payload.rs`
-both drive the complete corpus. The shared cross-runtime identity
+The moxml/canon#524 additions vendor two more corpora beside
+`vectors.json`: `spec/fixtures/agent_payload/a2a/signed_receipts_vectors.json`
+(17 core Ed25519 cases + 4 ML-DSA-65 interop cases from the Council of
+AI `signed-receipts/v1` draft 0.3 conformance kit) and
+`spec/fixtures/agent_payload/durga/delegation_vectors.json` (the 12
+draft-02 cases pos-01…neg-11 from `johnInarti/pqc-agentic-delegation-vectors`
+with intermediates and composite kids).
+
+`spec/canon/agent_payload_spec.rb`, `spec/canon/agent_payload_a2a_spec.rb`
+and canon-rs `tests/agent_payload.rs` drive the complete corpus. The shared cross-runtime identity
 corpus rows (`conformance.json`) are a follow-up after the release that
 ships these APIs, because that gate runs against published releases.
 
 == 9. Limitations
 
-* Signing and verification (RSA, ECDSA, EdDSA, HMAC) remain with the
-  caller's cryptography; only canonical bytes and digests are produced.
+* The base JCS/JWK helpers perform only canonicalization and digesting;
+  `Jws`/`AgentCard`/`SignedReceipt`/`PqDelegation` (moxml/canon#524) add
+  OpenSSL-backed signature verification for their fixed profiles
+  (EdDSA, ES*, RS*, PS*, ML-DSA-65). No network fetching: DID documents
+  and JSON-LD contexts are caller-supplied.
 * `jwk_thumbprint` covers RSA, EC, OKP and `oct`. `x5c` certificate
   chains are not used in the thumbprint (RFC 7638 excludes them).
 * The Rust `jwk_thumbprint` is SHA-256 only; Ruby accepts any OpenSSL

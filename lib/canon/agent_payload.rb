@@ -27,10 +27,27 @@ module Canon
   #
   # The JWS/JWK helpers delegate to {Canon::Xmldsig} when that toolkit
   # is present and otherwise run the same JCS + base64url recipe
-  # locally, so this module works without it. No cryptography beyond
-  # digesting is performed: signature creation and verification stay
-  # with the caller.
+  # locally, so this module works without it. The proof/agent receipt
+  # layers live in submodules added for moxml/canon#524:
+  #
+  # * {Jws} — RFC 7515 compact/detached signing inputs and signature
+  #   verification over JCS (EdDSA, ES256/384/512, RS256/384/512,
+  #   PS256/384/512).
+  # * {AgentCard} — A2A v1.0 §8.4 Agent Card signing and verification.
+  # * {SignedReceipt} — A2A `signed-receipts/v1` receipts with the
+  #   three-result verification (VALID / INVALID / UNVERIFIABLE_KEY).
+  # * {PqDelegation} — draft-durga-pquip-pqc-agentic-delegation-02 hybrid
+  #   Ed25519 + ML-DSA-65 envelope preimage, composite kid and
+  #   verification. The JCS/JWK helpers above perform no cryptography
+  #   beyond digesting; the submodules use {Canon::DataIntegrity::Crypto}
+  #   (OpenSSL 3.5+).
   module AgentPayload
+    autoload :AgentCard, "canon/agent_payload/agent_card"
+    autoload :Jws, "canon/agent_payload/jws"
+    autoload :PqDelegation, "canon/agent_payload/pq_delegation"
+    autoload :Sha3, "canon/agent_payload/sha3"
+    autoload :SignedReceipt, "canon/agent_payload/signed_receipt"
+
     # Raised for non-I-JSON payloads and invalid helper input.
     class Error < ::Canon::Error
       # One of :non_finite, :lone_surrogate, :duplicate_key,
