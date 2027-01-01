@@ -1,0 +1,3 @@
+meta.owner = "ops"
+meta.tags = ["a", "b"]
+meta.nested.flag = true

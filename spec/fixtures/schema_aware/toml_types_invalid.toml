@@ -1,0 +1,13 @@
+count = 1.5
+ratio = "nope"
+enabled = true
+label = ""
+when = 2027-01-01
+day = 2027-01-01T10:00:00Z
+at = 10:00:00
+meta = { owner = "x", tags = [1] }
+
+[[items]]
+id = "a"
+qty = "one"
+amount = 1.0

@@ -1,0 +1,208 @@
+= TOML schema-aware diff
+
+This document specifies schema-aware TOML comparison (moxml/canon#548):
+the TOML 1.1 native typed model, the JSON Schema 2020-12 mapping onto
+TOML values and the deliberate limits of that mapping. It is the TOML
+companion to link:schema-aware-diff[Schema-aware diff] and
+link:yaml-schema-aware-diff[YAML schema-aware diff]. Reviewed by
+`spec/canon/docs/toml_schema_aware_diff_spec.rb`.
+
+== 1. Position and invariant
+
+TOML schema-aware diff is the TOML path of the L3 schema-aware diff
+engine. TOML text is parsed through `Canon::Toml.parse`; the parsed value tree
+is typed by `Canon::Schema::TypedDocument` with `format: :toml` into
+`Canon::Schema::TypedNode` L2 nodes, and
+`Canon::Schema::AwareDiff.diff` drives the typed JSON/YAML/TOML diff
+engine (`Canon::Schema::AwareDiff::JSONDiff`). The wire canonical TOML
+form (`Canon::Toml.canonical_form`, `Canon::Toml.canonical_digest`,
+`Canon::Toml.equivalent?`) is never rewritten by schema-aware
+comparison: canonical bytes and digests are identical before and after.
+
+TOML support uses the teptris engine (libteptris TOML 1.1 parser and
+emitter), loaded lazily; when the gem is not loadable,
+`Canon::TomlUnavailableError` names the requirement. Malformed TOML
+raises `Canon::TomlParseError`; depth and node-count hazards hit
+`Canon::Toml::MAX_DEPTH` and `Canon::Toml::MAX_NODES` and raise
+`Canon::SizeLimitExceededError`.
+
+== 2. Native TOML typed model
+
+TOML 1.1 has a typed data model with no standard structural schema
+language; schema-aware TOML comparison therefore preserves native TOML
+typing and uses JSON Schema 2020-12 for structure and constraints:
+
+* integers — exact Ruby `Integer` values (`Tag :integer`); integers
+  compare with exact `Rational` arithmetic, including values beyond the
+  IEEE 754 binary64 safe range (for example `9007199254740993`), without
+  a lossy float round-trip;
+* floats — Ruby `Float` values (`tag: :float`) with IEEE 754 semantics,
+  including `inf`/`-inf`/`nan`; `NaN` is never equivalent to any value,
+  equal infinities are equivalent, and tolerances use exact `Rational`
+  arithmetic;
+* booleans and strings — Ruby `true`/`false` and `String` values;
+* dates and times — `Canon::Toml::Datetime` preserves the four distinct
+  TOML kinds: `:offset` (offset date-time with `offset_seconds`),
+  `:local` (local date-time without offset), `:date` (local date) and
+  `:time` (local time). Offset values compare by UTC instant
+  (`2027-01-01T10:00:00Z` equals `2027-01-01T11:00:00+01:00`); local
+  values compare by wall clock; mixing timezone aware and local values
+  is a difference. `TypedNode#tag` reports `:date_time`, `:date` or
+  `:time`, and `TypedNode#value_space` carries the timezone requirement
+  (`:required` for offset/inferred instants, `:prohibited` for local
+  values);
+* tables — standard `[table]` sections, inline tables
+  (`{ a = 1 }`) and dotted keys (`a.b = 1`) all denote unordered key
+  maps (`tag: :table`); surface syntax is presentation, so documents
+  spelling the same data through different table forms are equivalent.
+  Tables compare key-order-insensitively in both DOM and semantic
+  pipelines;
+* arrays — ordered lists (`tag: :array`); arrays compare positionally,
+  and reordering is reported (`:element_order` with `schema_change_kind:
+  :order` in the DOM pipeline, `:moved` in the semantic pipeline when
+  schema identity applies);
+* arrays of tables — ordered arrays of unordered tables
+  (`[[items]]`); key identity hints align their entries across reorder,
+  insertion and deletion, and duplicate or missing keys are reported
+  with `identity_key` annotations.
+
+`Canon::Schema::ValueComparator` supplies the typed value spaces: exact
+integer/decimal comparison (`1.0` equals `1.00` and, under JSON Schema
+`number`, equals `1`), temporal instant/local comparison, timezone
+awareness, Boolean and string value spaces, lexical fallback for
+schema-invalid values, and schema validation facets.
+
+== 3. JSON Schema 2020-12 mapping onto TOML
+
+TOML has no null. The mapping is:
+
+[cols="1,1,2"]
+|===
+|JSON Schema |TOML value |Semantics
+
+|`type: "object"`
+|standard table, inline table, dotted keys
+|unordered key map; `properties`, `required`, `patternProperties`,
+`additionalProperties`, `minProperties`, `maxProperties`,
+`dependentRequired`, `default`, `const`, `fixed`, `enum` apply;
+`TypedNode#tag` is `:table`.
+
+|`type: "array"`
+|array or array of tables
+|ordered list; `items`, `prefixItems`, `minItems`, `maxItems`,
+`uniqueItems`, `contains`/`minContains`/`maxContains` apply.
+Arrays of objects align by identity hints (`x-key`,
+`x-primary-key`, `x-identity`, `x-identities`, `x-unique`) or the
+manual `match_by` override; entry objects compare as unordered tables.
+
+|`type: "string"`
+|string, or a native TOML temporal value
+|strings validate `minLength`, `maxLength`, `pattern` and enumerate
+constraints; `format: "date-time"` binds offset and local TOML
+date-times, `format: "date"` binds TOML dates, `format: "time"`
+binds TOML times. A temporal kind mismatch (for example a TOML date
+under `format: "date-time"`) is a normative `:schema_validation`
+difference with `schema_change_kind: :type_mismatch`.
+
+|`type: "integer"`
+|TOML integer only
+|a TOML float is a `:type` validation violation even when integral
+(`1.0` is not an integer); integers satisfy `minimum`, `maximum`,
+`exclusiveMinimum`, `exclusiveMaximum`, `multipleOf` and `enum`.
+
+|`type: "number"`
+|TOML integer or float
+|both TOML integers and floats satisfy `number`; exact decimal/`Rational`
+comparison and `numeric_tolerance` overrides apply.
+
+|`type: "boolean"`
+|TOML boolean
+
+|`type: "null"`
+|none (TOML cannot express null)
+|`null` is unsatisfiable for every TOML value: a `type: "null"` property
+always produces a `:type` validation violation. A union such as
+`["string", "null"]` accepts non-null TOML values. Absent properties are
+distinct from null: `required` enforces presence and optional properties
+report `:missing_property`/`:unexpected_property`, while schema defaults
+materialize for absent properties.
+|===
+
+Identity hints use the JSON Schema extension/profile vocabulary:
+`x-key`, `x-primary-key`, `x-identity`, `x-identities`, `x-unique` (with
+field paths and optional names), and the manual `match_by` override for
+tables whose schema declares no key. Mapping, identity and validation
+annotations appear on `Canon::Diff::DiffNode` via `schema_path`,
+`schema_type`, `schema_required`, `identity_key`, `schema_change_kind`
+and `schema_annotations`.
+
+== 4. Deliberate limits
+
+* No null — TOML has no null literal. `type: "null"` cannot be
+  satisfied, and JSON Schema `null`-versus-absent distinctions reduce to
+  property presence (`required`, `:missing_property`,
+  `:unexpected_property`) plus schema defaults.
+* No schema syntax in TOML — structural validation, facets and identity
+  hints come from the JSON Schema 2020-12 schema passed to the diff, not
+  from the TOML document.
+* Presentation-only table syntax — standard tables, inline tables and
+  dotted keys are the same unordered map in the typed model; a diff never
+  reports a syntax-form change, only data differences.
+* Temporal format mapping — JSON Schema `format` is an annotation, but
+  Canon binds `date-time`/`date`/`time` to native TOML temporal kinds and
+  validates kind compatibility; the timezone-aware comparison handles
+  offset-versus-local differences. TOML dates and times are local values
+  with no zone, so a TOML date-time is represented as `date-time` with
+  timezone awareness recorded by the typed comparator rather than by a
+  separate schema type.
+* Arrays are ordered; JSON Schema tuple/`prefixItems` positions map onto
+  TOML array positions. Arrays of tables are arrays of tables (ordered
+  array, unordered maps inside) and key alignment requires identity
+  hints or `match_by`.
+* TOML engine limits — nesting and node-count hazards follow
+  `Canon::Toml::MAX_DEPTH` and `Canon::Toml::MAX_NODES`; malformed TOML
+  raises `Canon::TomlParseError`, and unavailable teptris raises
+  `Canon::TomlUnavailableError`.
+
+== 5. Diff semantics and API
+
+Tables are unordered maps (key order is never compared); arrays are
+ordered; schema-keyed arrays of tables align by identity and report
+reorder as `:element_order` (DOM) or `:moved` (semantic); typed scalar
+comparisons report `:typed_value` with `schema_change_kind:
+:typed_value`; schema violations are emitted as normative
+`:schema_validation` differences.
+
+[source,ruby]
+----
+result = Canon::Schema::AwareDiff.diff(toml_a, toml_b,
+                                       schema: schema, format: :toml)
+result.differences.each { |diff| diff.schema_annotations }
+Canon::Comparison.equivalent?(toml_a, toml_b, schema: schema,
+                               format: :toml, diff_algorithm: :semantic)
+----
+
+`Canon::Comparison.equivalent?` accepts the same schema options in both
+the DOM and semantic pipelines. The CLI supports
+`canon diff OLD.toml NEW.toml --schema schema.json` (with
+`--schema-dialect`, `--numeric-tolerance`, `--unicode-normalization`,
+`--match-by` and `--diff-algorithm`), keeping the original TOML text for
+the typed instance builder and reporting schema annotations in JSON and
+SARIF output.
+
+== 6. Fixtures and acceptance
+
+Fixtures live in `spec/fixtures/schema_aware/`:
+`toml_types_a.toml` / `toml_types_b.toml` /
+`toml_types_c.toml` / `toml_types_local.toml` /
+`toml_types_invalid.toml` / `toml_types.schema.json`;
+`toml_tables_std.toml` / `toml_tables_inline.toml` /
+`toml_tables_dotted.toml` / `toml_tables.schema.json`; and
+`toml_no_null.toml` / `toml_no_null.schema.json`. Specs
+(`spec/canon/schema/toml_schema_aware_diff_spec.rb`) cover native TOML
+types, exact integer/float semantics, offset versus local temporal
+comparison, table/inline/dotted equivalence, ordered arrays and keyed
+arrays of tables, `match_by`, JSON Schema null limits, validation facets,
+unchanged canonical TOML bytes and digests.
+
+Related: #543, #545, #546, #547, #550, umbrella #516.

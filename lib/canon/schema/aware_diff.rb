@@ -222,7 +222,7 @@ module Canon
       #   unicode_normalization, semantic_types, match_by, ...)
       # @return [Result]
       def diff(obj1, obj2, schema:, format: nil, dialect: nil,
-               algorithm: :dom, **options)
+               algorithm: nil, **options)
         ir = load_schema(schema, dialect: dialect)
         fmt = resolve_format(format, obj1, obj2, ir)
         options = normalize_options(options, format: fmt,
@@ -247,7 +247,7 @@ module Canon
 
       # Boolean/ComparisonResult facade mirroring Comparison.equivalent?.
       def compare(obj1, obj2, schema:, format: nil, dialect: nil,
-                  algorithm: :dom, verbose: false, **options)
+                  algorithm: nil, verbose: false, **options)
         result = diff(obj1, obj2, schema: schema, format: format,
                                   dialect: dialect, algorithm: algorithm,
                                   **options)
@@ -257,14 +257,14 @@ module Canon
       end
 
       # Builds the unified ComparisonResult carrying schema DiffNodes.
-      def comparison_result(result, obj1, obj2, options, algorithm)
+      def comparison_result(result, obj1, obj2, options, _algorithm)
         Canon::Comparison::ComparisonResult.new(
           differences: result.differences,
           preprocessed_strings: [display_source(obj1), display_source(obj2)],
           original_strings: [display_source(obj1), display_source(obj2)],
           format: result.format,
           match_options: options.merge(schema: result.schema),
-          algorithm: algorithm.to_sym,
+          algorithm: result.algorithm,
         )
       end
 

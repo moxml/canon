@@ -667,6 +667,27 @@ module Canon
           end
           check_numeric_facets(value, node, path, violations) if value.is_a?(Numeric)
           check_string_facets(value, node, path, violations) if value.is_a?(String)
+          check_toml_temporal_kind(value, node, path, violations)
+        end
+
+        def check_toml_temporal_kind(value, node, path, violations)
+          return unless defined?(Canon::Toml::Datetime) &&
+            value.is_a?(Canon::Toml::Datetime)
+
+          space = node.value_space
+          return unless space && %i[date_time date time].include?(space.kind)
+
+          actual = case value.kind
+                   when :offset, :local then :date_time
+                   when :date then :date
+                   when :time then :time
+                   end
+          return if actual == space.kind
+
+          violations << violation(
+            path, node.path, :type,
+            "expected #{space.kind}, got TOML #{value.kind}"
+          )
         end
 
         def check_numeric_facets(value, node, path, violations)

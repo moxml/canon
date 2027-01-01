@@ -129,6 +129,25 @@ RSpec.describe Canon::Commands::DiffCommand, "schema-aware mode" do
     expect(report["left"]["format"]).to eq("toml")
   end
 
+  it "renders TOML native type and array-of-tables annotations" do
+    skip "teptris gem not available in this bundle" unless Canon::Toml.available?
+
+    stdout, _stderr, status = invoke(
+      { schema: fixture("toml_types.schema.json"), output_format: "json" },
+      fixture("toml_types_a.toml"), fixture("toml_types_b.toml")
+    )
+    expect(status).to eq(1)
+    report = Canon::JsonParsing.parse(stdout)
+    expect(report["left"]["format"]).to eq("toml")
+    expect(report["differences"].map { |diff| diff["dimension"] })
+      .to include("typed_value", "element_order")
+    keyed = report["differences"].find do |diff|
+      diff["schema"] && diff["schema"]["identity_key"] == "id=a"
+    end
+    expect(keyed).not_to be_nil
+    expect(JsonSchemaChecker.errors(report, report_schema)).to eq([])
+  end
+
   it "compares multi-document YAML streams and selects the YAML schema" do
     stdout, _stderr, status = invoke(
       { schema: fixture("yaml_stream.schema.json"),
