@@ -333,3 +333,66 @@ XML without base package parts supports `document_xml`,
 `accept` and `reject` require a base package. The specs are
 `spec/canon/package/docx_spec.rb` and
 `spec/canon/package/zip_writer_spec.rb`.
+
+== 8. Reading DOCX tracked changes (moxml/canon#534)
+
+`Canon::Package::Docx.tracked_entries(input, **limits)` (also exposed
+as `Canon::Package.docx_tracked_entries`) reads a DOCX package
+containing Office tracked changes and returns an ordered array of
+`Canon::Package::Docx::TrackedChange` entries with stable paths. The
+parser covers `w:ins`, `w:del`, `w:moveFrom` and `w:moveTo` revisions
+(both text runs and paragraph-mark revisions).
+
+Each `TrackedChange` exposes:
+
+* `path` — a stable structural path. Run revisions use
+  `/w:document/w:body/w:p[N]/w:<element>[M]` (1-based paragraph index
+  and per-kind occurrence within the paragraph); paragraph-mark
+  revisions use
+  `/w:document/w:body/w:p[N]/w:pPr/w:rPr/w:<element>[M]`;
+* `kind` — `:insert`, `:delete`, `:move_from` or `:move_to` (with the
+  `insert?`, `delete?`, `move_from?`, `move_to?` and `moved?`
+  predicates);
+* `text` — the revision text (for `w:del` and `w:moveFrom`, text is
+  read from `w:delText` as well as `w:t`; paragraph-mark revisions have
+  `nil` text);
+* `author`, `date` — the `w:author` / `w:date` attributes;
+* `revision_id` — the numeric `w:id` value (or the raw value when it is
+  not numeric), `paragraph_index` — the 1-based body paragraph index,
+  `scope` — `:run` or `:paragraph_mark`;
+* `name` — the `w:name` attribute when present (move metadata).
+
+Entries are emitted in document order (paragraph-mark revisions before
+the paragraph's run revisions) and expose `to_h`, value equality
+(`==`, `eql?`, `hash`) and the CSV-friendly fields for reporting.
+`Canon::Package::Docx.tracked_change_summary(entries)` returns a
+deterministic count hash: `total`, `insertions`, `deletions`,
+`moves_from`, `moves_to` and `paragraph_marks`. An unknown `kind` or
+`scope` raises `ArgumentError`. Non-DOCX packages or packages without
+`word/document.xml` raise `Canon::Package::InvalidDocxError`; malformed
+WordprocessingML raises `Canon::Package::PartParseError`; malformed
+ZIP containers raise `Canon::Package::MalformedPackageError`.
+
+=== 8.1 CLI: `canon tracked`
+
+`canon tracked FILE [--json]` lists the tracked changes in a DOCX file
+(exit status 0 on success, 2 on missing, malformed or non-DOCX input).
+Text output prints one line per entry with tab-separated fields: kind,
+author, date, path, text (empty fields for absent values). With
+`--json` the command prints a JSON report:
+
+----
+{ "path": "contract.docx",
+  "entries": [{ "path": "/w:document/w:body/w:p[3]/w:ins[1]",
+                "kind": "insert", "text": "...", "author": "A. Reviewer",
+                "date": "2027-01-15T00:00:00Z", "revision_id": 1,
+                "paragraph_index": 3, "scope": "run", "name": null }],
+  "summary": { "total": 7, "insertions": 4, "deletions": 3,
+               "moves_from": 0, "moves_to": 0, "paragraph_marks": 2 } }
+----
+
+The CLI implementation is `Canon::Commands::TrackedCommand` (autoloaded
+under `Canon::Commands`) and the command is registered in
+`Canon::Cli`. The specs are
+`spec/canon/package/docx_tracked_input_spec.rb` and
+`spec/canon/commands/tracked_command_spec.rb`.

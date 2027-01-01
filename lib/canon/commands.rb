@@ -10,6 +10,7 @@ module Canon
     autoload :MergeCommand, "canon/commands/merge_command"
     autoload :PatchCommand, "canon/commands/patch_command"
     autoload :ServeCommand, "canon/commands/serve_command"
+    autoload :TrackedCommand, "canon/commands/tracked_command"
     autoload :VersionCommand, "canon/commands/version_command"
   end
 end

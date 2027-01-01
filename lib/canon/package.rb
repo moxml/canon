@@ -218,6 +218,12 @@ module Canon
       def docx_tracked_changes(before, after, **options)
         Docx.tracked_changes(before, after, **options)
       end
+
+      # Tracked changes read from a DOCX package: see
+      # {Canon::Package::Docx.tracked_entries}.
+      def docx_tracked_entries(input, **limits)
+        Docx.tracked_entries(input, **limits)
+      end
     end
   end
 end

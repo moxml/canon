@@ -755,6 +755,37 @@ module Canon
       Commands::MergeCommand.new(options).run
     end
 
+    desc "tracked FILE",
+         "List Office tracked changes (w:ins/w:del/w:moveFrom/w:moveTo) " \
+         "in a DOCX file"
+    long_desc <<~DESC
+      Read the WordprocessingML tracked changes in a DOCX package and
+      list every w:ins, w:del, w:moveFrom and w:moveTo revision in
+      document order, including paragraph-mark revisions.
+
+      Each text line prints tab-separated fields: kind, author, date,
+      path, text. `--json` emits the structured report:
+      { "path", "entries": [{ "path", "kind", "text", "author", "date",
+      "revision_id", "paragraph_index", "scope", "name" }], "summary" }.
+
+      Kinds: insert, delete, move_from, move_to. Scopes: run,
+      paragraph_mark.
+
+      Exit status: 0 success, 2 error (malformed or non-DOCX input).
+
+      Examples:
+
+        $ canon tracked contract.docx
+        $ canon tracked contract.docx --json
+    DESC
+    method_option :json,
+                  type: :boolean,
+                  default: false,
+                  desc: "Emit tracked changes as JSON"
+    def tracked(file)
+      Commands::TrackedCommand.new(options).run(file)
+    end
+
     desc "version",
          "Print the Canon version and the engine versions"
     long_desc <<~DESC
