@@ -396,3 +396,99 @@ under `Canon::Commands`) and the command is registered in
 `Canon::Cli`. The specs are
 `spec/canon/package/docx_tracked_input_spec.rb` and
 `spec/canon/commands/tracked_command_spec.rb`.
+
+== 9. XLSX workbook model and cell-level diff (moxml/canon#535)
+
+`Canon::Package::Xlsx` parses XLSX workbook packages through the package
+model and compares them cell by cell. Entry points:
+`Canon::Package.xlsx_workbook` / `Canon::Package::Xlsx.parse` return a
+`Canon::Package::Xlsx::Workbook`; `Canon::Package.xlsx_diff` /
+`Canon::Package::Xlsx.diff` / `Workbook#diff` return a
+`Canon::Package::Xlsx::DiffResult`.
+
+=== 9.1 Workbook model
+
+The parser opens the package with `Canon::Package.open` (requiring
+OOXML subtype `:xlsx`) and reads `xl/workbook.xml`,
+`xl/_rels/workbook.xml.rels`, `xl/sharedStrings.xml`, `xl/styles.xml`
+and the worksheet parts resolved through the workbook relationships.
+
+* `Canon::Package::Xlsx::Workbook` — `sheets` (in workbook order), `shared_strings`, `styles`,
+  `sheet(name)`, `sheet_names`, `to_h`, value equality.
+* `Canon::Package::Xlsx::Sheet` — `name`, `state` (`visible`, `hidden` or `veryHidden`),
+  `path`, `cells` (ordered by row then column), `cell(ref)` (case
+  insensitive), `cell_count`, `summary` (`{name:, state:, path:,
+  cell_count:}`).
+* `Canon::Package::Xlsx::Cell` — `ref` (A1 reference), `row`, `column` (1-based), `column_name`,
+  `type` (`:number`, `:shared_string`, `:inline_string`, `:string`,
+  `:boolean`, `:error` or `:date`), `value`, `formula` and `style`.
+* `Canon::Package::Xlsx::Style` — resolved from the `cellXfs` table: `num_fmt_id`, `font_id`,
+  `fill_id`, `border_id`, `horizontal`, `vertical` and `wrap_text`
+  (`wrap_text?`). Cells without an `s` attribute use the default style;
+  a style index that is out of range or undefined raises
+  `Canon::Package::InvalidWorkbookError`.
+
+Parsing details: shared strings concatenate plain `t` children and rich
+text `r/t` runs (other children such as phonetic runs are ignored);
+`inlineStr` cells use the same rich-text rules; numeric values are
+canonicalized to exact decimal strings (`100.0` and `100` both become
+`100`, `2.50` becomes `2.5`, exponents and signs are normalized, with
+`1e3` becoming `1000` and `-0.0` becoming `0`; values outside ±400
+decimal positions are refused); booleans are `true` or `false`; formula
+text is stored without a leading `=` together with the cached `<v>`
+value. Missing `r` attributes on rows and cells are derived from
+document order (1-based row and column). Formula recalculation is not
+performed — cached values are compared — and shared-formula followers
+that carry no formula text expose nil `formula`. Styles are compared by
+resolved `cellXfs` attributes, not by raw style index.
+
+=== 9.2 Cell-level difference model
+
+`Canon::Package::Xlsx::DiffResult` exposes `differences` (ordered `Canon::Package::Xlsx::Difference` entries),
+`equivalent?`, `by_sheet`, `sheet_differences`, `cell_differences`,
+`sheets_added`, `sheets_removed`, `sheets_changed`, `cells_added`,
+`cells_removed`, `cells_changed`, `summary` (counts:
+`sheets_added`, `sheets_removed`, `sheets_changed`, `cells_added`,
+`cells_removed`, `cells_changed`, `differences`), `to_h` and value
+equality. `Canon::Package::Xlsx::Difference` exposes `path`, `kind` (`:added`, `:removed` or
+`:changed`), `scope` (`:sheet` or `:cell`), `sheet`, `cell`, `field`,
+`before` and `after`.
+
+Sheets are matched by name: a sheet only in the first workbook is a
+`:removed` sheet entry; a sheet only in the second is an `:added` sheet
+entry with the sheet `summary` in `after`/`before` and no separate cell
+entries; a changed sheet `state` is a `:changed` entry with field
+`:state`. Reordering sheets is not reported.
+
+For common sheets, cells are compared by reference in row/column order.
+A cell only in the second workbook is an `:added` cell entry at path
+`Sheet!A1` with the full `Cell#to_h` in `after`; a cell only in the
+first is a `:removed` cell entry with `before`. A cell present in both
+is compared field by field in the order `:value`, `:formula`, `:style`,
+`:type`; each differing field produces a `:changed` entry at path
+`Sheet!A1/value`, `Sheet!A1/formula`, `Sheet!A1/style` or
+`Sheet!A1/type`, with `field` set and the scalar `before`/`after`
+values (style values are resolved `Style#to_h` hashes). The result is
+deterministic: repeated diffs are value-equal and equivalent workbooks
+produce no differences.
+
+=== 9.3 Refusals and specs
+
+Non-XLSX packages, a missing `xl/workbook.xml`, wrong workbook or
+worksheet root elements/namespaces, duplicate sheet names, invalid
+sheet states, unresolved sheet relationships, missing sheet parts,
+duplicate relationship ids, duplicate cell references, invalid cell
+references, unknown cell types, out-of-range shared-string indexes,
+invalid or out-of-range numeric values and undefined cell styles raise
+`Canon::Package::InvalidWorkbookError`. Undecodable or malformed XML
+parts (workbook, relationships, shared strings, styles, worksheets)
+raise `Canon::Package::PartParseError`; malformed ZIP containers raise
+`Canon::Package::MalformedPackageError`. Invalid `Difference` kinds,
+scopes or missing cell references and non-`Workbook` inputs to
+`Differ.diff` raise `ArgumentError`.
+
+Synthetic workbook fixtures live in `spec/support/xlsx_fixtures.rb`
+(values, shared and inline strings, rich text, formulas, booleans,
+errors, styles, sheet states and malformed variants); the specs are
+`spec/canon/package/xlsx_spec.rb` and the documentation gate in
+`spec/canon/docs/package_formats_spec.rb`.

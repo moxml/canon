@@ -44,5 +44,11 @@ module Canon
     # `word/document.xml` part, or cannot be rendered as tracked
     # changes.
     class InvalidDocxError < PackageError; end
+
+    # Raised when an XLSX workbook package is structurally invalid: not
+    # a spreadsheet package, no workbook or sheet part, an unresolved
+    # sheet relationship, duplicate sheet names, malformed cells,
+    # unknown cell types or out-of-range shared-string/style indexes.
+    class InvalidWorkbookError < PackageError; end
   end
 end
