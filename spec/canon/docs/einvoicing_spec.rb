@@ -257,7 +257,7 @@ RSpec.describe "e-invoicing document review" do
     ].each do |token|
       expect(doc).to include(token), "PDF token #{token} not documented"
     end
-    url = fixture("facturx-hybrid.pdf")
+    url = File.binread(File.join(fixture_dir, "facturx-hybrid.pdf"))
     embedded = einvoice.pdf_attachment(url)
     expect(embedded.filename).to eq("factur-x.xml")
     expect(embedded.mime_type).to eq("text/xml")
@@ -266,7 +266,7 @@ RSpec.describe "e-invoicing document review" do
     expect(einvoice.extract_pdf_xml(url)).to eq(embedded.xml)
     expect(einvoice.document_from_pdf(url).metadata)
       .to include(facturx: true, facturx_level: "extended")
-    zugferd = fixture("zugferd-hybrid.pdf")
+    zugferd = File.binread(File.join(fixture_dir, "zugferd-hybrid.pdf"))
     expect(einvoice.pdf_attachment(zugferd).filename)
       .to eq("zugferd-invoice.xml")
     expect(einvoice.document_from_pdf(zugferd).facturx_family)
