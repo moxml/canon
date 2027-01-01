@@ -1321,8 +1321,12 @@ profiles for JSON, YAML, and other formats as needed.
 == Development
 
 After checking out the repo, run `bin/setup` to install dependencies. Then run
-`rake spec` to run the tests. You can also run `bin/console` for an interactive
-prompt.
+`rake spec` to run the tests (the parity matrix and the corpus-derived
+fixture views — `spec/fixtures/{c14n,jcs_vectors,agent_payload,rdfc10,jsonld}`
+— are fetched from the pinned moxml/conformance corpus by
+`scripts/fetch-parity-matrix.sh` and `scripts/fetch-conformance-views.sh`
+when absent; they are gitignored and must not be committed). You can also
+run `bin/console` for an interactive prompt.
 
 == Performance
 
