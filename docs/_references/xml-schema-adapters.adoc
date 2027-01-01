@@ -1,0 +1,181 @@
+= XML schema adapters: XSD, DTD and RELAX NG
+
+This document specifies canon's XML schema adapters (moxml/canon#546):
+they extract XSD 1.0/1.1, DTD and RELAX NG declarations into the
+shared link:_references/schema-ir[Schema IR] so schema-aware diff, merge and schema
+compatibility can consume ordering, cardinality, types, keys and
+namespaces. Reviewed by `spec/canon/docs/xml_schema_adapters_spec.rb`.
+
+== 1. Scope and boundary
+
+The adapters are readers, not validators. Invalid-document detection
+and schema validation stay delegated to the existing engine validators
+(`Canon::Validators::XsdValidator` over leptris and the moxml/moxml
+validators). The adapters never fetch remote schema documents:
+`xs:include`, `xs:import` and RELAX NG `externalRef` are recorded as
+metadata or unsupported entries, not retrieved.
+
+== 2. Entry points
+
+`Canon::Schema::XMLSchema.load(source, dialect: nil)` detects the
+dialect from the source when omitted (`:xsd` for an XML Schema document,
+`:dtd` for a DTD or an XML document with an internal DTD subset,
+`:relax_ng` for a RELAX NG XML document) and dispatches to:
+
+* `Canon::Schema::XMLSchema.load_xsd(source)` — XSD 1.0/1.1;
+* `Canon::Schema::XMLSchema.load_dtd(source)` — DTD text or an XML
+  document with an internal DTD subset;
+* `Canon::Schema::XMLSchema.load_relax_ng(source)` (alias
+  `load_relaxng`) — RELAX NG XML syntax.
+
+`Canon::Schema::XMLSchema.resolve(ir, name)` resolves a local named
+reference: a definition from the IR (`complexType`, `simpleType`,
+`group`, `attributeGroup`, RELAX NG `define`), a global element, or a
+built-in XSD datatype descriptor such as `xs:integer`.
+
+All three loaders return a `Canon::Schema::IR` whose root
+`Canon::Schema::Node` has `kind: :schema`. Shared metadata keys are `:dialect` (`"xsd"`,
+`"dtd"` or `"relax_ng"`), `:target_namespace`, `:unsupported` and
+`:datatype_library` (RELAX NG). `IR#to_h`/`IR.from_h` round-trips the
+extracted IR without loss.
+
+== 3. XSD mapping
+
+XSD documents (root `xs:schema` in
+`http://www.w3.org/2001/XMLSchema`) map as follows:
+
+* schema metadata: `targetNamespace` (`:target_namespace`),
+  `elementFormDefault` and `attributeFormDefault`
+  (`:element_form_default`, `:attribute_form_default`), `version`,
+  `id`, `blockDefault`, `finalDefault`, in-scope namespace prefixes
+  (`:namespaces`), `:includes` (`include`/`redefine`/`override` with
+  `schemaLocation`), `:imports` (with namespace and location) and
+  `:unsupported`.
+* global `xs:element` declarations become `ir.root.properties`
+  keyed by name (kind `:element`, namespace `:namespace`, type QName
+  `:type`, resolved `:type_local`/`:type_namespace`, `:abstract`,
+  `:form`, `:block`, `:final`, substitution group keys
+  `:substitution_group`, `:substitution_group_namespace`,
+  `:substitution_group_local` (from `substitutionGroup`)), with
+  cardinality from
+  `minOccurs`/`maxOccurs`, `nillable`, `default`/`fixed`, datatype
+  and identities.
+* named `xs:complexType` and `xs:simpleType` declarations become
+  `ir.definitions[name]`; `xs:group`, `xs:attributeGroup` and global
+  `xs:attribute` definitions are keyed as `group/Name`,
+  `attributeGroup/Name` and `attribute/Name`.
+* `xs:sequence`, `xs:all` and `xs:choice` become
+  `Canon::Schema::ContentModel` kinds `:sequence`, `:all` and
+  `:choice`; local element particles, `xs:any` wildcards (kind
+  `:wildcard`, metadata `:namespace`, `:process_contents`,
+  `:not_namespace`, `:not_qname`), nested groups and
+  `xs:group` references (kind `:group_ref`, metadata `:ref`) are
+  particle nodes with `Canon::Schema::Cardinality` from
+  `minOccurs`/`maxOccurs` (`unbounded` is unbounded). `xs:anyAttribute`
+  is captured as `:any_attribute`.
+* `xs:complexContent`/`xs:extension` and `restriction` record
+  `:base` and `:derivation`; `xs:simpleContent` sets
+  `:simple_content` and the base simple datatype on the type node;
+  `mixed="true"` sets `:mixed`.
+* simple types capture `restriction` base and facets (`minLength`,
+  `maxLength`, `length`, `pattern`, `enumeration`, `whiteSpace`,
+  `minInclusive`, `maxInclusive`, `minExclusive`, `maxExclusive`,
+  `totalDigits`, `fractionDigits`), `list` (`derived_by: :list` with
+  item value space) and `union` (`derived_by: :union`, value-space
+  members and `:member_types`). Enumerations also populate
+  `Node#enum`.
+* built-in `xs:*` datatypes map to `Canon::Schema::Datatype` names
+  (`xs:string`, `xs:integer`, `xs:decimal`, `xs:date`, `xs:dateTime`,
+  `xs:duration`, `xs:anyURI`, `xs:ID`, `xs:IDREF`, `xs:IDREFS`,
+  `xs:base64Binary`, `xs:hexBinary`, `xs:QName`, ...) and value-space
+  descriptors (timezone requirements for date/time types, list spaces
+  for plural token types).
+* attributes (`xs:attribute` with `name` or `ref`) become
+  `properties` of the owning element or complexType with kind
+  `:attribute`, cardinality from `use` (`required` = 1..1, `optional`
+  = 0..1, `prohibited` = 0..0), `default`/`fixed`, datatype and
+  facets. `xs:ID` produces an `:id` identity, `xs:IDREF`/`xs:IDREFS`
+  an `:idref` identity, and `xml:id` an `:xml_id` identity.
+* `xs:key`, `xs:unique` and `xs:keyref` produce
+  `Canon::Schema::Identity` with `name`, `selector` (the selector
+  XPath), `fields` (the `xs:field` XPaths) and `refer` (local key name for
+  `keyref`); `selector` carries the `xs:selector` XPath.
+* XSD 1.1 constructs not expanded are recorded explicitly in
+  `:unsupported`: `assert`, `assertion`, `alternative`, `openContent`,
+  `defaultOpenContent`, `defaultAttributes` and `override`.
+
+`xsi:type` and type derivation are preserved through the
+`:base`/`:derivation` metadata on complex and simple types; consumers
+resolve `:type`/`:type_local` against `ir.definitions`.
+
+== 4. DTD mapping
+
+`load_dtd` accepts DTD text or an XML document whose internal DTD
+subset is extracted (with the document root name recorded as
+`:root_element`). Every `<!ELEMENT name model>` declaration becomes a
+global element in `ir.root.properties`:
+
+* content models: `EMPTY` (empty `:sequence`), `ANY` (`:wildcard` with
+  namespace `#any`, `process_contents: :lax`), `(#PCDATA)` (text-only),
+  mixed `(#PCDATA|a|b)*` (`:choice` with a `#PCDATA` text particle and
+  `:mixed => true` metadata), sequences, choices, nested groups and
+  occurrences `?`, `*`, `+`.
+* `<!ATTLIST element ...>` declarations attach attributes with
+  `:attribute` nodes: types `CDATA`, `ID`, `IDREF`, `IDREFS`,
+  `NMTOKEN`, `NMTOKENS`, `ENTITY`, `ENTITIES`, `NOTATION` and
+  enumerations; defaults `#REQUIRED` (1..1), `#IMPLIED` (0..1),
+  `#FIXED` (`fixed_value`) and literal defaults (`default_value`).
+  `ID`, `IDREF`/`IDREFS` and `xml:id` populate `:id`, `:idref` and
+  `:xml_id` identities on both the attribute and owning element.
+
+`<!ENTITY>` and `<!NOTATION>` declarations are skipped; unsupported or
+malformed declarations and content models are recorded in
+`:unsupported`.
+
+== 5. RELAX NG mapping
+
+RELAX NG XML documents (`http://relaxng.org/ns/structure/1.0`) parse
+`<grammar>` with `<start>` and `<define>` (also nested `<div>`) or a
+direct pattern root. Named defines populate `ir.definitions[name]`;
+the start pattern is `ir.root.properties["start"]` (and also under its
+element name when the start is a named element).
+
+* `<group>` maps to an ordered `:sequence` content model (the
+  Schema IR reports `:ordered`; unordered models report `:unordered` or
+  `:all`); `<interleave>` maps to an unordered `:all` model; `<choice>`
+  maps to `:choice`. Nested groups use `:group` wrapper nodes.
+* `<optional>`, `<zeroOrMore>` and `<oneOrMore>` wrap inner patterns
+  with cardinalities 0..1, 0..* and 1..*; attributes wrapped in
+  `<optional>` become optional attributes.
+* `<mixed>` marks `:mixed => true` and adds a `#text` particle;
+  `<empty>` and `<text>` map to `:empty`/`:text`.
+* `<data type=...>` reads the inherited `datatypeLibrary`
+  (`http://www.w3.org/2001/XMLSchema-datatypes` or the XSD namespace)
+  into built-in datatypes and `<param>` facets (`pattern`, `minLength`,
+  `maxLength`, `minInclusive`, `maxInclusive`, ...); `<value>` records
+  an enumeration and fixed value; `<list>` maps to `derived_by: :list`.
+* `<element>`/`<attribute>` name classes `<name>`, `<anyName>` and
+  `<nsName>` are supported; wildcard names use `name: "*"` with
+  `:wildcard => true`. `ns` is inherited from the grammar/element
+  scope for elements; attribute namespaces default to none.
+  `xml:id` attributes (prefix `xml` or explicit XML namespace) get
+  `:xml_id` identities; XSD `ID`/`IDREF` data types get `:id`/`:idref`
+  identities.
+* `<ref name=...>` produces a `:ref` node with
+  `ref: "define:<name>"`; `XMLSchema.resolve(ir, name)` returns the
+  resolved definition. `<externalRef>` and nested grammars are
+  recorded in `:unsupported` and never fetched.
+
+== 6. Errors and related work
+
+Malformed XML, a wrong root namespace/dialect, a missing element or
+attribute name and invalid occurrence bounds raise
+`Canon::Schema::InvalidSchemaError`. Unsupported constructs are
+recorded in `:unsupported` rather than guessed.
+
+The extracted IR builds on the schema layer (moxml/canon#543) and feeds
+schema-aware diff/merge (moxml/canon#545, #550), schema compatibility
+diff (moxml/canon#544) and schema-aware XML comparison (moxml/canon#546
+acceptance fixtures); the SHACL/ShEx adapter is tracked in
+moxml/canon#552. The IR layers are
+defined in the link:_references/schema-ir[Schema IR document].
