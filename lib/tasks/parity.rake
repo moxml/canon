@@ -12,12 +12,12 @@ namespace :parity do
   end
 
   desc "Render docs/_references/parity-matrix.adoc from the manifest"
-  task :report do
+  task report: :fetch do
     puts "wrote #{ParityMatrixReport.write}"
   end
 
   desc "Fail when docs/_references/parity-matrix.adoc drifts from the manifest"
-  task :check do
+  task check: :fetch do
     expected = ParityMatrixReport.new(ParityMatrixReport.load_manifest).render
     actual = File.read(ParityMatrixReport::OUTPUT)
     unless expected == actual
