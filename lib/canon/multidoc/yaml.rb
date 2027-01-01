@@ -33,6 +33,17 @@ module Canon
     # Hazard limit: more than {Canon::Multidoc::MAX_DOCUMENTS} documents
     # raises {Canon::SizeLimitExceededError} (`limit_type:
     # :multidoc_documents`); override per call with `max_documents:`.
+    #
+    # The canon-rs native engine ({Canon::Native.yaml_multidoc_canonical_form},
+    # {Canon::Native.yaml_multidoc_canonical_digest},
+    # {Canon::Native.yaml_multidoc_digests},
+    # {Canon::Native.yaml_multidoc_equivalent}) serves as the fast path
+    # when the magnus extension is loaded, the input is a valid UTF-8
+    # String and `max_documents:` is the default; `native: false` forces
+    # the pure-Ruby lane, `native: true` forces the native lane, and
+    # `native: :auto` (the default) uses native when available. Any
+    # native failure falls back to the pure-Ruby lane for `:auto`, so
+    # refusals keep this library's exception classes and messages.
     module Yaml
       module_function
 
@@ -41,10 +52,18 @@ module Canon
       #
       # @param input [String] the YAML stream text
       # @param max_documents [Integer] the document-count hazard limit
+      # @param native [Symbol, Boolean] :auto, true or false
       # @return [String] the canonical stream ("" for zero documents)
       # @raise [Canon::ValidationError] when a document is malformed
       # @raise [Canon::SizeLimitExceededError] past max_documents
-      def canonical_form(input, max_documents: MAX_DOCUMENTS)
+      def canonical_form(input, max_documents: MAX_DOCUMENTS, native: :auto)
+        ok, value = native_attempt(
+          native, native_eligible?(input, max_documents)
+        ) do
+          Canon::Native.yaml_multidoc_canonical_form(input)
+        end
+        return value if ok
+
         canonical_documents(input, max_documents: max_documents).join
       end
 
@@ -53,13 +72,23 @@ module Canon
       # @param input [String] the YAML stream text
       # @param algorithm [String, Symbol] any OpenSSL digest name
       # @param max_documents [Integer] the document-count hazard limit
+      # @param native [Symbol, Boolean] :auto, true or false
       # @return [String] the hex digest of the canonical stream
       # @raise [Canon::ValidationError] when a document is malformed
       # @raise [Canon::SizeLimitExceededError] past max_documents
       def canonical_digest(input, algorithm: DEFAULT_ALGORITHM,
-                           max_documents: MAX_DOCUMENTS)
-        OpenSSL::Digest.new(algorithm.to_s)
-          .hexdigest(canonical_form(input, max_documents: max_documents))
+                           max_documents: MAX_DOCUMENTS, native: :auto)
+        digest = OpenSSL::Digest.new(algorithm.to_s)
+        if sha256_digest?(digest)
+          ok, value = native_attempt(
+            native, native_eligible?(input, max_documents)
+          ) do
+            Canon::Native.yaml_multidoc_canonical_digest(input)
+          end
+          return value if ok
+        end
+        digest.hexdigest(canonical_form(input, max_documents: max_documents,
+                                               native: native))
       end
 
       # Per-document hex digests of each document's canonical form, in
@@ -69,12 +98,21 @@ module Canon
       # @param input [String] the YAML stream text
       # @param algorithm [String, Symbol] any OpenSSL digest name
       # @param max_documents [Integer] the document-count hazard limit
+      # @param native [Symbol, Boolean] :auto, true or false
       # @return [Array<String>] one hex digest per document
       # @raise [Canon::ValidationError] when a document is malformed
       # @raise [Canon::SizeLimitExceededError] past max_documents
       def digests(input, algorithm: DEFAULT_ALGORITHM,
-                  max_documents: MAX_DOCUMENTS)
+                  max_documents: MAX_DOCUMENTS, native: :auto)
         digest = OpenSSL::Digest.new(algorithm.to_s)
+        if sha256_digest?(digest)
+          ok, value = native_attempt(
+            native, native_eligible?(input, max_documents)
+          ) do
+            Canon::Native.yaml_multidoc_digests(input)
+          end
+          return value if ok
+        end
         canonical_documents(input, max_documents: max_documents).map do |document|
           digest.hexdigest(document)
         end
@@ -88,13 +126,56 @@ module Canon
       # @param first [String] the first YAML stream
       # @param second [String] the second YAML stream
       # @param max_documents [Integer] the document-count hazard limit
+      # @param native [Symbol, Boolean] :auto, true or false
       # @return [Boolean]
       # @raise [Canon::ValidationError] when a document is malformed
       # @raise [Canon::SizeLimitExceededError] past max_documents
-      def equivalent?(first, second, max_documents: MAX_DOCUMENTS)
+      def equivalent?(first, second, max_documents: MAX_DOCUMENTS,
+                      native: :auto)
+        eligible = native_eligible?(first, max_documents) &&
+          native_eligible?(second, max_documents)
+        ok, value = native_attempt(native, eligible) do
+          Canon::Native.yaml_multidoc_equivalent(first, second)
+        end
+        return value if ok
+
         canonical_documents(first, max_documents: max_documents) ==
           canonical_documents(second, max_documents: max_documents)
       end
+
+      # True when the native lane can serve +input+: a valid UTF-8 String
+      # with the default document-count limit.
+      # @api private
+      def native_eligible?(input, max_documents)
+        input.is_a?(String) &&
+          max_documents == MAX_DOCUMENTS &&
+          utf8_view(input).valid_encoding?
+      end
+      private_class_method :native_eligible?
+
+      # Runs the native block when the engine option selects it. Returns
+      # `[true, result]` on success; on a native failure returns
+      # `[false, nil]` for `:auto` (the caller falls back to the
+      # pure-Ruby lane for exact Ruby error semantics) and re-raises for
+      # explicit `native: true`.
+      def native_attempt(native, eligible)
+        enabled = Canon::Native.enabled?(native)
+        return [false, nil] unless eligible && enabled
+
+        begin
+          [true, yield]
+        rescue StandardError
+          raise if native == true
+
+          [false, nil]
+        end
+      end
+      private_class_method :native_attempt
+
+      def sha256_digest?(digest)
+        digest.name.to_s.downcase.delete("-") == "sha256"
+      end
+      private_class_method :sha256_digest?
 
       # The canonical form of every document of +input+, in stream order.
       # @api private

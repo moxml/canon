@@ -27,6 +27,21 @@ module Canon
   # {Canon.jsonld_canonical_digest} and {Canon.jsonld_equivalent?}
   # delegate to these methods.
   #
+  # == Engine
+  #
+  # The canon-rs native engine ({Canon::Native.jsonld_canonical_rdf},
+  # {Canon::Native.jsonld_canonical_digest},
+  # {Canon::Native.jsonld_equivalent}) serves {canonical_rdf},
+  # {canonical_digest} and {equivalent?} as the fast path when the magnus
+  # extension is loaded, the inputs are Strings and every option is the
+  # default (no static contexts, resolver, base URL, expand context,
+  # `rdf_direction` or non-default limits): `native: false` forces the
+  # pure-Ruby lane, `native: true` forces the native lane (raising
+  # `Canon::Error` for non-default options) and `native: :auto` (the
+  # default) uses native when available. Any native failure falls back
+  # to the pure-Ruby lane for `:auto`, so refusals keep this library's
+  # exception classes and messages exactly.
+  #
   # == Supported JSON-LD surface
   #
   # Expansion follows the W3C JSON-LD 1.1 Processing Algorithms and API
@@ -289,12 +304,29 @@ module Canon
       # @param expand_context [Hash, String, nil] a context document
       #   applied before the document's own `@context`
       # @param rdf_direction [Symbol, String, nil] direction output mode
+      # @param native [Symbol, Boolean] :auto, true or false
       # @return [String] canonical N-Quads
+      # rubocop:disable-next Metrics/ParameterLists
       def canonical_rdf(input, contexts: {}, resolver: nil, base: nil,
                         expand_context: nil, rdf_direction: nil,
                         max_depth: MAX_DEPTH, max_nodes: MAX_NODES,
                         max_quads: MAX_QUADS,
-                        max_context_depth: MAX_CONTEXT_DEPTH)
+                        max_context_depth: MAX_CONTEXT_DEPTH,
+                        native: :auto)
+        options = {
+          contexts: contexts, resolver: resolver, base: base,
+          expand_context: expand_context, rdf_direction: rdf_direction,
+          max_depth: max_depth, max_nodes: max_nodes, max_quads: max_quads,
+          max_context_depth: max_context_depth
+        }
+        options_default = jsonld_options_default?(options)
+        ok, value = native_attempt(
+          native, options_default && native_utf8?(input), options_default
+        ) do
+          Canon::Native.jsonld_canonical_rdf(input)
+        end
+        return value if ok
+
         dataset = expand(
           input, contexts: contexts, resolver: resolver, base: base,
                  expand_context: expand_context, rdf_direction: rdf_direction,
@@ -309,9 +341,21 @@ module Canon
       #
       # @param input [String] the JSON-LD document
       # @param options [Hash] the keyword options of {canonical_rdf}
+      #   (including `native:`)
       # @return [String] 64 lowercase hex characters
       def canonical_digest(input, **options)
-        OpenSSL::Digest.new("SHA256").hexdigest(canonical_rdf(input, **options))
+        native = options.key?(:native) ? options.delete(:native) : :auto
+        options_default = jsonld_options_default?(options)
+        ok, value = native_attempt(
+          native, options_default && native_utf8?(input), options_default
+        ) do
+          Canon::Native.jsonld_canonical_digest(input)
+        end
+        return value if ok
+
+        OpenSSL::Digest.new("SHA256").hexdigest(
+          canonical_rdf(input, **options, native: false),
+        )
       end
 
       # True when two JSON-LD documents describe the same RDF dataset:
@@ -321,10 +365,84 @@ module Canon
       # @param first [String] first JSON-LD document
       # @param second [String] second JSON-LD document
       # @param options [Hash] the keyword options of {canonical_rdf}
+      #   (including `native:`)
       # @return [Boolean] dataset equivalence
       def equivalent?(first, second, **options)
-        canonical_rdf(first, **options) == canonical_rdf(second, **options)
+        native = options.key?(:native) ? options.delete(:native) : :auto
+        options_default = jsonld_options_default?(options)
+        eligible = options_default && native_utf8?(first) &&
+          native_utf8?(second)
+        ok, value = native_attempt(native, eligible, options_default) do
+          Canon::Native.jsonld_equivalent(first, second)
+        end
+        return value if ok
+
+        canonical_rdf(first, **options, native: false) ==
+          canonical_rdf(second, **options, native: false)
       end
+
+      # Keyword options that select the pure-Ruby JSON-LD lane when set
+      # to anything but their defaults.
+      NATIVE_OPTION_KEYS = %i[
+        contexts resolver base expand_context rdf_direction
+        max_depth max_nodes max_quads max_context_depth
+      ].freeze
+
+      # True when every JSON-LD option is at its default.
+      # @api private
+      def jsonld_options_default?(options)
+        return false unless (options.keys - NATIVE_OPTION_KEYS).empty?
+
+        contexts = options.fetch(:contexts, {})
+        contexts.is_a?(Hash) && contexts.empty? &&
+          options.fetch(:resolver, nil).nil? &&
+          options.fetch(:base, nil).nil? &&
+          options.fetch(:expand_context, nil).nil? &&
+          options.fetch(:rdf_direction, nil).nil? &&
+          options.fetch(:max_depth, MAX_DEPTH) == MAX_DEPTH &&
+          options.fetch(:max_nodes, MAX_NODES) == MAX_NODES &&
+          options.fetch(:max_quads, MAX_QUADS) == MAX_QUADS &&
+          options.fetch(:max_context_depth, MAX_CONTEXT_DEPTH) == MAX_CONTEXT_DEPTH
+      end
+
+      # True when +value+ is a String whose bytes are valid UTF-8 (the
+      # native binding reads raw UTF-8 bytes).
+      # @api private
+      def native_utf8?(value)
+        return false unless value.is_a?(String)
+        return value.valid_encoding? if value.encoding == Encoding::UTF_8
+
+        value.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+      end
+
+      # Runs the native block when the engine option selects it. Returns
+      # `[true, result]` on success; on a native failure returns
+      # `[false, nil]` for `:auto` and re-raises for explicit
+      # `native: true`. Explicit `native: true` raises NotBuiltError when
+      # the extension is absent and Canon::Error for non-default options.
+      # @api private
+      def native_attempt(native, eligible, options_default)
+        enabled = Canon::Native.enabled?(native)
+        if native == true
+          unless Canon::Native.available?
+            raise Canon::Native::NotBuiltError, Canon::Native::BUILD_HINT
+          end
+          unless options_default
+            raise Canon::Error,
+                  "native: true is not supported with non-default JSON-LD options"
+          end
+        end
+        return [false, nil] unless eligible && enabled
+
+        begin
+          [true, yield]
+        rescue StandardError
+          raise if native == true
+
+          [false, nil]
+        end
+      end
+      private :jsonld_options_default?, :native_utf8?, :native_attempt
 
       # True: the CBOR-LD 1.0 codec is available as {Canon::Cborld}.
       #

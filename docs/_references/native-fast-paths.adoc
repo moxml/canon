@@ -1,7 +1,7 @@
 = Native fast paths (Canon::Native)
 
 Canon ships an optional magnus 0.9.5 Rust extension, `Canon::Native`,
-wrapping canon-rs 0.1.11 for the hottest pure-Ruby operations. The gem
+wrapping canon-rs 0.1.13 for the hottest pure-Ruby operations. The gem
 remains fully functional without the extension: every fast path falls
 back to the pure-Ruby implementation, and capability detection reports
 what is available.
@@ -16,14 +16,21 @@ bundle exec rake native:build
 ----
 
 The build compiles `ext/canon_native` (magnus 0.9.5 over canon-rs
-0.1.11 with vendored engines; a C compiler is the only requirement) and
+0.1.13 with vendored engines; a C compiler is the only requirement) and
 places the shared library at
 `lib/canon/native/canon_native.<dlext>`. Alternatively:
 
-* build with `cd ext/canon_native && cargo build --release` and copy
-  `target/release/canon_native.<dlext>` to
+* build with `cd ext/canon_native && CARGO_PROFILE_RELEASE_STRIP=none cargo build --release`
+  and copy `target/release/canon_native.<dlext>` to
   `lib/canon/native/`; or
 * point `CANON_NATIVE_LIB` at a compiled extension file.
+
+On macOS 27 with rustc < 1.98 (Rust issue rust-lang/rust#157750) the
+default debuginfo strip produces a misaligned LINKEDIT string pool that
+dyld rejects when loading the extension. `rake native:build` builds with
+`CARGO_PROFILE_RELEASE_STRIP=none` by default; pass the same variable
+for a manual `cargo build` (set `CARGO_PROFILE_RELEASE_STRIP` to another
+value to override the Rake default once rustc is fixed).
 
 `Canon::Native` is autoloaded on first reference. When the compiled
 extension is absent, `Canon::Native.available?` is `false` and direct
@@ -56,9 +63,12 @@ pure-Ruby fallback so refusals keep Ruby exception classes/messages).
 
 | JSON Lines
 | `Canon::Multidoc::Jsonl` (`canonical_form`, `canonical_digest`,
-`digests`, `equivalent?`, `canonicalize_io`, `digest_io`) passes its
-`native:` option through to per-record JCS canonicalization; line
-framing and hazard limits stay in Ruby.
+`digests`, `equivalent?`) uses the whole-stream canon-rs engine
+(`Canon::Native.jsonl_canonical_form`, `jsonl_canonical_digest`,
+`jsonl_digests`, `jsonl_equivalent`) when the inputs are Strings and
+`max_records:` is the default. The streaming IO methods
+(`canonicalize_io`, `digest_io`) keep per-record JCS routing and line
+framing in Ruby.
 
 | CBOR
 | `Canon::Cbor` (`canonical_form`, `canonical_digest`, `equivalent?`,
@@ -67,6 +77,39 @@ framing and hazard limits stay in Ruby.
 | RDFC-1.0
 | `Canon::Rdfc` (`canonicalize`, `canonical_digest`, `equivalent?`,
 `diff`) — RDF Dataset Canonicalization 1.0 for N-Quads.
+
+| JSON-LD
+| `Canon::Jsonld` (`canonical_rdf`, `canonical_digest`, `equivalent?`) —
+JSON-LD 1.1 expansion to RDF under RDFC-1.0 via
+`Canon::Native.jsonld_canonical_rdf`, `jsonld_canonical_digest` and
+`jsonld_equivalent` when every option is the default (no base URL,
+static contexts, resolver, expand context or `rdf_direction`). Calls
+with options keep the pure-Ruby lane (and `native: true` refuses
+non-default options).
+
+| TOML
+| `Canon::Toml` (`canonical_form`, `canonical_digest`, `equivalent?`) —
+canonical TOML 1.1 form, SHA-256 digest and data-model equivalence via
+`Canon::Native.toml_canonical_form`, `toml_canonical_digest` and
+`toml_equivalent`. `Canon::Toml.diff` stays on the pure-Ruby comparison:
+canon-rs's structured TOML diff carries raw `DiffValue` entries while
+`Canon::Toml::Difference` carries canonical TOML spellings;
+`Canon::Native.toml_diff` exposes the native structured diff directly.
+
+| YAML multi-document
+| `Canon::Multidoc::Yaml` (`canonical_form`, `canonical_digest`,
+`digests`, `equivalent?`) — YAML multi-document streams via
+`Canon::Native.yaml_multidoc_canonical_form`,
+`yaml_multidoc_canonical_digest`, `yaml_multidoc_digests` and
+`yaml_multidoc_equivalent` when the input is a valid UTF-8 String and
+`max_documents:` is the default.
+
+| Exclusive C14N and subsets
+| `Canon::Xml::ExclusiveC14n.canonicalize` (W3C xml-exc-c14n with
+InclusiveNamespaces prefixes and subsets) via
+`Canon::Native.xml_excl_c14n`, and
+`Canon::Xml::C14n.canonicalize_subset` (C14N 1.1 node-set subsets) via
+`Canon::Native.xml_c14n_subset`.
 
 | Streaming
 | `Canon::Digest.digest_io` / `digest_file` and
@@ -81,17 +124,22 @@ Ruby `OperationDetector`/`OperationConverter` when the native result
 is inside the parity contract.
 
 | Merge
-| `Canon::Merge.merge` for JSON/YAML Strings — canon-rs structural
-three-way merge with identical conflict shapes.
+| `Canon::Merge.merge` for JSON, YAML, TOML, XML and HTML Strings —
+canon-rs 0.1.13 structural three-way merge with identical conflict
+shapes; the `identity_attribute:` option is passed through to the
+native XML/HTML lane.
 |===
 
 Deliberate lane boundaries: HTML semantic diff keeps the pure-Ruby lane
 (canon-rs builds its own HTML tree with different rendered-DOM
-semantics); streaming JSON stays on the pure-Ruby pretty-form JSON
-contract; streaming YAML stays on the pure-Ruby Psych-event writer by
-default because canon-rs YAML differs on the yaml-test-suite corpus
-(`native: true` opts into the native YAML stream explicitly). Pure-Ruby
-fallback and explicit `native: false` always work.
+semantics); TOML structured `diff` keeps the pure-Ruby comparison
+because the native `DiffValue` shape differs from the Ruby
+`Toml::Difference` canonical-spelling shape; streaming JSON stays on
+the pure-Ruby pretty-form JSON contract; streaming YAML stays on the
+pure-Ruby Psych-event writer by default because canon-rs YAML differs
+on the yaml-test-suite corpus (`native: true` opts into the native YAML
+stream explicitly). Pure-Ruby fallback and explicit `native: false`
+always work.
 
 == 3. Capability detection
 
@@ -103,10 +151,17 @@ loaded engine without raising:
 caps = Canon::Native.capabilities
 caps[:available]   # => false when the extension is not built
 caps[:version]     # => "0.1.0" (extension version) when available
-caps[:operations]  # => { canonicalization: [...], streaming: [...],
+caps[:operations]  # => { canonicalization: [:xml, :json, :yaml, :html, :toml],
+                   #      xml_c14n: [:exclusive, :subset],
+                   #      streaming: [:xml, :json, :yaml],
                    #      jcs: true, cbor: true, rdfc: true,
-                   #      semantic_diff: [...], merge: [...], patch: [...] }
-caps[:automatic]   # => [:jcs, :cbor, :rdfc, :xml_streaming,
+                   #      jsonld: true, toml: true,
+                   #      multidoc: [:yaml, :jsonl],
+                   #      semantic_diff: [:xml, :json, :yaml],
+                   #      merge: [:json, :yaml, :toml, :xml, :html],
+                   #      patch: [:xml, :json, :yaml] }
+caps[:automatic]   # => [:jcs, :jsonl, :cbor, :rdfc, :jsonld, :toml,
+                   #     :yaml_multidoc, :xml_streaming, :xml_excl_c14n,
                    #     :semantic_diff, :merge]
 ----
 
@@ -123,11 +178,13 @@ The native lanes are held to byte-for-byte parity with pure Ruby:
 * `spec/canon/native_differential_spec.rb` compares the native entry
   points against the pure-Ruby implementation over the shared
   conformance corpus and repository fixtures (JCS, JSON, YAML, XML,
-  HTML, CBOR, RDFC, patches, merge, semantic diff).
+  HTML, TOML, CBOR, RDFC, JSON-LD, multi-document streams, patches,
+  merge, semantic diff, exclusive C14N and node-set subsets).
 * `spec/canon/native_fast_path_spec.rb` exercises the automatic
   `native: :auto` defaults against explicit `native: false` across
-  every routed path (JCS, JSONL, CBOR, RDFC, streaming XML, semantic
-  diff) and checks `Canon::Native.capabilities` in both states.
+  every routed path (JCS, JSONL, CBOR, RDFC, JSON-LD, TOML, YAML
+  multi-document, streaming XML, exclusive C14N/subset, semantic diff,
+  merge) and checks `Canon::Native.capabilities` in both states.
 * The pure-Ruby fallback suite runs with `CANON_NATIVE_LIB` pointing at
   an absent path (the extension-absent lane is covered by
   `spec/canon/native_spec.rb`).
@@ -150,5 +207,6 @@ built.
   resolver all fast paths share.
 
 Related: `Canon::Cbor`, `Canon::Rdfc`, `Canon::Json::JCS`,
-`Canon::Multidoc::Jsonl`, `Canon::Digest`, `Canon::Comparison`,
-`Canon::Merge`; moxml/canon#482, moxml/canon#538.
+`Canon::Jsonld`, `Canon::Toml`, `Canon::Multidoc::Jsonl`,
+`Canon::Multidoc::Yaml`, `Canon::Xml::ExclusiveC14n`, `Canon::Digest`,
+`Canon::Comparison`, `Canon::Merge`; moxml/canon#482, moxml/canon#538.

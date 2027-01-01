@@ -189,9 +189,22 @@ module Canon
       # @param xml [String] XML document as string
       # @param xpath [String] XPath expression for subset selection
       # @param with_comments [Boolean] Include comments in canonical form
+      # @param native [Symbol, Boolean] engine selection: `:auto`
+      #   (default: canon-rs `xml_c14n_subset` when the magnus extension
+      #   is loaded), `true` (native required) or `false` (pure Ruby)
       # @return [String] Canonical form in UTF-8
-      def self.canonicalize_subset(xml, xpath, with_comments: false)
+      def self.canonicalize_subset(xml, xpath, with_comments: false,
+                                   native: :auto)
         Canon::Limits.check_xml_input!(xml, format: :xml)
+        enabled = Canon::Native.enabled?(native)
+        eligible = enabled && Canon::XmlBackend.moxml? && native_utf8?(xml) &&
+          xpath.is_a?(String) && [true, false].include?(with_comments)
+        ok, value = native_attempt(native, eligible) do
+          Canon::Native.xml_c14n_subset(xml, xpath,
+                                        with_comments: with_comments)
+        end
+        return value if ok
+
         root_node = c14n_data_model(xml)
 
         # Evaluate XPath and mark the node-set (the C14N marking law:
@@ -203,6 +216,36 @@ module Canon
         processor = Processor.new(with_comments: with_comments)
         processor.process(root_node)
       end
+
+      # Runs the native block when the engine option selects it. Returns
+      # `[true, result]` on success; on a native failure returns
+      # `[false, nil]` for `:auto` (the caller falls back to the
+      # pure-Ruby lane for exact Ruby error semantics) and re-raises for
+      # explicit `native: true`.
+      def self.native_attempt(native, eligible)
+        enabled = Canon::Native.enabled?(native)
+        return [false, nil] unless eligible && enabled
+
+        begin
+          [true, yield]
+        rescue StandardError
+          raise if native == true
+
+          [false, nil]
+        end
+      end
+      private_class_method :native_attempt
+
+      # True when +value+ is a String whose bytes are valid UTF-8 (the
+      # native binding reads raw UTF-8 bytes; other encodings ride the
+      # pure-Ruby lane's transcoding).
+      def self.native_utf8?(value)
+        return false unless value.is_a?(String)
+        return value.valid_encoding? if value.encoding == Encoding::UTF_8
+
+        value.dup.force_encoding(Encoding::UTF_8).valid_encoding?
+      end
+      private_class_method :native_utf8?
     end
   end
 end

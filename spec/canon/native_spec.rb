@@ -28,6 +28,13 @@ RSpec.describe Canon::Native do
         patch_generate patch_apply merge_patch merge_patch_generate merge
         cbor_canonical_form cbor_canonical_digest cbor_equivalent cbor_diff
         rdfc_canonicalize rdfc_canonical_digest rdfc_equivalent rdfc_diff
+        xml_excl_c14n xml_c14n_subset
+        toml_canonical_form toml_canonical_digest toml_equivalent toml_diff
+        jsonld_canonical_rdf jsonld_canonical_digest jsonld_equivalent
+        yaml_multidoc_canonical_form yaml_multidoc_canonical_digest
+        yaml_multidoc_digests yaml_multidoc_equivalent
+        jsonl_canonical_form jsonl_canonical_digest jsonl_digests
+        jsonl_equivalent
         enabled? capabilities
       ]
       expect(described_class.methods).to include(*entry_points)
@@ -89,6 +96,37 @@ RSpec.describe Canon::Native do
           abort "missing build hint" unless e.message.include?("rake native:build")
           puts "rdfc-not-built-ok"
         end
+        begin
+          Canon::Native.xml_excl_c14n("<r/>")
+          abort "expected NotBuiltError"
+        rescue Canon::Native::NotBuiltError => e
+          abort "missing build hint" unless e.message.include?("rake native:build")
+        end
+        begin
+          Canon::Native.toml_canonical_form("a = 1\n")
+          abort "expected NotBuiltError"
+        rescue Canon::Native::NotBuiltError => e
+          abort "missing build hint" unless e.message.include?("rake native:build")
+        end
+        begin
+          Canon::Native.jsonld_canonical_rdf("{}")
+          abort "expected NotBuiltError"
+        rescue Canon::Native::NotBuiltError => e
+          abort "missing build hint" unless e.message.include?("rake native:build")
+        end
+        begin
+          Canon::Native.yaml_multidoc_canonical_form("")
+          abort "expected NotBuiltError"
+        rescue Canon::Native::NotBuiltError => e
+          abort "missing build hint" unless e.message.include?("rake native:build")
+        end
+        begin
+          Canon::Native.jsonl_canonical_form("")
+          abort "expected NotBuiltError"
+        rescue Canon::Native::NotBuiltError => e
+          abort "missing build hint" unless e.message.include?("rake native:build")
+          puts "native-013-not-built-ok"
+        end
         require "stringio"
         abort "JCS native leaked" unless Canon::Json::JCS.canonicalize('{"b":1,"a":2}') == '{"a":2,"b":1}'
         begin
@@ -144,6 +182,26 @@ RSpec.describe Canon::Native do
         rescue Canon::Native::NotBuiltError
           nil
         end
+        abort "EXC C14N pure broken" unless Canon::Xml::ExclusiveC14n.canonicalize(%(<r xmlns:a="urn:a"><a:x/></r>)) == %(<r><a:x xmlns:a="urn:a"></a:x></r>)
+        abort "subset pure broken" unless Canon::Xml::C14n.canonicalize_subset("<r><a/></r>", "//a") == "<a></a>"
+        abort "JSON-LD pure broken" unless Canon::Jsonld.canonical_rdf(%({"@id":"http://example/s","http://example/p":"v"})) == %(<http://example/s> <http://example/p> "v" .\n)
+        abort "YAML multidoc pure broken" unless Canon::Multidoc::Yaml.canonical_form("a: 1\n") == "---\na: 1\n"
+        abort "JSONL pure broken" unless Canon::Multidoc::Jsonl.canonical_form(%({"b":1,"a":2}\n)) == %({"a":2,"b":1}\n)
+        [
+          -> { Canon::Xml::ExclusiveC14n.canonicalize("<r/>", native: true) },
+          -> { Canon::Xml::C14n.canonicalize_subset("<r/>", "//r", native: true) },
+          -> { Canon::Toml.canonical_form("a = 1\n", native: true) },
+          -> { Canon::Jsonld.canonical_rdf("{}", native: true) },
+          -> { Canon::Multidoc::Yaml.canonical_form("", native: true) },
+          -> { Canon::Multidoc::Jsonl.canonical_form("", native: true) }
+        ].each do |call|
+          begin
+            call.call
+            abort "expected NotBuiltError from automatic lane native: true"
+          rescue Canon::Native::NotBuiltError
+            nil
+          end
+        end
         puts "fast-paths-absent-ok"
       RUBY
       env = { "CANON_NATIVE_LIB" => File.join(Dir.tmpdir, "missing-canon-native.bundle") }
@@ -153,6 +211,7 @@ RSpec.describe Canon::Native do
       expect(out).to include("semantic-not-built-ok")
       expect(out).to include("cbor-not-built-ok")
       expect(out).to include("rdfc-not-built-ok")
+      expect(out).to include("native-013-not-built-ok")
       expect(out).to include("fast-paths-absent-ok")
     end
   end
@@ -673,13 +732,53 @@ RSpec.describe Canon::Native do
         .to eq({ path: "/a", base: 1, ours: 2, theirs: 3, reason: :value })
     end
 
-    it "refuses XML and HTML with Canon::Error" do
-      expect do
-        described_class.merge(:xml, "<r/>", "<r/>", "<r/>")
-      end.to raise_error(Canon::Error, /Unsupported merge format/)
-      expect do
-        described_class.merge(:html, "<p>a</p>", "<p>b</p>", "<p>c</p>")
-      end.to raise_error(Canon::Error, /Unsupported merge format/)
+    it "merges XML, HTML and TOML documents" do
+      xml = described_class.merge(
+        :xml,
+        '<doc><item xml:id="a" x="1">t</item></doc>',
+        '<doc><item xml:id="a" x="2">t</item></doc>',
+        '<doc><item xml:id="a" x="3">t</item></doc>',
+      )
+      expect(xml[:clean]).to be(false)
+      expect(xml[:conflicts].first[:path]).to eq("doc/item/@x")
+      expect(xml[:conflicts].first[:reason]).to eq(:value)
+      expect(xml[:merged]).to eq(
+        '<doc><item x="2" xml:id="a">t</item></doc>',
+      )
+
+      html = described_class.merge(
+        :html,
+        '<div><p id="a">one</p><p id="b">two</p></div>',
+        '<div><p id="a" class="lead">one</p><p id="b">two</p></div>',
+        '<div><p id="a">one</p><p id="b">TWO</p></div>',
+      )
+      expect(html[:clean]).to be(true)
+      expect(html[:merged])
+        .to eq("<html><head></head><body><div>" \
+               '<p class="lead" id="a">one</p> ' \
+               '<p id="b">TWO</p></div></body></html>')
+
+      toml = described_class.merge(
+        :toml, "a = 1\nb = 2\n", "a = 9\nb = 2\n", "a = 1\nb = 8\n"
+      )
+      expect(toml).to eq(merged: "a = 9\nb = 8\n", clean: true, conflicts: [])
+    end
+
+    it "aligns XML children by identity_attribute" do
+      base = '<doc><item id="a">1</item><item id="b">2</item></doc>'
+      ours = '<doc><item id="b">2</item><item id="a">1</item></doc>'
+      theirs = '<doc><item id="a">10</item><item id="b">2</item></doc>'
+      result = described_class.merge(:xml, base, ours, theirs,
+                                     identity_attribute: "id")
+      expect(result[:clean]).to be(true)
+      expect(result[:merged]).to eq(
+        '<doc><item id="b">2</item><item id="a">10</item></doc>',
+      )
+
+      disabled = described_class.merge(:xml, base, ours, theirs,
+                                       identity_attribute: "")
+      expect(disabled[:clean]).to be(false)
+      expect(disabled[:conflicts].first[:reason]).to eq(:sequence_overlap)
     end
   end
 
@@ -992,6 +1091,302 @@ RSpec.describe Canon::Native do
       it "raises Canon::NQuadsParseError for malformed input" do
         expect { described_class.rdfc_diff("<urn:s> <urn:p> <urn:o>", "") }
           .to raise_error(Canon::NQuadsParseError)
+      end
+    end
+  end
+
+  # -- Exclusive C14N and C14N 1.1 node-set subsets (canon-rs 0.1.13) -------
+
+  describe "XML C14N entry points" do
+    describe ".xml_excl_c14n" do
+      it "canonicalizes exclusive C14N with prefixes and comments" do
+        xml = %(<r xmlns:a="urn:a" xmlns:b="urn:b"><x/></r>)
+        expect(described_class.xml_excl_c14n(xml))
+          .to eq("<r><x></x></r>")
+        expect(described_class.xml_excl_c14n(xml,
+                                             inclusive_ns_prefixes: ["a"]))
+          .to eq(%(<r xmlns:a="urn:a"><x></x></r>))
+        expect(described_class.xml_excl_c14n("<r><!-- c -->x</r>",
+                                             with_comments: true))
+          .to eq("<r><!-- c -->x</r>")
+        expect(described_class.xml_excl_c14n("<r><!-- c -->x</r>"))
+          .to eq("<r>x</r>")
+      end
+
+      it "selects an XPath subset with InclusiveNamespaces prefixes" do
+        xpath = %(<XPath xmlns:x="urn:x">) \
+                "(//. | //@* | //namespace::*)[ancestor-or-self::x:b]</XPath>"
+        xml = %(<root xmlns:x="urn:x"><a/><x:b><x:c/></x:b><x:d/></root>)
+        expect(described_class.xml_excl_c14n(xml, xpath: xpath))
+          .to eq(%(<x:b xmlns:x="urn:x"><x:c></x:c></x:b>))
+      end
+
+      it "raises Canon::Error for malformed XML and relative namespace URIs" do
+        expect { described_class.xml_excl_c14n("<root><a></root>") }
+          .to raise_error(Canon::Error, /XML parse error/)
+        expect { described_class.xml_excl_c14n('<r xmlns="relative"/>') }
+          .to raise_error(Canon::Error, /Relative namespace URI/)
+      end
+    end
+
+    describe ".xml_c14n_subset" do
+      it "canonicalizes the XPath-selected node-set" do
+        xml = "<root><a>1</a><b>2</b></root>"
+        expect(described_class.xml_c14n_subset(xml, "//b"))
+          .to eq("<b>2</b>")
+        expect(described_class.xml_c14n_subset(
+                 '<root xmlns:ns="http://example.com">' \
+                 "<ns:child>t</ns:child></root>",
+                 "//ns:child",
+               ))
+          .to eq(%(<ns:child xmlns:ns="http://example.com">t</ns:child>))
+      end
+
+      it "keeps comments when with_comments is true" do
+        xml = "<root><a><!-- inner -->text</a></root>"
+        expect(described_class.xml_c14n_subset(xml, "//a",
+                                               with_comments: true))
+          .to include("<!-- inner -->")
+        expect(described_class.xml_c14n_subset(xml, "//a"))
+          .not_to include("inner")
+      end
+
+      it "raises Canon::Error for malformed XML" do
+        expect { described_class.xml_c14n_subset("<root><a></root>", "//a") }
+          .to raise_error(Canon::Error, /XML parse error/)
+      end
+    end
+  end
+
+  # -- TOML 1.1 (canon-rs 0.1.13) -------------------------------------------
+
+  describe "TOML entry points" do
+    describe ".toml_canonical_form and .toml_canonical_digest" do
+      it "canonicalizes TOML and returns its SHA-256 digest" do
+        expect(described_class.toml_canonical_form("b = 2\na = 1\n"))
+          .to eq("a = 1\nb = 2\n")
+        canonical = described_class.toml_canonical_form(
+          "point = { x = 1, y = 2 }\n",
+        )
+        expect(canonical).to eq("[point]\nx = 1\ny = 2\n")
+        expect(described_class.toml_canonical_digest(
+                 "point = { x = 1, y = 2 }\n",
+               ))
+          .to eq(Digest::SHA256.hexdigest(canonical))
+        expect(described_class.toml_canonical_form(""))
+          .to eq("")
+      end
+
+      it "raises Canon::TomlParseError with position for malformed TOML" do
+        expect { described_class.toml_canonical_form("a = ") }
+          .to raise_error(Canon::TomlParseError) { |error|
+            expect(error.message).to include("expected value")
+            expect(error.line).to eq(1)
+            expect(error.column).to eq(5)
+          }
+        expect { described_class.toml_canonical_digest("a = ") }
+          .to raise_error(Canon::TomlParseError)
+      end
+    end
+
+    describe ".toml_equivalent" do
+      it "compares data models across surface forms" do
+        expect(described_class.toml_equivalent("a = 1\n", "a = 1.0\n"))
+          .to be(false)
+        expect(described_class.toml_equivalent(
+                 "a = { x = 1, y = 2 }\n", "[a]\ny = 2\nx = 1\n"
+               ))
+          .to be(true)
+        expect(described_class.toml_equivalent("f = nan\n", "f = nan\n"))
+          .to be(true)
+      end
+    end
+
+    describe ".toml_diff" do
+      it "returns the comparison-result shape with raw DiffValue values" do
+        result = described_class.toml_diff("a = 1\nb = 2\n",
+                                           "a = 1\nc = 3\n")
+        expect(result[:format]).to eq(:toml)
+        expect(result[:equivalent]).to be(false)
+        expect(result[:differences].map do |diff|
+          [diff[:path], diff[:code], diff[:diff_code],
+           diff[:reason], diff[:value_a], diff[:value_b]]
+        end).to eq([
+                     ["b", :missing_hash_key, 10, "missing hash key: b", 2,
+                      nil],
+                     ["c", :missing_hash_key, 10, "missing hash key: c", nil,
+                      3],
+                   ])
+        expect(described_class.toml_diff("a = 1\n", "a = 2\n")[:differences])
+          .to eq([{
+                   path: "a", dimension: :value, code: :unequal_primitives,
+                   diff_code: 16, reason: "primitives differ: 1 vs 2",
+                   value_a: 1, value_b: 2, normative: true
+                 }])
+      end
+
+      it "supports strict table key order" do
+        result = described_class.toml_diff("b = 1\na = 2\n", "a = 2\nb = 1\n",
+                                           strict_key_order: true)
+        expect(result[:profile]).to eq(:strict)
+        expect(result[:differences].map { |diff| [diff[:path], diff[:code]] })
+          .to eq([["(key order)", :unequal_hash_key_order]])
+        expect(described_class.toml_diff("b = 1\na = 2\n",
+                                         "a = 2\nb = 1\n")[:equivalent])
+          .to be(true)
+      end
+
+      it "agrees with .diff(:toml, ...)" do
+        expect(described_class.toml_diff("a = 1\n", "a = 2\n"))
+          .to eq(described_class.diff(:toml, "a = 1\n", "a = 2\n"))
+        expect(described_class.toml_diff("b = 1\na = 2\n", "a = 2\nb = 1\n",
+                                         strict_key_order: true))
+          .to eq(described_class.diff(:toml, "b = 1\na = 2\n",
+                                      "a = 2\nb = 1\n", profile: :strict))
+      end
+
+      it "raises Canon::TomlParseError for malformed input" do
+        expect { described_class.toml_diff("a = 1\n", "a = ") }
+          .to raise_error(Canon::TomlParseError)
+      end
+    end
+  end
+
+  # -- JSON-LD 1.1 to RDF (canon-rs 0.1.13) ---------------------------------
+
+  describe "JSON-LD entry points" do
+    let(:simple_json) do
+      '{"@context":{"ex":"http://example.org/"},' \
+        '"@id":"http://example.org/a","ex:name":"Alice"}'
+    end
+
+    describe ".jsonld_canonical_rdf and .jsonld_canonical_digest" do
+      it "matches the fixed canonical N-Quads and SHA-256 digest" do
+        expect(described_class.jsonld_canonical_rdf(simple_json))
+          .to eq("<http://example.org/a> <http://example.org/name> " \
+                 "\"Alice\" .\n")
+        expect(described_class.jsonld_canonical_digest(simple_json))
+          .to eq("25004c257c0e7f52a66392c785deafc1d8e8826dfda0cc3796df1bce05b6cf00")
+      end
+
+      it "raises Canon::JsonLdError for malformed and invalid JSON-LD" do
+        expect { described_class.jsonld_canonical_rdf("{") }
+          .to raise_error(Canon::JsonLdError, /invalid JSON-LD document/)
+        expect do
+          described_class.jsonld_canonical_rdf('{"@context":"https://example.org/ctx"}')
+        end.to raise_error(Canon::JsonLdRemoteContextError)
+      end
+    end
+
+    describe ".jsonld_equivalent" do
+      it "treats blank node relabelings as equivalent datasets" do
+        first = '{"@context":{"ex":"http://example.org/"},' \
+                '"@id":"_:a","ex:p":"v"}'
+        second = '{"@context":{"ex":"http://example.org/"},' \
+                 '"@id":"_:b","ex:p":"v"}'
+        different = '{"@context":{"ex":"http://example.org/"},' \
+                    '"@id":"_:b","ex:p":"w"}'
+        expect(described_class.jsonld_equivalent(first, second)).to be(true)
+        expect(described_class.jsonld_equivalent(first, different))
+          .to be(false)
+      end
+    end
+  end
+
+  # -- YAML multi-document streams (canon-rs 0.1.13) ------------------------
+
+  describe "YAML multi-document entry points" do
+    let(:stream) { "a: 1\n---\nb: 2\n" }
+
+    describe ".yaml_multidoc_canonical_form and digest" do
+      it "canonicalizes the stream and returns SHA-256 digests" do
+        expect(described_class.yaml_multidoc_canonical_form(stream))
+          .to eq("---\na: 1\n---\nb: 2\n")
+        expect(described_class.yaml_multidoc_canonical_form(""))
+          .to eq("")
+        expect(described_class.yaml_multidoc_canonical_digest(stream))
+          .to eq(Digest::SHA256.hexdigest("---\na: 1\n---\nb: 2\n"))
+        expect(described_class.yaml_multidoc_digests(stream)).to eq([
+                                                                      "5a8370e6ce53158c1b87c4faa088fa4c16227221b38002dd0207123bf58748c6",
+                                                                      "87a01db3c7f5c6a975080a0f92dbe8f7c5bf9af632b0d0c5d6a0aa3fa8d18588",
+                                                                    ])
+      end
+
+      it "raises Canon::ValidationError for malformed YAML" do
+        expect { described_class.yaml_multidoc_canonical_form("a: [\n") }
+          .to raise_error(Canon::ValidationError) { |error|
+            expect(error.format).to eq(:yaml)
+          }
+      end
+    end
+
+    describe ".yaml_multidoc_equivalent" do
+      it "compares streams document-count-aware" do
+        expect(described_class.yaml_multidoc_equivalent(stream, stream))
+          .to be(true)
+        expect(described_class.yaml_multidoc_equivalent(stream, "a: 1\n"))
+          .to be(false)
+        expect(described_class.yaml_multidoc_equivalent(
+                 "b: 2\n---\na: 1\n", "a: 1\n---\nb: 2\n"
+               )).to be(false)
+      end
+    end
+  end
+
+  # -- JSON Lines / NDJSON (canon-rs 0.1.13) --------------------------------
+
+  describe "JSON Lines entry points" do
+    let(:jsonl) { "{\"b\":1,\"a\":2}\n[3, 2]\n\"x\"\n" }
+
+    describe ".jsonl_canonical_form and digest" do
+      it "canonicalizes records and returns stream and per-record digests" do
+        expect(described_class.jsonl_canonical_form(jsonl))
+          .to eq("{\"a\":2,\"b\":1}\n[3,2]\n\"x\"\n")
+        expect(described_class.jsonl_canonical_form("3\n1\n2\n",
+                                                    sorted: true))
+          .to eq("1\n2\n3\n")
+        expect(described_class.jsonl_canonical_form(""))
+          .to eq("")
+        expect(described_class.jsonl_canonical_digest(jsonl)).to eq(
+          "2100a5fed506dc7ed1a88b51b5c45f67041668e004ba0434f8c384f6227430af",
+        )
+        expect(described_class.jsonl_canonical_digest("3\n1\n2\n",
+                                                      sorted: true))
+          .to eq(Digest::SHA256.hexdigest("1\n2\n3"))
+        expect(described_class.jsonl_digests(jsonl)).to eq([
+                                                             "d3626ac30a87e6f7a6428233b3c68299976865fa5508e4267c5415c76af7a772",
+                                                             "0fd922e83d21fc2fda1578059c2012e5b132fbb80fba2be9660eb85d8c3f3404",
+                                                             "ba2df4903a2c14e86dc3bcca58911b44ac1d2514b7227bf6eb08cfb978f55a1b",
+                                                           ])
+        expect(described_class.jsonl_digests("2\n1\n", sorted: true))
+          .to eq([
+                   Digest::SHA256.hexdigest("1"),
+                   Digest::SHA256.hexdigest("2"),
+                 ])
+      end
+
+      it "raises Canon::JsonlParseError carrying the line number" do
+        expect { described_class.jsonl_canonical_form("not json\n") }
+          .to raise_error(Canon::JsonlParseError) { |error|
+            expect(error.line).to eq(1)
+          }
+        expect { described_class.jsonl_canonical_digest("") }
+          .not_to raise_error
+      end
+    end
+
+    describe ".jsonl_equivalent" do
+      it "compares streams order-sensitively and in sorted-set mode" do
+        expect(described_class.jsonl_equivalent("1\n2\n", "1\n2\n"))
+          .to be(true)
+        expect(described_class.jsonl_equivalent("1\n2\n", "2\n1\n"))
+          .to be(false)
+        expect(described_class.jsonl_equivalent("1\n2\n", "2\n1\n",
+                                                sorted: true))
+          .to be(true)
+        expect(described_class.jsonl_equivalent("1\n2\n", "1\n2\n3\n",
+                                                sorted: true))
+          .to be(false)
       end
     end
   end

@@ -701,7 +701,7 @@ RSpec.describe Canon::Merge do
       skip "Canon::Native extension not available (run: bundle exec rake native:build)" unless Canon::Native.available?
     end
 
-    it "matches the pure lane through the native lane or its refusal fallback" do
+    it "matches the pure lane through the native lane" do
       base = '<doc><item xml:id="a" x="1">t</item></doc>'
       ours = '<doc><item xml:id="a" x="2">t</item></doc>'
       theirs = '<doc><item xml:id="a" x="3">t</item></doc>'
@@ -723,7 +723,7 @@ RSpec.describe Canon::Merge do
       expect(html_native.report).to eq(html_ruby.report)
     end
 
-    it "uses the pure lane for a caller-chosen identity attribute" do
+    it "uses the native lane for a caller-chosen identity attribute" do
       base = '<doc><item id="a">1</item><item id="b">2</item></doc>'
       ours = '<doc><item id="b">2</item><item id="a">1</item></doc>'
       theirs = '<doc><item id="a">10</item><item id="b">2</item></doc>'
@@ -733,7 +733,10 @@ RSpec.describe Canon::Merge do
       native = described_class.merge(base, ours, theirs, format: :xml,
                                                          native: true,
                                                          identity_attribute: "id")
+      auto = described_class.merge(base, ours, theirs, format: :xml,
+                                                       identity_attribute: "id")
       expect(native.report).to eq(ruby.report)
+      expect(auto.report).to eq(ruby.report)
       expect(native.clean?).to be(true)
     end
   end

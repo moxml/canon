@@ -18,12 +18,13 @@ diff], consuming the same L2 typed instance model as `Canon::Schema::AwareDiff`
 `Canon.merge(..., schema:)` and `Canon::Merge.merge(..., schema:)`) combines
 base, ours and theirs with schema declarations driving the match plan.
 
-Schema-less `Canon::Merge.merge` is unchanged: its conflict hashes keep the
-exact `{path:, base:, ours:, theirs:, reason:}` shape, its `:toml` refusal
-(`Unsupported merge format: toml`) remains, and its canonical output is
-byte-identical. Passing `schema:` routes the call through the schema-aware
-engine and returns a `Canon::Merge::Result` carrying `result.schema` (the
-governing schema IR) and `result.schema_annotated?`.
+Schema-less `Canon::Merge.merge` keeps the exact
+`{path:, base:, ours:, theirs:, reason:}` conflict shape and its canonical
+output is byte-identical; schema-less TOML merge is supported alongside JSON,
+YAML, XML and HTML (the pure-Ruby TOML lane requires the optional teptris
+gem). Passing `schema:` routes the call through the schema-aware engine and
+returns a `Canon::Merge::Result` carrying `result.schema` (the governing
+schema IR) and `result.schema_annotated?`.
 
 == 2. Schema-driven match plan
 
@@ -165,8 +166,7 @@ files; `--schema-dialect auto|xsd|dtd|relax_ng|json_schema`,
 `--numeric-tolerance`, `--unicode-normalization none|nfc|nfd|nfkc|nfkd`,
 `--yaml-schema core|json|failsafe` and `--match-by` pass the typed-merge
 overrides. TOML format is auto-detected from `.toml` (and accepted by
-`--format toml`) only when `--schema` is given; without a schema TOML keeps
-the schema-less refusal (`Unsupported merge format: toml`). Exit status
+`--format toml`) for both schema-aware and schema-less merges. Exit status
 follows the merge contract: `0` clean merge, `1` conflicts remain, `2`
 error.
 

@@ -101,7 +101,9 @@ RSpec.describe "structural merge document review" do
       expect(doc).to include(token)
     end
     expect(doc).to include("C14N 1.1 with comments")
-    expect(doc).to include("--format json\\|yaml\\|xml\\|html")
+    expect(doc).to include("--format json\\|yaml\\|toml\\|xml\\|html")
+    expect(doc).to include("canon-rs 0.1.13")
+    expect(doc).to include("TOML, XML and HTML")
     result = Canon.merge('<doc><a x="1">old</a></doc>',
                          '<doc><a x="2">old</a></doc>',
                          '<doc><a x="3">old</a></doc>', format: :xml)
@@ -111,7 +113,7 @@ RSpec.describe "structural merge document review" do
 
   it "cites the unsupported formats refusal" do
     expect(doc).to include("Unsupported merge format")
-    expect { Canon.merge("a = 1", "a = 2", "a = 3", format: :toml) }
-      .to raise_error(Canon::Error, /Unsupported merge format: toml/)
+    expect { Canon.merge('{"a":1}', '{"a":2}', '{"a":3}', format: :string) }
+      .to raise_error(Canon::Error, /Unsupported merge format: string/)
   end
 end

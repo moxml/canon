@@ -9,21 +9,23 @@ nav_order: 9
 
 == Purpose
 
-Two people edit the same JSON, YAML, XML or HTML file on different branches.
-Line-based git merge sees text; canon sees the data model. `Canon.merge`
-combines two divergent edits of a common base document at the data-model
-level — RFC 6901 JSON Pointers for JSON and YAML, XPath/selector paths for
-XML and HTML — so reformatting, key or attribute reordering, namespace-prefix
-spelling and other canonical-equivalent differences are never conflicts, and
-conflicting edits are reported structurally, by path and reason, instead of
-as opaque textual hunks.
+Two people edit the same JSON, YAML, TOML, XML or HTML file on different
+branches. Line-based git merge sees text; canon sees the data model.
+`Canon.merge` combines two divergent edits of a common base document at the
+data-model level — RFC 6901 JSON Pointers for JSON, YAML and TOML,
+XPath/selector paths for XML and HTML — so reformatting, key or attribute
+reordering, namespace-prefix spelling and other canonical-equivalent
+differences are never conflicts, and conflicting edits are reported
+structurally, by path and reason, instead of as opaque textual hunks.
 
-All four formats are supported: JSON, YAML, XML and HTML (`html`, `html4`,
-`html5`; XHTML input keeps the XHTML lane). Formats without a structural
-merge (for example `:toml` or `:string`) raise `Canon::Error` with
-`Unsupported merge format`. Passing `schema:` enables schema-aware merging
-for JSON, YAML, TOML and XML (see link:../_references/schema-aware-merge/
-[Schema-aware merge], moxml/canon#550).
+All five formats are supported: JSON, YAML, TOML, XML and HTML (`html`,
+`html4`, `html5`; XHTML input keeps the XHTML lane). TOML merges over the
+canonical TOML data model; the pure-Ruby TOML lane requires the optional
+teptris gem (`Canon::Toml.available?`), while the native lane embeds
+vendored teptris. Formats without a structural merge (for example `:string`)
+raise `Canon::Error` with `Unsupported merge format`. Passing `schema:`
+enables schema-aware merging for JSON, YAML, TOML and XML (see
+link:../_references/schema-aware-merge/[Schema-aware merge], moxml/canon#550).
 
 == Ruby API
 
@@ -31,6 +33,7 @@ for JSON, YAML, TOML and XML (see link:../_references/schema-aware-merge/
 ----
 result = Canon.merge(base, ours, theirs)            # format auto-detected
 result = Canon.merge(base, ours, theirs, format: :json)
+result = Canon.merge(base, ours, theirs, format: :toml)
 result = Canon.merge(base, ours, theirs, format: :xml)
 result = Canon.merge(base, ours, theirs, format: :html)
 
@@ -43,24 +46,21 @@ result.report          # => { merged:, clean:, conflicts: }
 ----
 
 `Canon.merge` is a shorthand for `Canon::Merge.merge`, which returns a
-`Canon::Merge::Result`. JSON/YAML documents are either Strings or already
-parsed Hash/Array values (parsed values always take the pure-Ruby lane);
-XML and HTML inputs must be Strings. `format:` is `:json`, `:yaml`, `:xml`,
-`:html`, `:html4` or `:html5`; when omitted the format is detected from the
-document content. Anything else raises `Canon::Error`
-(`Unsupported merge format: ...`).
+`Canon::Merge::Result`. JSON/YAML/TOML documents are either Strings or
+already parsed Hash/Array values (parsed values always take the pure-Ruby
+lane); XML and HTML inputs must be Strings. `format:` is `:json`, `:yaml`,
+`:toml`, `:xml`, `:html`, `:html4` or `:html5`; when omitted the format is
+detected from the document content (TOML content is not auto-detected: pass
+`format: :toml`, or let the CLI detect it from the `.toml` extension).
+Anything else raises `Canon::Error` (`Unsupported merge format: ...`).
 
-The engine is canon-rs's Rust merge core behind the magnus extension
-(`Canon::Native.merge`) when it is loaded and all three inputs are Strings;
-the pure-Ruby implementation mirrors it exactly and serves when the extension
-is absent. `native: false` forces the pure-Ruby lane, `native: true` forces
-the native lane; `spec/canon/merge_spec.rb` pins the differential parity of
-the two lanes. The pinned canon-rs release refuses XML and HTML in `merge`:
-a markup merge whose native call is refused with `Unsupported merge format`
-falls back to the pure-Ruby lane, so a future canon-rs release that adds
-XML/HTML accelerates the same path automatically. An explicit
-`identity_attribute:` also selects the pure-Ruby lane until the native
-binding exposes the option.
+The engine is canon-rs 0.1.13's Rust merge core behind the magnus extension
+(`Canon::Native.merge`) when it is loaded and all three inputs are Strings —
+JSON, YAML, TOML, XML and HTML; `identity_attribute:` is passed through to
+the native XML/HTML lane. The pure-Ruby implementation mirrors it exactly
+and serves when the extension is absent. `native: false` forces the
+pure-Ruby lane, `native: true` forces the native lane;
+`spec/canon/merge_spec.rb` pins the differential parity of the two lanes.
 
 == Schema-aware merge
 
@@ -235,8 +235,8 @@ A conflicted merge still emits a deterministic, valid document: at every
 conflict the *ours* value (including an ours deletion) is kept, and every
 non-conflicting *theirs* change is applied. The result is always rendered in
 the format's canonical form — RFC 8785 JCS for JSON, canonical key-sorted
-YAML for YAML, C14N 1.1 with comments for XML, the HTML canonical form for
-HTML.
+YAML for YAML, canonical TOML for TOML, C14N 1.1 with comments for XML, the
+HTML canonical form for HTML.
 
 == Conflict styles
 
@@ -284,10 +284,10 @@ one block per conflict, in ascending path order:
 pointer or XML/HTML selector path as a quoted string (`""` for the root).
 * Present values render through the format's canonical value rendering —
 RFC 8785 JSON for JSON, canonical YAML for YAML with the leading `---`
-document marker stripped; for XML and HTML the value is its serialized
-text, and a sequence-region slice lists one serialized node per line (an
-empty slice renders as an empty section). A present null value renders
-as `null`.
+document marker stripped, canonical inline TOML for TOML; for XML and HTML
+the value is its serialized text, and a sequence-region slice lists one
+serialized node per line (an empty slice renders as an empty section). A
+present null value renders as `null`.
 * An absent value renders as an empty section: the base of an `add_add`
 conflict, and the nil side of a `modify_delete` conflict.
 
@@ -297,6 +297,7 @@ conflict, and the nil side of a `modify_delete` conflict.
 ----
 $ canon merge --base base.json --ours ours.json --theirs theirs.json
 $ canon merge --base b.yml --ours a.yml --theirs t.yml --output merged.yml
+$ canon merge --base b.toml --ours a.toml --theirs t.toml
 $ canon merge --base b.xml --ours a.xml --theirs t.xml
 $ canon merge --base b.html --ours a.html --theirs t.html
 $ canon merge --base b.json --ours a.json --theirs t.json --conflict-style json
@@ -316,7 +317,7 @@ $ canon merge --base b.json --ours a.json --theirs t.json --conflict-style marke
 | `--theirs FILE`
 | their document (required)
 
-| `--format json\|yaml\|xml\|html`
+| `--format json\|yaml\|toml\|xml\|html`
 | overrides format auto-detection
 
 | `--output FILE`
@@ -334,8 +335,8 @@ no recognized extension (git `%P`)
 |===
 
 Format auto-detection uses the extension of `--path`, then of the base,
-ours and theirs files (`.json`, `.yaml`, `.yml`, `.xml`, `.html`, `.htm`);
-use `--format` when none matches.
+ours and theirs files (`.json`, `.yaml`, `.yml`, `.toml`, `.xml`, `.html`,
+`.htm`); use `--format` when none matches.
 
 === Exit-code contract
 

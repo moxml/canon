@@ -76,7 +76,7 @@ supply-chain check.
 | `block-buffer` | 0.10.4 | MIT OR Apache-2.0 |
 | `bumpalo` | 3.20.4 | MIT OR Apache-2.0 |
 | `canon-native` | 0.1.0 | BSD-2-Clause |
-| `canon-rs` | 0.1.11 | MIT |
+| `canon-rs` | 0.1.13 | MIT |
 | `cc` | 1.16.0 | MIT OR Apache-2.0 |
 | `cexpr` | 0.6.0 | Apache-2.0 OR MIT |
 | `cfg-if` | 1.0.5 | MIT OR Apache-2.0 |
@@ -131,6 +131,7 @@ supply-chain check.
 | `slab` | 0.4.12 | MIT |
 | `syn` | 2.0.119 | MIT OR Apache-2.0 |
 | `syn` | 3.0.12 | MIT OR Apache-2.0 |
+| `teptris` | 0.4.11 | MIT |
 | `tokio` | 1.55.1 | MIT |
 | `typenum` | 1.20.1 | MIT OR Apache-2.0 |
 | `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
