@@ -20,6 +20,15 @@ unless File.exist?(File.expand_path("../docs/_references/parity-matrix.json", __
         "parity matrix (moxml/conformance#3)") unless system("bash", script)
 end
 
+# The W3C C14N example fixtures are derived from the pinned
+# moxml/conformance corpus (moxml/conformance#2) when absent, so direct
+# rspec entry points see them before the c14n example specs load.
+unless File.exist?(File.expand_path("fixtures/c14n/example-3.1-pis-comments.input.xml", __dir__))
+  script = File.expand_path("../scripts/fetch-conformance-views.sh", __dir__)
+  abort("conformance:fetch failed: #{script} could not fetch the W3C C14N " \
+        "example fixtures from moxml/conformance (moxml/conformance#2)") unless system("bash", script)
+end
+
 # Ensure file reads use UTF-8 regardless of system locale (LC_ALL/LANG).
 # Fixture files contain non-ASCII characters (e.g. em-dashes) and will raise
 # ArgumentError / Encoding::CompatibilityError on US-ASCII systems without this.

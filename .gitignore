@@ -40,3 +40,8 @@ _site
 # hand-maintained copy is gone and must not be committed again.
 /docs/_references/parity-matrix.json
 /docs/_references/.pin-parity-matrix.json
+
+# W3C C14N example fixtures are derived from the pinned moxml/conformance
+# corpus by scripts/fetch-conformance-views.sh (moxml/conformance#2);
+# the hand-maintained copies are gone and must not be committed again.
+/spec/fixtures/c14n/
