@@ -239,7 +239,6 @@ RSpec.describe "package-formats document review" do
       moves_to: 0,
       paragraph_marks: 2,
     )
-
   end
 
   it "cites XLSX workbook model and cell-diff tokens" do

@@ -8,6 +8,7 @@ RSpec::Core::RakeTask.new(:spec)
 # The parity contract specs read the generated parity matrix
 # (docs/_references/parity-matrix.json), fetched from moxml/conformance at
 # the pinned ref (moxml/conformance#3) before the spec run.
+desc "Run the RSpec suite (fetches the generated parity matrix first)"
 task spec: "parity:fetch"
 
 require "rubocop"

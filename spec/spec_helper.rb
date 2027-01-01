@@ -16,8 +16,10 @@ require "support/conformance_registry"
 # manifest before the parity contract specs load.
 unless File.exist?(File.expand_path("../docs/_references/parity-matrix.json", __dir__))
   script = File.expand_path("../scripts/fetch-parity-matrix.sh", __dir__)
-  abort("parity:fetch failed: #{script} could not fetch the generated " \
-        "parity matrix (moxml/conformance#3)") unless system("bash", script)
+  unless system("bash", script)
+    abort("parity:fetch failed: #{script} could not fetch the generated " \
+          "parity matrix (moxml/conformance#3)")
+  end
 end
 
 # The W3C C14N example fixtures are derived from the pinned
