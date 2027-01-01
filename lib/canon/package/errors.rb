@@ -39,5 +39,10 @@ module Canon
     # canonicalized, or when a semantic part comparison cannot parse its
     # inputs.
     class PartParseError < PackageError; end
+
+    # Raised when a DOCX package input is not a DOCX, lacks its
+    # `word/document.xml` part, or cannot be rendered as tracked
+    # changes.
+    class InvalidDocxError < PackageError; end
   end
 end

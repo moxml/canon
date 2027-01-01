@@ -112,6 +112,8 @@ module Canon
     autoload :Archive, "canon/package/archive"
     autoload :Diff, "canon/package/diff"
     autoload :DiffResult, "canon/package/diff"
+    autoload :Docx, "canon/package/docx"
+    autoload :InvalidDocxError, "canon/package/errors"
     autoload :MalformedPackageError, "canon/package/errors"
     autoload :Manifest, "canon/package/manifest"
     autoload :Part, "canon/package/archive"
@@ -122,6 +124,7 @@ module Canon
     autoload :UnsupportedPackageError, "canon/package/errors"
     autoload :UnsupportedZipFeatureError, "canon/package/errors"
     autoload :Zip, "canon/package/zip"
+    autoload :ZipWriter, "canon/package/zip_writer"
 
     class << self
       # Open a package for repeated inspection.
@@ -208,6 +211,12 @@ module Canon
         Diff.between(first_archive, second_archive, algorithm: algorithm,
                                                     ignore: ignore,
                                                     semantic: semantic)
+      end
+
+      # Tracked-changes DOCX rendering of two DOCX packages: see
+      # {Canon::Package::Docx.tracked_changes}.
+      def docx_tracked_changes(before, after, **options)
+        Docx.tracked_changes(before, after, **options)
       end
     end
   end
