@@ -23,6 +23,7 @@ class ConformanceReport
     spec/canon/json/jcs_vectors_spec.rb
     spec/canon/xml/c14n_w3c_examples_spec.rb
     spec/canon/cbor_spec.rb
+    spec/canon/cborld_spec.rb
     spec/canon/rdfc_spec.rb
     spec/canon/toml_spec.rb
     spec/canon/jsonld_spec.rb
@@ -40,6 +41,7 @@ class ConformanceReport
     "yaml-test-suite" => "yaml_test_suite_spec.rb",
     "JCS conformance vectors (RFC 8785 / OSTERA TS 1000)" => "jcs_vectors_spec.rb",
     "CBOR deterministic encoding (RFC 8949)" => "cbor_spec.rb",
+    "CBOR-LD 1.0 specification encoded examples" => "cborld_spec.rb",
     "W3C RDFC-1.0 test suite (rdf-canon)" => "rdfc_spec.rb",
     "toml-test corpus" => "toml_spec.rb",
     "W3C JSON-LD 1.1 toRdf suite subset" => "jsonld_spec.rb",
@@ -282,7 +284,10 @@ class ConformanceReport
       "  (`spec/fixtures/jcs_vectors/`), the W3C RDFC-1.0 test suite",
       "  (`spec/fixtures/rdfc10/`), the toml-test corpus",
       "  (`spec/fixtures/toml/toml-test/`), the W3C JSON-LD 1.1 toRdf",
-      "  suite subset (`spec/fixtures/jsonld/`), the shared agent-payload",
+      "  suite subset (`spec/fixtures/jsonld/`) and the JSON-LD 1.2 draft",
+      "  toRdf delta subset (`spec/fixtures/jsonld/draft12/`), the CBOR-LD 1.0",
+      "  specification encoded-example vectors and published registry",
+      "  snapshot (`spec/fixtures/cborld/`), the shared agent-payload",
       "  vectors (`spec/fixtures/agent_payload/`), and the RFC 8949",
       "  Appendix A CBOR vectors and canon-rs multi-document identity",
       "  vectors carried in the gate specs. Licence files are vendored",
@@ -290,7 +295,8 @@ class ConformanceReport
       "* Gates: `spec/canon/corpora/*_spec.rb`, `spec/canon/json/jcs_spec.rb`,",
       "  `spec/canon/json/jcs_vectors_spec.rb`,",
       "  `spec/canon/xml/c14n_w3c_examples_spec.rb`, `spec/canon/cbor_spec.rb`,",
-      "  `spec/canon/rdfc_spec.rb`, `spec/canon/toml_spec.rb`,",
+      "  `spec/canon/cborld_spec.rb`, `spec/canon/rdfc_spec.rb`,",
+      "  `spec/canon/toml_spec.rb`,",
       "  `spec/canon/jsonld_spec.rb`, `spec/canon/agent_payload_spec.rb`,",
       "  `spec/canon/multidoc_spec.rb` — each records its row through",
       "  `spec/support/conformance_registry.rb`.",

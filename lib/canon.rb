@@ -12,6 +12,7 @@ module Canon
   autoload :AgentPayload, "canon/agent_payload"
   autoload :Cache, "canon/cache"
   autoload :Cbor, "canon/cbor"
+  autoload :Cborld, "canon/cborld"
   autoload :Cli, "canon/cli"
   autoload :ColorDetector, "canon/color_detector"
   autoload :Cose, "canon/cose"

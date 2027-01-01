@@ -22,7 +22,7 @@ require "openssl"
 #   strings written out literally in the spec and hashed independently
 #   (e.g. `printf '...' | shasum -a 256`).
 # * The remaining examples pin the module API, the offline context
-#   loader, the hazard limits and the CBOR-LD tracking hook. Ported to
+#   loader, the hazard limits and the CBOR-LD hooks. Ported to
 #   canon-rs tests/jsonld.rs.
 #
 # The vendored W3C toRdf suite subset is case-counted for the published
@@ -627,19 +627,26 @@ RSpec.describe Canon::Jsonld do
     end
   end
 
-  describe "CBOR-LD 1.0 tracking hook" do
-    it "reports unavailable without inventing encoding rules" do
-      expect(described_class.cbor_ld_available?).to be(false)
+  describe "CBOR-LD 1.0 hooks" do
+    it "delegates to the shipped Canon::Cborld codec" do
+      expect(described_class.cbor_ld_available?).to be(true)
       expect(described_class::SPEC_STATUS).to include("CBOR-LD 1.0")
-      expect(described_class::SPEC_STATUS).to include("Q1 2027")
+      expect(described_class::SPEC_STATUS).to include("Working Draft")
+      expect(described_class::SPEC_STATUS)
+        .to eq(Canon::Cborld::SPEC_STATUS)
+
+      doc = { "@context" => { "ex" => "http://example.org/" },
+              "@id" => "http://example.org/a", "ex:name" => "Alice" }
+      bytes = described_class.cbor_ld_encode(doc)
+      expect(bytes).to eq(Canon::Cborld.encode(doc))
+      expect(described_class.cbor_ld_decode(bytes))
+        .to eq(jsonld_doc(doc))
       expect { described_class.cbor_ld_decode("\x00") }
-        .to raise_error(Canon::JsonLdError) do |error|
-        expect(error.message).to include("CBOR-LD 1.0")
+        .to raise_error(Canon::CborLdError) do |error|
+        expect(error.code).to eq("ERR_NON_CBOR_LD_TAG")
       end
-      expect { described_class.cbor_ld_encode("{}") }
-        .to raise_error(Canon::JsonLdError) do |error|
-        expect(error.message).to include(described_class::SPEC_STATUS)
-      end
+      expect { described_class.cbor_ld_encode("123") }
+        .to raise_error(Canon::CborLdInvalidDocumentError)
     end
   end
 end

@@ -283,9 +283,9 @@ repos:
 * **link:docs/_references/xmldsig-toolkit.adoc[XMLDSig canonicalization and signing helpers]** -
   SignedInfo signing input, Reference transforms and digests, JWS/JCS
   signing input and RFC 7638 JWK thumbprint
-* **link:docs/_references/jsonld-and-cborld[JSON-LD expansion and CBOR-LD 1.0 readiness]** -
+* **link:docs/_references/jsonld-and-cborld[JSON-LD expansion and CBOR-LD 1.0]** -
   JSON-LD 1.1 expansion to RDF, offline context loader, hazard limits and
-  the CBOR-LD tracking hook
+  the CBOR-LD 1.0 codec
 
 == Features
 
@@ -450,7 +450,7 @@ E.validate(xml, schematron_result: svrl)        # validation report
 $ canon diff --format xml --profile ubl-invoice old.xml new.xml
 $ canon digest --format xml --profile cii invoice.xml
 ----
-=== JSON-LD 1.1 expansion and CBOR-LD 1.0 readiness
+=== JSON-LD 1.1 expansion and CBOR-LD 1.0
 
 JSON-LD 1.1 documents are expanded to an RDF dataset and canonicalized
 under RDFC-1.0:
@@ -465,6 +465,19 @@ Canon.jsonld_canonical_digest(doc)
 # => "25004c257c0e7f52a66392c785deafc1d8e8826dfda0cc3796df1bce05b6cf00"
 Canon.jsonld_equivalent?(doc, '{"@id":"http://example.org/a","@context":' \
   '{"ex":"http://example.org/"},"ex:name":"Alice"}') # => true
+----
+
+CBOR-LD 1.0 encodes a JSON-LD document as deterministic CBOR under tag
+51997 (`0xCB1D`), with semantic compression, typed-value codecs and
+registry dictionaries:
+
+[source,ruby]
+----
+bytes = Canon::Cborld.encode(doc)            # default published entry 1
+Canon::Cborld.decode_json(bytes)             # => JSON-LD text
+Canon::Jsonld.cbor_ld_available?             # => true
+Canon::Jsonld.cbor_ld_decode(Canon::Jsonld.cbor_ld_encode(doc))
+# => '{"@context":{"ex":"http://example.org/"},"@id":"http://example.org/a","ex:name":"Alice"}'
 ----
 
 Surface: `Canon::Jsonld` (`expand`, `canonical_rdf`, `canonical_digest`,
@@ -483,12 +496,27 @@ Remote contexts are refused by default with
 and `MAX_CONTEXT_DEPTH` (16, `:jsonld_context_depth`). Native numbers
 use canonical XSD lexical forms (Section 8.6), `@json` literals use
 RFC 8785 JCS, and `@direction` renders as `i18n-datatype` or
-`compound-literal` output. CBOR-LD 1.0 (expected Q1 2027) is tracked
-without inventing encoding rules: `Canon::Jsonld::SPEC_STATUS`,
-`cbor_ld_available?` (`false`) and the refusal-shaped
-`cbor_ld_decode` / `cbor_ld_encode` hooks. See
+`compound-literal` output.
+
+`Canon::Cborld` implements the W3C CBOR-LD 1.0 Working Draft (Editor's
+Draft of 2026-12-29): `encode`, `decode` and `decode_json` take
+`registry_entry:` / `registry_entry_id:` / `registry:` (the bundled
+published-registry snapshot, `Canon::Cborld::Registry.default`, or a
+caller registry), `contexts:` / `resolver:` (offline contexts, no
+network access) and `type_tables:` (`callerProvidedTable`). Semantic
+compression (context-derived term identifiers, embedded/type/property
+scoped contexts, `@propagate`, protected terms, `@import`) and the
+`url`, `xsd-date`, `xsd-date-time` and `multibase` codecs (base58btc,
+UUID URN, data URL, base58 DID URL) follow the specification; output
+is RFC 8949 Section 4.2.1 deterministic CBOR and the decoder accepts
+well-formed CBOR. Errors are structured `Canon::CborLdError` subclasses
+with specification error codes. The specification's compressed-ticket
+examples are vendored as byte-exact vectors in
+`spec/fixtures/cborld/` (all eight strategy combinations, sizes
+400/337/356/299/231/236/255/136); no W3C CBOR-LD test suite has been
+published yet. See
 link:docs/_references/jsonld-and-cborld.adoc[**JSON-LD expansion and
-CBOR-LD 1.0 readiness**] for the full specification.
+CBOR-LD 1.0**] for the full specification.
 === Multi-document streams (YAML multi-document and JSON Lines)
 
 YAML files often hold multiple `---`-separated documents and JSON Lines /

@@ -1,13 +1,14 @@
-= JSON-LD Expansion and CBOR-LD 1.0 Readiness
+= JSON-LD Expansion and CBOR-LD 1.0
 
 This document specifies canon's JSON-LD 1.1 expansion lane as shipped
 by `Canon::Jsonld` (moxml/canon#486), its offline context loader and
-hazard limits, and the tracking hook for W3C CBOR-LD 1.0. Reviewed
-against the implementation by
+hazard limits, and the CBOR-LD 1.0 codec shipped as `Canon::Cborld`
+(moxml/canon#528). Reviewed against the implementation by
 `spec/canon/docs/jsonld_and_cborld_spec.rb` (the W6.3 review-gate
 pattern); the JSON-LD 1.1 `toRdf` test-suite subset is driven by
 `spec/canon/jsonld_spec.rb` over the vendored fixtures in
-`spec/fixtures/jsonld/`.
+`spec/fixtures/jsonld/`, and the CBOR-LD vectors by
+`spec/canon/cborld_spec.rb` over `spec/fixtures/cborld/`.
 
 == 1. Scope
 
@@ -156,28 +157,236 @@ limits), `Canon::RdfcError` (RDFC-1.0 work budget). In Rust:
 `Error::Rdfc`, and the JSON parser's `Error::JsonParse` /
 `Error::JsonDuplicateKey`.
 
-== 6. CBOR-LD 1.0 readiness
+== 6. CBOR-LD 1.0
 
-The W3C JSON-LD Working Group was rechartered in January 2026 to
-deliver CBOR-LD 1.0 (expected Q1 2027) and JSON-LD 1.2 (expected Q4
-2027). canon does not invent encoding rules ahead of the
-specification:
+The W3C JSON-LD Working Group's CBOR-LD 1.0 specification is a
+Working Draft (Editor's Draft of 2026-12-29, `w3c/cbor-ld` commit
+`df52dbaa5ff8be0c5d76c2caad139fded1be0397`). canon implements the
+current draft's JSON-LD to CBOR-LD Encoding Algorithm, the CBOR-LD to
+JSON-LD Decoding Algorithm, the conversion algorithms, active context
+processing, context loading, and codecs, shipped as `Canon::Cborld`
+(moxml/canon#528).
 
-* `Canon::Jsonld::SPEC_STATUS` records the tracking status:
-  `"W3C CBOR-LD 1.0 is expected Q1 2027; canon implements no CBOR-LD
-  encoding until the specification is published"`.
-* `Canon::Jsonld.cbor_ld_available?` is `false`.
-* `Canon::Jsonld.cbor_ld_decode(bytes)` and
-  `Canon::Jsonld.cbor_ld_encode(jsonld)` are the refusal-shaped hooks
-  a future standards-based codec fills: both raise
-  `Canon::JsonLdError` carrying `SPEC_STATUS` today.
-* Rust: the `canon_rs::jsonld::cbor_ld` module exposes `SPEC_STATUS`,
-  `available()` (`false`), `decode` and `encode` with the same
-  refusal (`Error::JsonLd`).
+`Canon::Cborld::SPEC_STATUS` (also exposed as
+`Canon::Jsonld::SPEC_STATUS`) records the status: `"W3C CBOR-LD 1.0
+Working Draft (Editor's Draft of 2026-12-29); the W3C CBOR-LD test
+suite has not been published yet; the specification's compressed-ticket
+examples are the vendored byte-exact vectors"`.
+`Canon::Cborld::UPSTREAM_REVISION` and
+`Canon::Cborld::REGISTRY_REVISION` record the vendored upstream
+revisions.
+
+=== 6.1 Entry points
+
+* `Canon::Cborld.encode(document, registry_entry:, registry_entry_id:,
+  registry:, contexts:, resolver:, type_tables:)` encodes a JSON-LD
+  document (JSON text, Hash or Array) to CBOR-LD bytes. Without an
+  explicit `registry_entry:` or `registry_entry_id:`, encoding uses the
+  published "Compressed CBOR-LD" entry (ID 1, default processing
+  model) from the bundled registry snapshot.
+* `Canon::Cborld.decode(payload, registry_entry:, registry_entry_id:,
+  registry:, contexts:, resolver:, type_tables:)` decodes CBOR-LD
+  bytes to the JSON-LD document as Ruby Hash/Array values.
+  `Canon::Cborld.decode_json(payload, **options)` returns compact JSON
+  text instead.
+* `Canon::Jsonld.cbor_ld_available?` is `true`;
+  `Canon::Jsonld.cbor_ld_decode(bytes, **options)` delegates to
+  `Canon::Cborld.decode_json`, and
+  `Canon::Jsonld.cbor_ld_encode(jsonld, **options)` delegates to
+  `Canon::Cborld.encode`.
 
 A decoded CBOR-LD payload is a JSON-LD document and enters
-`Canon::Jsonld.canonical_rdf` unchanged, so CBOR-LD canonical digests
-need no API change once the specification defines the encoding.
+`Canon::Jsonld.canonical_rdf` unchanged.
+
+=== 6.2 Wire form and deterministic CBOR
+
+A CBOR-LD payload is CBOR tag 51997 (`0xCB1D`) whose content is the
+two-element array `[registryEntryId, document]`, with the registry
+entry ID a major-type-0 integer. The payload prefix is the
+specification's `0xD9CB1D82` byte string followed by the CBOR encoding
+of the registry entry ID and the encoded document
+(`Canon::Cborld::PREFIX`, `Canon::Cborld::TAG`).
+
+Encoding emits RFC 8949 Section 4.2.1 core deterministic CBOR through
+`Canon::Cbor::Encoder.encode_deterministic` — shortest argument forms,
+definite lengths, and map keys sorted bytewise-lexicographically. Per
+the specification's serialization rules, numbers with no fractional
+part and magnitude at most 2^53-1 (`Canon::Cborld::MAX_SAFE_INTEGER`)
+serialize as CBOR integers and all other finite numbers as CBOR
+floating-point values; `1.0` therefore encodes as integer `1`. Output
+satisfies `Canon::Cbor.parse_strict`.
+
+Decoding accepts any well-formed CBOR payload carrying the tag —
+indefinite-length items, non-preferred integer encodings and unsorted
+map keys are all accepted through `Canon::Cbor.parse` — and refuses
+nested CBOR tags, `undefined`, simple values, non-finite floats and
+byte sequences or non-string map keys that cannot appear in JSON-LD.
+
+=== 6.3 Processing models, codecs and registry dictionaries
+
+The default processing model enables semantic compression and binds the
+specification's codecs: `url` (for `url`, `@id`-typed terms and
+`@id`/`@type` aliases), `xsd-date` for
+`http://www.w3.org/2001/XMLSchema#date`, `xsd-date-time` for
+`http://www.w3.org/2001/XMLSchema#dateTime`, and `multibase` for
+`https://w3id.org/security#multibase`. A registry entry's
+`processingModel` may disable semantic compression or bind a custom
+codec map; unknown codec identifiers raise
+`Canon::CborLdUnsupportedCodecError` (`ERR_UNSUPPORTED_CODEC`).
+
+Implemented codecs:
+
+* **Context Codec** — compresses context URL strings through the
+  registry's `context` dictionary (`ERR_UNDEFINED_COMPRESSED_CONTEXT`
+  on an unknown integer, `ERR_INVALID_ENCODED_CONTEXT` for malformed
+  plural contexts).
+* **URL Codec** — the URL Prefix Table (`http://` 1, `https://` 2,
+  `urn:uuid:` 3, `data:` 4, `did:v1:nym:` 1024, `did:key:` 1025);
+  HTTP URLs become `[prefixId, remainder]`; lowercase UUID URNs become
+  `[3, 16-byte string]` while uppercase ones stay text; data URLs
+  become `[4, mediatype, bytes]` (base64 round-trip checked) or
+  `[4, rest]`; base58btc DID URL authorities/fragments become byte
+  strings (with the multibase `z` prefix stripped) and fall back to
+  text when not valid base58btc. Known terms encode as their term
+  identifier when semantic compression is enabled.
+* **XSD Date Codec** — `YYYY-MM-DD` dates at UTC midnight as signed
+  epoch seconds, only when the string round-trips exactly.
+* **XSD DateTime Codec** — `YYYY-MM-DDTHH:MM:SSZ` dateTimes as signed
+  epoch seconds (or `[seconds, milliseconds]` with fractional seconds),
+  only when the string round-trips exactly; offset, sub-millisecond and
+  non-UTC forms stay strings.
+* **Multibase Codec** — `z` (base58btc, byte `0x7a`), `u` (base64url
+  without padding, `0x75`) and `M` (base64pad, `0x4d`) to a byte string
+  keeping the prefix byte; malformed multibase bodies raise
+  `Canon::CborLdUnknownValueError` (`ERR_INVALID_MULTIBASE`).
+
+Registry dictionaries (`typeTables`) are consulted before codecs; table
+entries for `none`, `xsd:date`, `xsd:dateTime` and `url` encode as
+CBOR byte sequences (`Canon::Cborld::TYPES_ENCODED_AS_BYTES`), while
+other tables (custom JSON-LD types and `multibase`) encode as integers.
+A typed native JSON integer under a custom type table is encoded as
+signed two's-complement bytes. The `callerProvidedTable` marker is
+supported through the `type_tables:` keyword; a missing caller table
+raises `Canon::CborLdRegistryError` (`ERR_MISSING_TYPE_TABLE`).
+
+Semantic compression assigns fixed keyword identifiers
+(`Canon::Cborld::KEYWORDS_TABLE`: `@context` 0, `@type` 2, `@id` 4,
+`@value` 6, …) and assigns terms from each loaded context in Unicode
+code point order starting at 100 in steps of 2. An odd key marks a
+JSON array value (`termId + 1`). Embedded, type-scoped and
+property-scoped contexts, `@propagate`, protected term redefinition
+(`ERR_PROTECTED_TERM_REDEFINITION`), `@import`, CURIE resolution in
+term definitions and the specification's Revert Term Map behaviour are
+implemented.
+
+=== 6.4 Registry and offline context loading
+
+`Canon::Cborld::Registry.default` is a bundled snapshot of the
+published CBOR-LD Registry (`json-ld/cborld-registry` commit
+`c7ece75bae6ef40c23e19ce111b5c51f3cf38950`, 2026-07-30) with nine
+entries: 0 (`Uncompressed CBOR-LD`), 1 (`Compressed CBOR-LD`), 100
+(Verifiable Credential Barcodes Examples) and 10001-10003, 31000000,
+31000001 and 32000000 (provisional entries). The published registry's
+`mode` / `compressionTable` YAML shape is normalized into the
+specification's `typeTables` / `processingModel` shape (integer =>
+value tables inverted to value => integer); entry 0 normalizes to a
+processing model without semantic compression or codecs, every other
+`mode: default` entry uses the default processing model. A caller may
+pass `registry:` (a `Canon::Cborld::Registry` or `{ id => entry }`
+Hash) or an explicit `registry_entry:` (specification-shaped or
+published-shaped Hash, or a `Canon::Cborld::RegistryEntry`). The
+payload's registry entry ID selects the entry; an unknown ID raises
+`Canon::CborLdUnknownRegistryEntryError` (`ERR_UNKNOWN_REGISTRY_ENTRY`),
+and a mismatched explicit entry/ID raises `ERR_REGISTRY_ENTRY_MISMATCH`.
+
+Contexts are supplied offline, never fetched over the network: pass
+`contexts:` (context URL => context document with a top-level
+`@context` entry, as a Hash or JSON text) or an explicit `resolver:`
+callable. A missing context raises `Canon::CborLdInvalidContextError`
+with code `ERR_REMOTE_CONTEXT_REFUSED`; cyclic `@import` chains raise
+`ERR_CONTEXT_CYCLE`.
+
+=== 6.5 Vendored vectors, provenance and the pending W3C suite
+
+CBOR-LD 1.0 is still a W3C Working Draft and no W3C CBOR-LD test suite
+has been published as of 2027-01-02; the only normative vectors
+available are the specification's Encoded Examples and Results table
+plus the published registry entries. They are vendored as byte-exact
+vectors in `spec/fixtures/cborld/`:
+
+* `manifest.json` (`format: canon-cborld-vectors/1`) records the
+  upstream revisions, the vector schema and the pending W3C suite
+  (`pending_suites`), so a published W3C suite can be dropped into the
+  directory and listed under `suites[]` without changing the gate.
+* `spec-encoded-examples.json` vendors the specification's event-ticket
+  context and document (`contexts/ticket-v1.jsonld`,
+  `documents/ticket.json`, 435 bytes compact JSON) across all eight
+  combinations of semantic compression, codecs and registry
+  dictionaries from the Results table, with the diagnostic notation
+  verbatim for the four displayed stages (`no-strategies` 400 bytes,
+  `semantic` 337, `semantic-codecs` 231, `all-strategies` 136; derived
+  `codecs-only` 356, `dictionaries-only` 299,
+  `semantic-dictionaries` 236, `codecs-dictionaries` 255). Registry
+  entries for the vectors use synthetic IDs 7000-7007, documented as
+  unregistered. Each vector pins the encoded-document bytes
+  (`expected_suffix_hex`), the tagged payload bytes
+  (`expected_payload_hex`), the deterministic CBOR diagnostic notation
+  and a byte-exact re-encode of the decoded document.
+* `registry/` vendors the nine published `tables/*.yml` files verbatim
+  and a spec checks `Canon::Cborld::PublishedRegistry::ENTRIES` matches
+  them. `PROVENANCE.md` and `LICENSE.md` record the W3C Software and
+  Document License (specification) and W3C Document License (registry).
+
+The vendored vectors are gated by `CborldSuiteGate` in
+`spec/canon/cborld_spec.rb` (8 cases, recorded in the conformance
+matrix) and cross-checked against the specification's cited reference
+implementation (`digitalbazaar/cborld`, BSD-3-Clause) for its published
+codec and scoped-context byte vectors.
+
+=== 6.6 Errors and hazard limits
+
+All CBOR-LD failures derive from `Canon::CborLdError` (a subclass of
+`Canon::Error`) and expose a `code` attribute carrying the
+specification error code where one exists:
+
+* `Canon::CborLdTagError` — missing/wrong CBOR tag
+  (`ERR_NON_CBOR_LD_TAG`).
+* `Canon::CborLdMalformedPayloadError` — malformed CBOR or payload
+  structure, unrepresentable decoded values
+  (`ERR_INVALID_PAYLOAD_STRUCTURE`).
+* `Canon::CborLdInvalidDocumentError` — malformed JSON-LD input at
+  encode (`ERR_INVALID_DOCUMENT`, `ERR_UNSUPPORTED_JSON_TYPE`).
+* `Canon::CborLdRegistryError`, `Canon::CborLdUnknownRegistryEntryError`
+  — invalid or unknown registry entries (`ERR_INVALID_REGISTRY_ENTRY`,
+  `ERR_UNKNOWN_REGISTRY_ENTRY`, `ERR_REGISTRY_ENTRY_MISMATCH`,
+  `ERR_MISSING_TYPE_TABLE`).
+* `Canon::CborLdUnsupportedCodecError` — unknown codec identifier
+  (`ERR_UNSUPPORTED_CODEC`).
+* `Canon::CborLdInvalidContextError` — context failures
+  (`ERR_UNDEFINED_COMPRESSED_CONTEXT`, `ERR_INVALID_ENCODED_CONTEXT`,
+  `ERR_REMOTE_CONTEXT_REFUSED`, `ERR_CONTEXT_CYCLE`,
+  `ERR_INVALID_CONTEXT`).
+* `Canon::CborLdUnknownTermError` — unknown term identifiers
+  (`ERR_UNKNOWN_CBORLD_TERM_ID`).
+* `Canon::CborLdUnknownValueError` — unknown compressed values,
+  unsupported JSON types, invalid UUID/multibase bodies
+  (`ERR_UNKNOWN_COMPRESSED_VALUE`, `ERR_UNSUPPORTED_JSON_TYPE`,
+  `ERR_INVALID_UUID`, `ERR_INVALID_MULTIBASE`,
+  `ERR_COMPRESSION_VALUE_TOO_LARGE`).
+* `Canon::CborLdTermDefinitionError` — invalid term definitions and
+  protected redefinition (`ERR_INVALID_TERM_DEFINITION`,
+  `ERR_PROTECTED_TERM_REDEFINITION`).
+
+Hazard limits: payloads are bounded by `Canon::Cborld::MAX_DEPTH`
+(128) and `Canon::Cborld::MAX_NODES` (1,000,000), raising
+`Canon::SizeLimitExceededError` with limit_type `:cbor_depth` /
+`:cbor_nodes`; conversion enforces `:cborld_depth`; remote-context
+chaining is bounded by `Canon::Cborld::MAX_CONTEXT_DEPTH` (16, limit
+type `:cborld_context_depth`). No network access is ever performed.
+
+Rust: the `canon_rs::jsonld::cbor_ld` hook remains the Rust core
+tracking surface; the Rust CBOR-LD codec is tracked in
+moxml/canon-rs#67.
 
 == 7. Conformance and out of scope
 
@@ -199,8 +408,9 @@ Out of scope: the JSON-LD 1.0 processing mode (`processingMode:
 json-ld-1.0`; relative `@vocab` and other 1.0 rules are not
 selected), framing (`frameExpansion`), generalised RDF (blank node
 predicates are dropped, the 1.1 default), network document loading,
-compaction and flattening APIs, and any CBOR-LD encoding before the
-W3C specification is published.
+compaction and flattening APIs, legacy pre-1.0 CBOR-LD tags, and
+whole-document pre-compression (the current CBOR-LD draft does not use
+DAG-CBOR link tags; its CBOR rules are RFC 8949 deterministic CBOR).
 
 Idempotence: the canonical N-Quads form is invariant under blank node
 relabeling, JSON property reordering and compaction of the same

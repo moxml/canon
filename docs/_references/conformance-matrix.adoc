@@ -40,6 +40,7 @@ separately.
 | yaml-test-suite | yaml: yeptris | 277 | 215 | validator_rejected: 38; non_idempotent: 10; inequivalent: 14 | 78/78 | validator_rejected is informational (engine-dependent coverage); error-tagged cases exercised separately
 | JCS conformance vectors (RFC 8785 / OSTERA TS 1000) | json: Canon::Json::JCS | 80 | 80 | — | 12/12 | RFC 8785 and OSTERA TS 1000 v1.0 vectors: 25 canonicalize, 30 canonicalize_number, 6 refuse_bytes, 15 refuse_json, 4 refuse_number
 | CBOR deterministic encoding (RFC 8949) | cbor: Canon::Cbor | 83 | 83 | — | 35/35 (36 pending) | RFC 8949 Appendix A: 64 deterministic fixed points, 7 non-preferred float normalizations, 11 indefinite-length normalizations, 1 map-key ordering example
+| CBOR-LD 1.0 specification encoded examples | cborld: Canon::Cborld | 8 | 8 | — | 48/48 | 8 strategy combinations of the spec ticket example (sizes 400/337/356/299/231/236/255/136 bytes); deterministic CBOR, byte-exact round-trip, W3C test suite not yet published
 | W3C RDFC-1.0 test suite (rdf-canon) | rdf: Canon::Rdfc | 84 | 84 | — | 34/34 (7 pending) | test075 skipped (SHA384 in the suite manifest; RDFC-1.0 specifies SHA-256); 63 SHA-256 eval vectors, 1 poison-graph negative and 20 issued-identifier maps
 | toml-test corpus | toml: Canon::Toml | 39 | 39 | — | 33/33 | 26 valid vectors (fixed point, equivalent to the source and accepted by a strict TOML 1.0 parser) and 13 invalid vectors (refused)
 | W3C JSON-LD 1.1 toRdf suite subset | jsonld: Canon::Jsonld | 78 | 78 | — | 29/29 | 64 positive and 14 negative evaluation tests; expected outputs compared as RDFC-1.0 canonical N-Quads
@@ -79,7 +80,9 @@ finding beyond the ledger and on any stale entry.
   (`spec/fixtures/rdfc10/`), the toml-test corpus
   (`spec/fixtures/toml/toml-test/`), the W3C JSON-LD 1.1 toRdf
   suite subset (`spec/fixtures/jsonld/`) and the JSON-LD 1.2 draft
-  toRdf delta subset (`spec/fixtures/jsonld/draft12/`), the shared agent-payload
+  toRdf delta subset (`spec/fixtures/jsonld/draft12/`), the CBOR-LD 1.0
+  specification encoded-example vectors and published registry snapshot
+  (`spec/fixtures/cborld/`), the shared agent-payload
   vectors (`spec/fixtures/agent_payload/`), and the RFC 8949
   Appendix A CBOR vectors and canon-rs multi-document identity
   vectors carried in the gate specs. Licence files are vendored
@@ -87,7 +90,8 @@ finding beyond the ledger and on any stale entry.
 * Gates: `spec/canon/corpora/*_spec.rb`, `spec/canon/json/jcs_spec.rb`,
   `spec/canon/json/jcs_vectors_spec.rb`,
   `spec/canon/xml/c14n_w3c_examples_spec.rb`, `spec/canon/cbor_spec.rb`,
-  `spec/canon/rdfc_spec.rb`, `spec/canon/toml_spec.rb`,
+  `spec/canon/cborld_spec.rb`, `spec/canon/rdfc_spec.rb`,
+  `spec/canon/toml_spec.rb`,
   `spec/canon/jsonld_spec.rb`, `spec/canon/agent_payload_spec.rb`,
   `spec/canon/multidoc_spec.rb` — each records its row through
   `spec/support/conformance_registry.rb`.

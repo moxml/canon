@@ -80,14 +80,13 @@ module Canon
   # `max_nodes:`, `max_quads:` and `max_context_depth:` keyword
   # arguments.
   #
-  # == CBOR-LD 1.0 readiness
+  # == CBOR-LD 1.0
   #
-  # The W3C JSON-LD Working Group's CBOR-LD 1.0 specification is
-  # expected in Q1 2027. canon does not invent encoding rules ahead of
-  # the specification: {SPEC_STATUS} records the tracking status,
-  # {cbor_ld_available?} is `false`, and {cbor_ld_decode} /
-  # {cbor_ld_encode} refuse with a clear error until a standards-based
-  # codec fills the hook. A decoded JSON-LD document enters
+  # The W3C CBOR-LD 1.0 Working Draft codec ships as {Canon::Cborld}
+  # (moxml/canon#528). {cbor_ld_available?} is `true`; {cbor_ld_decode}
+  # and {cbor_ld_encode} delegate to {Canon::Cborld.decode_json} and
+  # {Canon::Cborld.encode}. Registry entries and contexts are supplied
+  # offline (no network access). A decoded JSON-LD document enters
   # {canonical_rdf} unchanged.
   #
   # == Out of scope
@@ -114,10 +113,9 @@ module Canon
     # overflow guard).
     MAX_CONTEXT_DEPTH = 16
 
-    # Human-readable CBOR-LD specification status.
-    SPEC_STATUS =
-      "W3C CBOR-LD 1.0 is expected Q1 2027; canon implements no CBOR-LD " \
-      "encoding until the specification is published"
+    # Human-readable CBOR-LD specification status (the shipped
+    # {Canon::Cborld::SPEC_STATUS}).
+    SPEC_STATUS = Canon::Cborld::SPEC_STATUS
 
     autoload :Context, "canon/jsonld/context"
     autoload :Expander, "canon/jsonld/expand"
@@ -328,34 +326,44 @@ module Canon
         canonical_rdf(first, **options) == canonical_rdf(second, **options)
       end
 
-      # False: no CBOR-LD codec is available until the W3C CBOR-LD 1.0
-      # specification is published (see {SPEC_STATUS}).
+      # True: the CBOR-LD 1.0 codec is available as {Canon::Cborld}.
       #
-      # @return [Boolean] always false
+      # @return [Boolean] always true
       def cbor_ld_available?
-        false
+        true
       end
 
-      # Decodes a CBOR-LD payload to a JSON-LD document. Refuses until
-      # the specification is published: canon defines no CBOR-LD
-      # encoding ahead of the standard.
+      # Decodes a CBOR-LD payload to a JSON-LD document as JSON text.
+      #
+      # Delegates to {Canon::Cborld.decode_json}: registry entries come
+      # from the bundled published-registry snapshot (or the `registry:`
+      # / `registry_entry:` options), contexts from `contexts:` /
+      # `resolver:`; no network access is performed.
       #
       # @param bytes [String] a CBOR-LD payload
+      # @param options [Hash] the keyword options of
+      #   {Canon::Cborld.decode_json}
       # @return [String] JSON-LD text
-      # @raise [Canon::JsonLdError] always, until CBOR-LD 1.0 ships
-      def cbor_ld_decode(_bytes)
-        raise Canon::JsonLdError, SPEC_STATUS
+      # @raise [Canon::CborLdError] malformed payload, unknown registry
+      #   entry, unsupported codec or context failure
+      def cbor_ld_decode(bytes, **options)
+        Canon::Cborld.decode_json(bytes, **options)
       end
 
-      # Encodes a JSON-LD document to CBOR-LD bytes. Refuses until the
-      # specification is published: canon defines no CBOR-LD encoding
-      # ahead of the standard.
+      # Encodes a JSON-LD document to CBOR-LD bytes.
       #
-      # @param jsonld [String] a JSON-LD document
+      # Delegates to {Canon::Cborld.encode}. The default registry entry
+      # is the published "Compressed CBOR-LD" entry (ID 1, default
+      # processing model).
+      #
+      # @param jsonld [String, Hash, Array] a JSON-LD document
+      # @param options [Hash] the keyword options of
+      #   {Canon::Cborld.encode}
       # @return [String] CBOR-LD bytes
-      # @raise [Canon::JsonLdError] always, until CBOR-LD 1.0 ships
-      def cbor_ld_encode(_jsonld)
-        raise Canon::JsonLdError, SPEC_STATUS
+      # @raise [Canon::CborLdError] malformed document, unknown registry
+      #   entry, unsupported codec or context failure
+      def cbor_ld_encode(jsonld, **options)
+        Canon::Cborld.encode(jsonld, **options)
       end
     end
   end
