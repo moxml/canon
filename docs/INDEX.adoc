@@ -145,6 +145,8 @@ Choose your interface:
 * link:_references/policies[Policies and profiles] - Application policy layer: identity, comparators, paths, classification, validation ingestion and schema versions
 * link:_references/rdf-policy[RDF semantics policy hooks] - Opt-in RDFS/OWL-RL closure adapters, explicit sameAs/class-hierarchy/domain-range policies and SHACL/ShEx validation ingestion for RDF diff
 * link:_references/native-fast-paths[Native fast paths] - Optional canon-rs Rust extension: enabling, automatic routing, capabilities and parity verification
+
+* link:_references/rdf-patch[RDF Patch and SPARQL Update] - Applicable change logs from canonical RDF dataset diffs
 * link:_references/cose-scitt-c2pa[COSE_Sign1, SCITT and C2PA] - Deterministic CBOR preimages, receipts and claim signatures for transparency and content provenance
 * link:features/configuration-profiles/[Configuration Profiles] - YAML presets with element-level whitespace control
 * link:understanding/architecture/#match-profiles[Match Profiles] - Pre-configured comparison strategies

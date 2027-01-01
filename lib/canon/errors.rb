@@ -111,6 +111,10 @@ module Canon
         "N-Quads quad count (#{actual}) exceeds the RDFC-1.0 limit (#{limit})"
       when :rdfc_depth
         "Hash N-Degree Quads recursion depth (#{actual}) exceeds limit (#{limit})"
+      when :rdf_patch_operations
+        "RDF Patch operation count (#{actual}) exceeds limit (#{limit})"
+      when :rdf_patch_bytes
+        "RDF Patch output size (#{actual} bytes) exceeds limit (#{limit} bytes)"
       when :multidoc_documents
         "YAML multi-document stream document count (#{actual}) exceeds limit (#{limit})"
       when :jsonl_lines
@@ -231,6 +235,11 @@ module Canon
   # (the dataset poisoning defense) is exhausted, or an unsupported
   # hash algorithm is requested.
   class RdfcError < Error; end
+
+  # Error raised when an RDF Patch or SPARQL Update cannot be generated
+  # or applied (malformed patch line, refused blank-node operation, or
+  # invalid option).
+  class RdfPatchError < Error; end
 
   # Error raised when JSON-LD processing refuses a document: a malformed
   # expanded value object, an invalid keyword combination, an unsupported

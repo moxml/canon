@@ -8,7 +8,9 @@ module Canon
     class DiffCommand
       include Canon::Cli::Failure
 
-      OUTPUT_FORMATS = %w[text json unified sarif].freeze
+      OUTPUT_FORMATS = %w[
+        text json unified sarif rdf-patch sparql-update
+      ].freeze
 
       def initialize(options = {})
         @options = options
@@ -35,6 +37,10 @@ module Canon
         # Read raw content for potential by-line diff
         content1 = File.read(file1, encoding: "utf-8")
         content2 = File.read(file2, encoding: "utf-8")
+
+        if rdf_output_format?
+          return run_rdf_output(content1, content2, format1, format2)
+        end
 
         # Build comparison inputs and options. Schema-aware comparison
         # consumes the typed instance model: keep the original document
@@ -280,7 +286,39 @@ module Canon
         return if OUTPUT_FORMATS.include?(output_format)
 
         error!("Unknown output format '#{output_format}'. " \
-               "Use text, json, unified or sarif")
+               "Use text, json, unified, sarif, rdf-patch or " \
+               "sparql-update")
+      end
+
+      # Whether the requested output format emits an RDF change format
+      # over N-Quads datasets.
+      def rdf_output_format?
+        %w[rdf-patch sparql-update].include?(output_format)
+      end
+
+      # Emits RDF Patch or SPARQL Update for two N-Quads datasets and
+      # exits with the difference status (0 equivalent, 1 differences).
+      def run_rdf_output(content1, content2, format1, format2)
+        unless format1 == :nquads && format2 == :nquads
+          error!("RDF Patch and SPARQL Update output require N-Quads " \
+                 "inputs (.nq/.nquads files or --format nquads)")
+        end
+
+        text = if output_format == "rdf-patch"
+                 Canon::Rdfc::Patch.rdf_patch(content1, content2)
+               else
+                 Canon::Rdfc::Patch.sparql_update(content1, content2)
+               end
+        print text unless text.empty?
+        exit(rdf_exit_status(content1, content2))
+      end
+
+      def rdf_exit_status(content1, content2)
+        return Canon::Cli::ExitCodes::SUCCESS if
+          Canon::Rdfc.equivalent?(content1, content2)
+        return Canon::Cli::ExitCodes::SUCCESS unless exit_code_enabled?
+
+        Canon::Cli::ExitCodes::DIFFERENCES
       end
 
       # The process exit status for the comparison result: 0 equivalent,
@@ -358,9 +396,12 @@ module Canon
           :yaml
         when ".toml"
           :toml
+        when ".nq", ".nquads", ".nt"
+          :nquads
         else
           error!("Cannot detect format from extension '#{ext}'. " \
-                 "Please specify --format (xml, html, json, yaml, or toml)")
+                 "Please specify --format (xml, html, json, yaml, toml, or " \
+                 "nquads)")
         end
       end
 
