@@ -1,0 +1,226 @@
+= Schema-aware diff
+
+This document specifies canon's schema-aware diff engine (moxml/canon#545):
+the schema-driven match plan, typed value-space comparators, DiffNode
+annotations, manual overrides and the `canon diff --schema` CLI. Reviewed
+by `spec/canon/docs/schema_aware_diff_spec.rb`.
+
+== 1. Position in the layers
+
+Schema-aware diff is the L3 consumer of the L2 typed instance model
+(link:schema-ir[Schema IR and typed instance model]):
+
+* L0 — wire canonical form (C14N, JCS, CBOR, RDFC-1.0, canonical YAML/TOML):
+  never rewritten by schema-aware comparison;
+* L1 — format-native parsed model (XML tree, JSON/YAML/TOML data model);
+* L2 — schema-typed instance graph (`Canon::Schema::TypedDocument` for
+  JSON/YAML/TOML, `Canon::Schema::XMLTypedDocument`/`TypedXML` for XSD, DTD
+  and RELAX NG);
+* L3 — schema-aware diff (`Canon::Schema::AwareDiff`) driving both the DOM
+  and semantic comparison entry points.
+
+The invariant is unchanged: schema-aware comparison never changes canonical
+wire bytes or digests. Schema-less comparison is untouched — without a
+schema the existing DOM and semantic pipelines run exactly as before.
+
+== 2. Entry points
+
+Ruby API:
+
+[source,ruby]
+----
+result = Canon::Schema::AwareDiff.diff(old_doc, new_doc, schema: schema)
+result.equivalent?
+result.differences.each do |diff|
+  diff.schema_annotations # => { schema_path:, schema_type:, ... }
+end
+
+# Through the Comparison facade (DOM or semantic algorithm)
+Canon::Comparison.equivalent?(old_doc, new_doc, schema: schema,
+                              diff_algorithm: :semantic, verbose: true)
+----
+
+`Canon::Schema::AwareDiff` exposes `Canon::Schema::AwareDiff.diff`,
+`Canon::Schema::AwareDiff.compare`, `Canon::Schema::AwareDiff.load_schema`,
+`build_diff` and `Canon::Schema::AwareDiff::Result` (`equivalent?`,
+`normative_differences`, `informative_differences`, `schema_annotated?`,
+`to_h`). `Canon::Schema::AwareDiff::JSONDiff` handles typed JSON/YAML/TOML
+instances; `Canon::Schema::AwareDiff::XMLDiff` handles typed XML instances
+built by `Canon::Schema::TypedXML` into `Canon::Schema::XMLTypedDocument`
+while the JSON/YAML/TOML formats use `Canon::Schema::TypedDocument`.
+Both DOM (`diff_algorithm: :dom`) and semantic (`diff_algorithm: :semantic`)
+pipelines consume the typed instance model. The semantic lane reports
+keyed/ordered collection reordering as `:moved` differences; the DOM lane
+reports `:element_order` (or `:order`) differences.
+
+Schema sources accepted by `load_schema`: a `Canon::Schema::IR`, an inline
+`Canon::Schema::Node`, a JSON Schema 2020-12 Hash or JSON text, an XML
+schema text (XSD 1.0/1.1, DTD or RELAX NG) or a filesystem path. The dialect
+is auto-detected from the source; `dialect:`/`--schema-dialect` overrides it
+(`xsd`, `dtd`, `relax_ng`, `json_schema`). Remote schema references remain
+refused.
+
+== 3. Schema-driven match plan
+
+* Ordering — `xs:sequence`/RELAX NG `group` is ordered; `xs:all`/RELAX NG
+  `interleave` is unordered; JSON objects, YAML mappings and TOML tables are
+  unordered maps; arrays are ordered. `uniqueItems` arrays match by canonical
+  item value; keyed arrays match by identity.
+* Identity — XSD `xs:key`/`xs:unique`/`xs:keyref` selectors and fields
+  (`@attr`, nested element paths), `xs:ID`/`xml:id` attributes, JSON Schema
+  `x-key`/`x-primary-key`/`x-identity`/`x-identities`/`x-unique` hints, and
+  the manual `match_by` override (`@id`/`id`/`xml:id` for XML; field paths
+  for JSON/YAML/TOML). Keyed collection items align by key across reorder,
+  insertion and deletion; unkeyed items keep positional alignment.
+* Alternatives — `xs:choice` branches pair by choice group and report
+  `:choice_mismatch`; substitution groups align member and head elements in
+  the same content-model slot and report `:substitution`;
+  `xsi:type` changes resolve the declared type on each side and report
+  `:type_change`.
+* Defaults, fixed and nillable — schema defaults materialize for absent
+  object properties (so absent+default equals explicit default) and XML
+  default/fixed attributes; fixed/const mismatches are validation
+  differences; `xsi:nil` is accepted only for nillable declarations, nil and
+  empty are distinct (`:nil_mismatch`), and absent optional elements/properties
+  are distinct from explicitly empty values.
+
+== 4. Typed value-space comparators
+
+`Canon::Schema::ValueComparator` compares scalar values under the declared
+`ValueSpace`/`Datatype`/facets:
+
+* integer/decimal/float/double — exact `Rational` arithmetic (`1.0` equals
+  `1.00`), `INF`/`-INF`, and `NaN` is never equivalent (including to `NaN`);
+* date/time/dateTime — timezone-aware instants compare by UTC instant
+  (`2000-01-01T00:00:00Z` equals `1999-12-31T19:00:00-05:00`), local values
+  compare by wall clock, mixed timezone awareness is a difference; timezone
+  requirements (`:required`/`:optional`/`:prohibited`) are enforced;
+* duration (`xs:duration`, `day_time`, `year_month`, `month_day`,
+  `year_month_day`) — normalized months/seconds pairs;
+* boolean (`true`/`false`/`1`/`0` lexical forms), QName (namespace-aware via
+  in-scope prefixes), anyURI (scheme/host/percent normalization),
+  base64Binary/hexBinary, XML Schema list/union, token/normalizedString
+  whitespace;
+* TOML `Canon::Toml::Datetime` / `Date` / `Time` and YAML native temporal
+  tags map to the same canonical temporal values;
+* schema-invalid lexical values fall back to lexical comparison and are
+  flagged both by the scalar result (`lexical_fallback`) and by
+  `:schema_validation` differences; validation runs before comparison and
+  schema-invalid inputs never pass silently.
+
+Manual overrides remain available and apply to typed values:
+
+* `numeric_tolerance` — absolute number or `{absolute:, relative:}`, applied
+  with exact Rational arithmetic (`|a-b| <= atol + rtol*max(|a|,|b|)`);
+* `unicode_normalization` — `:none`, `:nfc`, `:nfd`, `:nfkc`, `:nfkd` applied
+  to typed string values; `semantic_types` remains available as a
+  comparison flag;
+* `match_by` — manual identity override where the schema does not declare
+  identity (or to override the declared identity).
+
+== 5. DiffNode annotations
+
+Every schema-aware difference is a `Canon::Diff::DiffNode` carrying optional
+annotations (nil in schema-less mode, omitted from `to_h` when absent):
+
+* `schema_path` — Schema IR path of the governing declaration;
+* `schema_type` — declared datatype/type name (e.g. `xs:decimal`,
+  `xs:integer`, complex type QName);
+* `schema_required` — required/optional boolean (`schema_required?`,
+  `schema_optional?`);
+* `identity_key` — matched schema key display (`@id=a`, `no=1`);
+* `schema_change_kind` — schema-level classification (`:typed_value`,
+  `:missing_required`, `:missing_property`, `:unexpected_property`,
+  `:missing_element`, `:unexpected_element`, `:key_missing`, `:key_added`,
+  `:order`, `:moved`, `:choice_mismatch`, `:substitution`, `:type_change`,
+  `:nil_mismatch`, `:fixed_violation`, `:facet_violation`,
+  `:identity_violation`, `:duplicate_identity`, `:schema_invalid_value`,
+  `:schema_invalid`). Validation failures from the typed builders are
+  emitted as normative `:schema_validation` differences.
+
+`schema_annotated?` and `schema_annotations` expose the annotation set;
+JSON and SARIF reports include a `schema` object on annotated differences,
+and by-object text output renders a `schema:` annotation line.
+
+== 6. CLI
+
+[source,bash]
+----
+canon diff OLD NEW --schema schema.xsd
+canon diff OLD NEW --schema schema.json --schema-dialect json_schema
+canon diff OLD NEW --schema schema.xsd --numeric-tolerance 0.01 \
+  --unicode-normalization nfc --diff-algorithm semantic
+----
+
+`--schema FILE` activates schema-aware comparison for XML, JSON, YAML and
+TOML files; `--schema-dialect auto|xsd|dtd|relax_ng|json_schema` overrides
+dialect detection. `--numeric-tolerance` (number or
+`absolute=...,relative=...`) and `--unicode-normalization
+none|nfc|nfd|nfkc|nfkd` pass the typed-value overrides. Exit status follows
+the standard diff contract (`0` equivalent, `1` differences, `2` error).
+Schema-aware CLI mode keeps the original document text and format for the
+typed instance builder instead of converting JSON/YAML/TOML to JSON text.
+
+== 7. Format examples
+
+XML with an XSD schema (`xs:all` is unordered; `xs:key` matches `line`
+children by `@id`):
+
+[source,ruby]
+----
+xsd = File.read("all_order.xsd")
+Canon::Comparison.equivalent?(old_xml, new_xml, schema: xsd) # typed, unordered
+invoice = Canon::Schema::AwareDiff.diff(old_invoice, new_invoice,
+                                        schema: invoice_xsd)
+invoice.differences.first.identity_key # => "@id=a"
+----
+
+JSON under JSON Schema 2020-12 (`x-key` keys the `lines` array; absent
+`status` materializes the default):
+
+[source,ruby]
+----
+result = Canon::Schema::AwareDiff.diff(json_a, json_b,
+                                       schema: File.read("order.schema.json"),
+                                       format: :json)
+result.differences.map(&:schema_change_kind) # => [:typed_value, :order]
+----
+
+YAML with the same JSON Schema binding (mappings unordered, sequences
+ordered, native tags/scalars typed):
+
+[source,ruby]
+----
+result = Canon::Schema::AwareDiff.diff(yaml_a, yaml_b,
+                                       schema: json_schema, format: :yaml)
+result.differences.first.identity_key # => "no=1"
+----
+
+TOML with native temporal types (offset date-time compares by instant;
+local versus offset is a difference):
+
+[source,ruby]
+----
+result = Canon::Schema::AwareDiff.diff({ "when" => utc_datetime },
+                                       { "when" => plus_one_hour_datetime },
+                                       schema: json_schema, format: :toml)
+result.equivalent? # => true
+----
+
+== 8. Fixtures and acceptance
+
+Fixtures live in `spec/fixtures/schema_aware/` (`order.schema.json`,
+`all_order.xsd`, `sequence_order.xsd`, `invoice.xsd`, JSON/YAML/TOML/XML
+pairs and invalid documents). The fixture suite verifies:
+
+* typed equality (`1.0`/`1.00`, timezone instants, tolerance/normalization
+  overrides);
+* unordered `xs:all` versus ordered `xs:sequence` (DOM order and semantic
+  moved differences);
+* keyed matching via JSON Schema `x-key` hints and XSD `xs:key`;
+* schema annotations on every schema-aware DiffNode;
+* defaults/fixed/nillable and absent-versus-empty distinctions;
+* schema-invalid cross-checks and lexical fallback;
+* both DOM and semantic algorithms; schema-less output unchanged.
+
+Related: #543, #544, #546, #547, #548, #550, umbrella #516.

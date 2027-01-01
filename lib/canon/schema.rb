@@ -36,6 +36,7 @@ module Canon
     # so an explicit nil declaration is distinct from an absent one.
     UNDEFINED = Object.new.freeze
 
+    autoload :AwareDiff, "canon/schema/aware_diff"
     autoload :Cardinality, "canon/schema/types"
     autoload :Compatibility, "canon/schema/compatibility"
     autoload :ContentModel, "canon/schema/types"
@@ -45,10 +46,15 @@ module Canon
     autoload :JSONSchema, "canon/schema/json_schema"
     autoload :Node, "canon/schema/node"
     autoload :TypedDocument, "canon/schema/typed"
+    autoload :TypedXML, "canon/schema/typed_xml"
     autoload :TypedNode, "canon/schema/typed"
     autoload :TypedViolation, "canon/schema/typed"
+    autoload :ValueComparator, "canon/schema/value_comparator"
     autoload :ValueSpace, "canon/schema/types"
     autoload :XMLSchema, "canon/schema/xml"
+    autoload :XMLTypedAttribute, "canon/schema/typed_xml"
+    autoload :XMLTypedDocument, "canon/schema/typed_xml"
+    autoload :XMLTypedNode, "canon/schema/typed_xml"
 
     # Base error class for schema processing.
     class Error < Canon::Error; end

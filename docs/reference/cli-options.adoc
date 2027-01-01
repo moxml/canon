@@ -139,9 +139,26 @@ matching as `canon digest --tree`)
 
 |`--match-by VALUE`
 |Identity key for keyed matching: XML/HTML element attribute (`@id`, `id`,
-`xml:id`, `@name`, `@key`) or JSON/YAML array object field path (`id`,
+`xml:id`, `@name`, `@key`) or JSON/YAML/TOML array object field path (`id`,
 `name`, `metadata.name`); a mid-list insertion yields one insert/missing
 diff and reorders yield move diffs
+
+|`--schema FILE`
+|Schema file for schema-aware comparison (XSD 1.0/1.1, DTD, RELAX NG or
+JSON Schema 2020-12); typed values, schema-driven ordering/identity and
+DiffNode schema annotations are applied for XML, JSON, YAML and TOML
+
+|`--schema-dialect DIALECT`
+|Schema dialect override for `--schema`: `auto` (default), `xsd`, `dtd`,
+`relax_ng` or `json_schema`
+
+|`--numeric-tolerance VALUE`
+|Numeric tolerance override for schema-aware typed values: a number or
+`absolute=...,relative=...`
+
+|`--unicode-normalization FORM`
+|Unicode normalization override for schema-aware typed string values:
+`none`, `nfc`, `nfd`, `nfkc` or `nfkd`
 |===
 
 Output format details:

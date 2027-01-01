@@ -248,6 +248,12 @@ module Canon
         $ canon diff old.json new.json --match-by id
         $ canon diff old.yaml new.yaml --match-by metadata.name
 
+        # Schema-aware comparison (typed equality, ordering, identity,
+        # annotations) against a JSON Schema or XML schema
+        $ canon diff old.json new.json --schema schema.json
+        $ canon diff old.xml new.xml --schema schema.xsd
+        $ canon diff old.toml new.toml --schema schema.json --format toml
+
         # Preprocess with normalization, then compare
         $ canon diff file1.xml file2.xml --preprocessing normalize
 
@@ -293,15 +299,15 @@ module Canon
     method_option :format,
                   aliases: "-f",
                   type: :string,
-                  enum: %w[xml html json yaml],
+                  enum: %w[xml html json yaml toml],
                   desc: "Format type for both files"
     method_option :format1,
                   type: :string,
-                  enum: %w[xml html json yaml],
+                  enum: %w[xml html json yaml toml],
                   desc: "Format type for first file"
     method_option :format2,
                   type: :string,
-                  enum: %w[xml html json yaml],
+                  enum: %w[xml html json yaml toml],
                   desc: "Format type for second file"
     method_option :profile,
                   type: :string,
@@ -367,8 +373,26 @@ module Canon
     method_option :match_by,
                   type: :string,
                   desc: "Identity key for keyed matching: XML/HTML attribute " \
-                        "(e.g. @id, id, xml:id) or JSON/YAML field path " \
+                        "(e.g. @id, id, xml:id) or JSON/YAML/TOML field path " \
                         "(e.g. id, metadata.name)"
+    method_option :schema,
+                  type: :string,
+                  desc: "Schema file for schema-aware comparison (XSD, DTD, " \
+                        "RELAX NG or JSON Schema 2020-12)"
+    method_option :schema_dialect,
+                  type: :string,
+                  enum: %w[auto xsd dtd relax_ng json_schema],
+                  default: "auto",
+                  desc: "Schema dialect override for --schema (default: auto-detect)"
+    method_option :numeric_tolerance,
+                  type: :string,
+                  desc: "Numeric tolerance override for schema-aware typed " \
+                        "values (e.g. 0.01 or absolute=0.01,relative=0.001)"
+    method_option :unicode_normalization,
+                  type: :string,
+                  enum: %w[none nfc nfd nfkc nfkd],
+                  desc: "Unicode normalization override for schema-aware " \
+                        "typed string values"
     method_option :preprocessing,
                   type: :string,
                   enum: %w[none c14n normalize format],

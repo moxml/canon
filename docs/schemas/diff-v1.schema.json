@@ -4,33 +4,74 @@
   "title": "Canon diff report v1",
   "description": "Machine-readable report emitted by `canon diff --output-format json` (single-file and --recursive modes). Schema version 1 (moxml/canon#453).",
   "type": "object",
-  "required": ["schema", "schema_version", "tool", "mode", "equivalent"],
+  "required": [
+    "schema",
+    "schema_version",
+    "tool",
+    "mode",
+    "equivalent"
+  ],
   "additionalProperties": false,
   "properties": {
     "schema": {
       "const": "https://www.moxml.org/canon/schemas/diff-v1.schema.json"
     },
-    "schema_version": { "const": 1 },
-    "tool": { "$ref": "#/$defs/tool" },
-    "mode": { "enum": ["single", "recursive"] },
-    "equivalent": { "type": "boolean" },
-    "left": { "type": "object" },
-    "right": { "type": "object" },
-    "algorithm": { "type": "string" },
-    "summary": { "type": ["string", "object"] },
-    "difference_count": { "type": "integer", "minimum": 0 },
+    "schema_version": {
+      "const": 1
+    },
+    "tool": {
+      "$ref": "#/$defs/tool"
+    },
+    "mode": {
+      "enum": [
+        "single",
+        "recursive"
+      ]
+    },
+    "equivalent": {
+      "type": "boolean"
+    },
+    "left": {
+      "type": "object"
+    },
+    "right": {
+      "type": "object"
+    },
+    "algorithm": {
+      "type": "string"
+    },
+    "summary": {
+      "type": [
+        "string",
+        "object"
+      ]
+    },
+    "difference_count": {
+      "type": "integer",
+      "minimum": 0
+    },
     "differences": {
       "type": "array",
-      "items": { "$ref": "#/$defs/difference" }
+      "items": {
+        "$ref": "#/$defs/difference"
+      }
     },
     "files": {
       "type": "array",
-      "items": { "$ref": "#/$defs/file" }
+      "items": {
+        "$ref": "#/$defs/file"
+      }
     }
   },
   "allOf": [
     {
-      "if": { "properties": { "mode": { "const": "single" } } },
+      "if": {
+        "properties": {
+          "mode": {
+            "const": "single"
+          }
+        }
+      },
       "then": {
         "required": [
           "left",
@@ -41,23 +82,48 @@
           "differences"
         ],
         "properties": {
-          "left": { "$ref": "#/$defs/single_side" },
-          "right": { "$ref": "#/$defs/single_side" },
-          "summary": { "type": "string" }
+          "left": {
+            "$ref": "#/$defs/single_side"
+          },
+          "right": {
+            "$ref": "#/$defs/single_side"
+          },
+          "summary": {
+            "type": "string"
+          }
         }
       }
     },
     {
-      "if": { "properties": { "mode": { "const": "recursive" } } },
-      "then": {
-        "required": ["left", "right", "summary", "files"],
+      "if": {
         "properties": {
-          "left": { "$ref": "#/$defs/tree_side" },
-          "right": { "$ref": "#/$defs/tree_side" },
-          "summary": { "$ref": "#/$defs/tree_summary" },
+          "mode": {
+            "const": "recursive"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "left",
+          "right",
+          "summary",
+          "files"
+        ],
+        "properties": {
+          "left": {
+            "$ref": "#/$defs/tree_side"
+          },
+          "right": {
+            "$ref": "#/$defs/tree_side"
+          },
+          "summary": {
+            "$ref": "#/$defs/tree_summary"
+          },
           "files": {
             "type": "array",
-            "items": { "$ref": "#/$defs/file" }
+            "items": {
+              "$ref": "#/$defs/file"
+            }
           }
         }
       }
@@ -66,31 +132,59 @@
   "$defs": {
     "tool": {
       "type": "object",
-      "required": ["name", "version"],
+      "required": [
+        "name",
+        "version"
+      ],
       "additionalProperties": false,
       "properties": {
-        "name": { "const": "canon" },
-        "version": { "type": "string" }
+        "name": {
+          "const": "canon"
+        },
+        "version": {
+          "type": "string"
+        }
       }
     },
     "single_side": {
       "type": "object",
-      "required": ["path", "format"],
+      "required": [
+        "path",
+        "format"
+      ],
       "additionalProperties": false,
       "properties": {
-        "path": { "type": "string" },
-        "format": { "type": "string" }
+        "path": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        }
       }
     },
     "tree_side": {
       "type": "object",
-      "required": ["path", "tree_digest", "digest_algorithm", "file_count"],
+      "required": [
+        "path",
+        "tree_digest",
+        "digest_algorithm",
+        "file_count"
+      ],
       "additionalProperties": false,
       "properties": {
-        "path": { "type": "string" },
-        "tree_digest": { "type": "string" },
-        "digest_algorithm": { "type": "string" },
-        "file_count": { "type": "integer", "minimum": 0 }
+        "path": {
+          "type": "string"
+        },
+        "tree_digest": {
+          "type": "string"
+        },
+        "digest_algorithm": {
+          "type": "string"
+        },
+        "file_count": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
     "tree_summary": {
@@ -104,11 +198,26 @@
       ],
       "additionalProperties": false,
       "properties": {
-        "compared": { "type": "integer", "minimum": 0 },
-        "equivalent": { "type": "integer", "minimum": 0 },
-        "different": { "type": "integer", "minimum": 0 },
-        "only_in_left": { "type": "integer", "minimum": 0 },
-        "only_in_right": { "type": "integer", "minimum": 0 }
+        "compared": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "equivalent": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "different": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "only_in_left": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "only_in_right": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
     "difference": {
@@ -123,14 +232,54 @@
       ],
       "additionalProperties": false,
       "properties": {
-        "dimension": { "type": "string" },
-        "severity": {
-          "enum": ["normative", "informative", "formatting"]
+        "dimension": {
+          "type": "string"
         },
-        "path": { "type": ["string", "null"] },
-        "message": { "type": "string" },
+        "severity": {
+          "enum": [
+            "normative",
+            "informative",
+            "formatting"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
         "before": {},
-        "after": {}
+        "after": {},
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "schema_path": {
+              "type": "string"
+            },
+            "schema_type": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "schema_required": {
+              "type": "boolean"
+            },
+            "identity_key": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "schema_change_kind": {
+              "type": "string"
+            }
+          }
+        }
       }
     },
     "file": {
@@ -145,16 +294,34 @@
       ],
       "additionalProperties": false,
       "properties": {
-        "path": { "type": "string" },
-        "format": { "type": "string" },
-        "status": {
-          "enum": ["equivalent", "different", "only_in_left", "only_in_right"]
+        "path": {
+          "type": "string"
         },
-        "equivalent": { "type": "boolean" },
-        "summary": { "type": ["string", "null"] },
+        "format": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "equivalent",
+            "different",
+            "only_in_left",
+            "only_in_right"
+          ]
+        },
+        "equivalent": {
+          "type": "boolean"
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "differences": {
           "type": "array",
-          "items": { "$ref": "#/$defs/difference" }
+          "items": {
+            "$ref": "#/$defs/difference"
+          }
         }
       }
     }

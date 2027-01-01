@@ -24,6 +24,8 @@ module Canon
           Canon::JsonParsing.parse(content)
         when :yaml
           Canon::YamlParsing.safe_load(content)
+        when :toml
+          Canon::Toml.parse(content)
         else
           raise Canon::Error, "Unsupported format: #{format}"
         end
@@ -49,6 +51,11 @@ module Canon
           validate_yaml(content2)
           return [content1, content2, :yaml]
         end
+        if hint == :toml
+          Canon::Toml.parse(content1)
+          Canon::Toml.parse(content2)
+          return [content1, content2, :toml]
+        end
 
         [json_text(content1, format1), json_text(content2, format2), :json]
       end
@@ -60,6 +67,7 @@ module Canon
       # @param format2 [Symbol] second format
       # @return [Symbol, nil] :json or :yaml
       def comparison_hint(format1, format2)
+        return :toml if format1 == :toml && format2 == :toml
         return nil unless tree_format?(format1) || tree_format?(format2)
         return :yaml if format1 == :yaml && format2 == :yaml
 
@@ -90,6 +98,8 @@ module Canon
           ).format(content)
         when :yaml
           Canon.format(content, :yaml)
+        when :toml
+          Canon::Toml.canonical_form(content)
         else
           raise Canon::Error, "Unsupported format: #{format}"
         end

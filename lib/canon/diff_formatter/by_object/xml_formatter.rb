@@ -17,8 +17,13 @@ module Canon
           output = []
 
           # Show full path if available (path in cyan, no color on tree structure)
-          path_display = if diff.is_a?(Hash) && diff[:path] && !diff[:path].empty?
-                           colorize(diff[:path].to_s,
+          schema_path = if diff.is_a?(Canon::Diff::DiffNode) && diff.schema_annotated?
+                          diff.path
+                        elsif diff.is_a?(Hash)
+                          diff[:path]
+                        end
+          path_display = if schema_path && !schema_path.to_s.empty?
+                           colorize(schema_path.to_s,
                                     theme_color(:informative, :content) || :cyan, :bold)
                          else
                            colorize(key.to_s,
@@ -154,7 +159,25 @@ module Canon
               "[#{diff_node.dimension}: #{diff_node.reason}]",
               theme_color(:informative, :content) || :cyan,
             )}"
+            if diff_node.schema_annotated?
+              output << "#{prefix}   #{colorize(
+                schema_annotation_text(diff_node),
+                theme_color(:informative, :content) || :cyan,
+              )}"
+            end
           end
+        end
+
+        def schema_annotation_text(diff_node)
+          parts = []
+          parts << "schema_path=#{diff_node.schema_path}" unless diff_node.schema_path.nil?
+          parts << "type=#{diff_node.schema_type}" unless diff_node.schema_type.nil?
+          unless diff_node.schema_required.nil?
+            parts << (diff_node.schema_required ? "required" : "optional")
+          end
+          parts << "identity=#{diff_node.identity_key}" unless diff_node.identity_key.nil?
+          parts << "kind=#{diff_node.schema_change_kind}" unless diff_node.schema_change_kind.nil?
+          "schema: #{parts.join(' ')}"
         end
 
         # Render attribute value DiffNode with per-attribute before/after

@@ -237,6 +237,11 @@ module Canon
       #   - :verbose - Return detailed diff array (default: false)
       # @return [Boolean, Array] true if equivalent, or array of diffs if verbose
       def equivalent?(obj1, obj2, opts = {})
+        if opts[:schema]
+          return schema_aware_compare(obj1, obj2, opts,
+                                      algorithm: schema_algorithm(opts))
+        end
+
         # FAST PATH: identical inputs never differ under any profile —
         # byte-identical strings parse to identical structures, and one
         # object parsed twice yields the same tree. Verbose callers need
@@ -378,10 +383,76 @@ module Canon
         (custom_profiles.keys + MatchOptions::Xml::MATCH_PROFILES.keys).sort.uniq
       end
 
+      # Schema-aware comparison entry: both the DOM and semantic
+      # pipelines consume the typed instance model when a schema rides
+      # the options. Schema-less comparison is untouched.
+      def schema_aware_compare(obj1, obj2, opts, algorithm:)
+        schema_opts = {}
+        %i[numeric_tolerance unicode_normalization semantic_types
+           match_by].each do |key|
+          schema_opts[key] = opts[key] if opts.key?(key)
+        end
+        merge_schema_override_sources!(schema_opts, opts)
+        Canon::Schema::AwareDiff.compare(
+          obj1, obj2,
+          schema: opts[:schema],
+          format: opts[:format],
+          dialect: opts[:schema_dialect],
+          algorithm: algorithm,
+          verbose: opts[:verbose] || false,
+          **schema_opts
+        )
+      end
+
+      # Schema-aware comparison keeps the manual typed-value/identity
+      # overrides available through inline match hashes, profiles and
+      # global options; explicit top-level options win.
+      def merge_schema_override_sources!(schema_opts, opts)
+        sources = []
+        sources << opts[:match] if opts[:match].is_a?(Hash)
+        sources << opts[:profile] if opts[:profile].is_a?(Hash)
+        sources << opts[:global_options] if opts[:global_options].is_a?(Hash)
+        profile_names = [opts[:profile], opts[:match_profile],
+                         opts[:global_profile]].grep(Symbol)
+        profile_names.each do |name|
+          profile = begin
+            load_profile(name)
+          rescue Canon::Error
+            nil
+          end
+          sources << profile if profile.is_a?(Hash)
+        end
+        keys = %i[numeric_tolerance unicode_normalization semantic_types
+                  match_by]
+        sources.each do |source|
+          keys.each do |key|
+            next if schema_opts.key?(key)
+            next unless source.key?(key)
+            next if source[key].nil?
+
+            schema_opts[key] = source[key]
+          end
+        end
+      end
+
+      def schema_algorithm(opts)
+        return opts[:diff_algorithm] if opts[:diff_algorithm]
+        if opts.dig(:match, :semantic_diff) || opts.dig(:match, :semantic_tree)
+          return :semantic
+        end
+
+        :dom
+      end
+
       # --- Internal methods (public for testability) ---
 
       # Perform semantic tree diff comparison
       def semantic_diff(obj1, obj2, opts = {})
+        if opts[:schema]
+          return schema_aware_compare(obj1, obj2, opts,
+                                      algorithm: :semantic)
+        end
+
         resolved = opts.dup
         format_hint = resolved[:format]
 
@@ -758,6 +829,10 @@ module Canon
 
       # Perform DOM-based comparison (original behavior)
       def dom_diff(obj1, obj2, opts = {})
+        if opts[:schema]
+          return schema_aware_compare(obj1, obj2, opts, algorithm: :dom)
+        end
+
         resolved = opts.dup
         format_hint = resolved[:format]
 

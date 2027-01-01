@@ -137,6 +137,7 @@ Choose your interface:
 * link:_references/schema-ir[Schema IR and typed instance model] - Schema declarations, JSON Schema 2020-12 loader and schema-typed instance graph (L0-L4 layers)
 * link:_references/xml-schema-adapters[XML schema adapters] - XSD 1.0/1.1, DTD and RELAX NG extraction into the Schema IR
 * link:_references/schema-compatibility[Schema compatibility diff] - Structural schema-version comparison, conservative compatibility verdicts and `canon schema-diff`
+* link:_references/schema-aware-diff[Schema-aware diff] - Schema-driven ordering, identity, typed value spaces, DiffNode annotations and `canon diff --schema` (L3)
 * link:_references/cose-scitt-c2pa[COSE_Sign1, SCITT and C2PA] - Deterministic CBOR preimages, receipts and claim signatures for transparency and content provenance
 * link:features/configuration-profiles/[Configuration Profiles] - YAML presets with element-level whitespace control
 * link:understanding/architecture/#match-profiles[Match Profiles] - Pre-configured comparison strategies
