@@ -65,4 +65,30 @@ RSpec.describe "Field board document review" do
     expect(rendered).to include("canon trails (0.250x of the best competitor)")
     expect(rendered).to include("why text")
   end
+
+  it "documents competitor availability and omitted rows" do
+    expect(doc).to include("== Competitor availability (moxml/canon#542)")
+    %w[xmldiff Suture Graphtage quadratic canon-only].each do |token|
+      expect(doc).to include(token)
+    end
+    result = {
+      "generated_at" => "2026-12-28T00:00:00Z",
+      "machine" => { "cpu" => "test", "os" => "test" },
+      "ruby" => "4.0.0",
+      "engines" => {},
+      "tools" => {
+        "xmldiff" => "present",
+        "graphtage" => "not installed",
+        "suture" => "not installed",
+      },
+      "documents" => {},
+      "tables" => [],
+    }
+    rendered = CompetitorBench.render_adoc(result)
+    expect(rendered).to include("== Competitor availability (moxml/canon#542)")
+    expect(rendered).to include("xmldiff (Python): present")
+    expect(rendered)
+      .to include("Suture (Rust semantic merge): not installed")
+    expect(rendered).to include("Graphtage (Python tree diff): not installed")
+  end
 end
