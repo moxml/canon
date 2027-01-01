@@ -42,6 +42,15 @@ RSpec.describe "e-invoicing document review" do
       Canon::Profiles::Einvoice.en16931_edition
       Canon::Profiles::Einvoice.detect_en16931_version
       Canon::Profiles::Einvoice.detect_version
+      Canon::Profiles::Einvoice.detect_national_profile
+      Canon::Profiles::Einvoice.national_profile_for
+      Canon::Profiles::Einvoice.xrechnung?
+      Canon::Profiles::Einvoice.peppol_bis?
+      Canon::Profiles::Einvoice.ksef_fa3?
+      Canon::Profiles::Einvoice.xrechnung_identifier?
+      Canon::Profiles::Einvoice.xrechnung_extension_identifier?
+      Canon::Profiles::Einvoice.xrechnung_legacy_identifier?
+      Canon::Profiles::Einvoice.peppol_bis_identifier?
       Canon::Profiles::Einvoice.normalize_profile
       Canon::Profiles::Einvoice.syntax_for
     ].each do |token|
@@ -63,7 +72,7 @@ RSpec.describe "e-invoicing document review" do
     einvoice::PROFILES.each do |profile|
       expect(doc).to include("`:#{profile}`")
     end
-    %w[auto ubl ubl-invoice ubl-credit-note cii facturx].each do |selector|
+    %w[auto ubl ubl-invoice ubl-credit-note cii facturx ksef-fa3].each do |selector|
       expect(doc).to include(selector)
     end
     einvoice::PREFIXES.each_value do |prefix|
@@ -144,6 +153,95 @@ RSpec.describe "e-invoicing document review" do
     ).differences.map(&:field)).to eq([:customization_id])
     expect(einvoice.metadata(fixture("ubl-invoice-2026.xml")))
       .to include(en16931_version: "2026")
+  end
+
+  it "cites national profile detection tokens" do
+    %w[
+      NATIONAL_PROFILES XRECHNUNG_CIUS_ID XRECHNUNG_EXTENSION_ID
+      XRECHNUNG_LEGACY_CIUS_ID XRECHNUNG_LEGACY_EXTENSION_ID
+      XRECHNUNG_IDENTIFIERS XRECHNUNG_EXTENSION_IDENTIFIERS
+      XRECHNUNG_LEGACY_IDENTIFIERS XRECHNUNG_VERSION XRECHNUNG_RELEASE
+      PEPPOL_BIS_BILLING_CUSTOMIZATION_ID PEPPOL_BIS_BILLING_PROFILE_ID
+      PEPPOL_BIS_BILLING_VERSION KSEF_FA3_NS KSEF_FA3_FORM_CODE
+      KSEF_FA3_SCHEMA_VERSION KSEF_FA3_VERSION
+      urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0
+      urn:fdc:peppol.eu:2017:poacc:billing:01:1.0
+      http://crd.gov.pl/wzor/2025/06/25/13775/ FA\ (3) 1-0E 3.0.2 3.0.22
+      ksef_form_code ksef_schema_version ksef_variant
+      xrechnung_version xrechnung_extension xrechnung_legacy_identifier
+      peppol_bis_version peppol_bis_profile_id_match
+    ].each do |token|
+      expect(doc).to include(token), "national token #{token} not documented"
+    end
+    expect([
+             einvoice::XRECHNUNG_CIUS_ID,
+             einvoice::PEPPOL_BIS_BILLING_CUSTOMIZATION_ID,
+             einvoice::KSEF_FA3_NS,
+           ]).to eq([
+                      "urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:" \
+                      "xrechnung_3.0",
+                      "urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:" \
+                      "poacc:billing:3.0",
+                      "http://crd.gov.pl/wzor/2025/06/25/13775/",
+                    ])
+  end
+
+  it "exercises XRechnung and Peppol BIS fixtures" do
+    xr = einvoice.document(fixture("ubl-xrechnung-3.0.2.xml"))
+    expect(xr.metadata).to include(
+      national_profile: :xrechnung, xrechnung: true,
+      xrechnung_version: "3.0"
+    )
+    expect(einvoice.detect_national_profile(
+             fixture("ubl-xrechnung-3.0.2.xml"),
+           )).to eq(:xrechnung)
+    expect(einvoice.document(fixture("cii-xrechnung-3.0.2.xml"))
+      .national_profile).to eq(:xrechnung)
+
+    pep = einvoice.document(fixture("ubl-peppol-bis-3.xml"))
+    expect(pep.metadata).to include(
+      national_profile: :peppol_bis, peppol_bis: true,
+      peppol_bis_version: "3.x", peppol_bis_profile_id_match: true
+    )
+    expect(einvoice.peppol_bis?(fixture("ubl-peppol-bis-3.xml"))).to be(true)
+
+    [
+      %w[ubl-xrechnung-3.0.2.xml ubl-xrechnung-3.0.2-reformatted.xml],
+      %w[ubl-peppol-bis-3.xml ubl-peppol-bis-3-reformatted.xml],
+    ].each do |base, reformatted|
+      expect(einvoice.digest(fixture(base)))
+        .to eq(einvoice.digest(fixture(reformatted)))
+      expect(einvoice.compare(fixture(base), fixture(reformatted))
+        .equivalent?).to be(true)
+    end
+    %w[
+      ubl-xrechnung-3.0.2-changed.xml ubl-peppol-bis-3-changed.xml
+    ].each do |changed|
+      base = changed.sub("-changed", "")
+      expect(einvoice.compare(fixture(base), fixture(changed)).equivalent?)
+        .to be(false)
+    end
+  end
+
+  it "exercises KSeF FA(3) fixtures" do
+    ksef = einvoice.document(fixture("ksef-fa3.xml"))
+    expect(ksef.metadata).to include(
+      profile: :ksef_fa3, syntax: :ksef, national_profile: :ksef_fa3,
+      ksef_fa3: true, ksef_form_code: "FA (3)",
+      ksef_schema_version: "1-0E", ksef_variant: "3"
+    )
+    expect(ksef.facets[:header][:number]).to eq("FV/2027/0001")
+    expect(ksef.facets[:totals][:payable_amount]).to eq("354.00")
+    expect(einvoice.detect_profile(fixture("ksef-fa3.xml")))
+      .to eq(:ksef_fa3)
+    expect(einvoice.digest(fixture("ksef-fa3.xml")))
+      .to eq(einvoice.digest(fixture("ksef-fa3-reformatted.xml")))
+    expect(einvoice.compare(fixture("ksef-fa3.xml"),
+                            fixture("ksef-fa3-reformatted.xml"))
+      .equivalent?).to be(true)
+    expect(einvoice.compare(fixture("ksef-fa3.xml"),
+                            fixture("ksef-fa3-changed.xml"))
+      .equivalent?).to be(false)
   end
 
   it "cites every facet field and exercises extraction on both syntaxes" do
@@ -255,7 +353,7 @@ RSpec.describe "e-invoicing document review" do
       "Slovakia",
       "1 July 2030",
       "XRechnung",
-      "Peppol BIS Billing 3.0",
+      "Peppol BIS Billing 3.x",
       "Factur-X",
       "dual-version",
     ].each { |token| expect(doc).to include(token) }
@@ -294,6 +392,7 @@ RSpec.describe "e-invoicing document review" do
       spec/canon/profiles/einvoice/comparison_spec.rb
       spec/canon/profiles/einvoice/validation_spec.rb
       spec/canon/profiles/einvoice/batch_spec.rb
+      spec/canon/profiles/einvoice/national_profiles_spec.rb
       spec/canon/profiles/einvoice_cli_spec.rb
       spec/canon/docs/einvoicing_spec.rb
       ubl-invoice-reformatted.xml
@@ -304,6 +403,11 @@ RSpec.describe "e-invoicing document review" do
       ubl-invoice-line-swap.xml ubl-invoice-tolerance.xml
       ubl-credit-note.xml cii-invoice.xml cii-invoice-reformatted.xml
       cii-invoice-changed.xml cii-facturx.xml
+      ubl-xrechnung-3.0.2.xml ubl-xrechnung-3.0.2-reformatted.xml
+      ubl-xrechnung-3.0.2-changed.xml cii-xrechnung-3.0.2.xml
+      ubl-peppol-bis-3.xml ubl-peppol-bis-3-reformatted.xml
+      ubl-peppol-bis-3-changed.xml ksef-fa3.xml
+      ksef-fa3-reformatted.xml ksef-fa3-changed.xml
       schematron-failed.svrl.xml schematron-pass.svrl.xml
       xsd-errors.json xsd-errors.txt
     ].each do |name|

@@ -1,4 +1,4 @@
-= E-invoicing with Canon: EN 16931, UBL 2.1, CII and Factur-X
+= E-invoicing with Canon: EN 16931, UBL 2.1, CII, Factur-X and national profiles
 :toc:
 :toclevels: 3
 
@@ -10,7 +10,8 @@ review-gate pattern); the synthetic fixtures carry provenance in
 `spec/canon/profiles/einvoice_spec.rb`,
 `spec/canon/profiles/einvoice/comparison_spec.rb`,
 `spec/canon/profiles/einvoice/validation_spec.rb`,
-`spec/canon/profiles/einvoice/batch_spec.rb` and
+`spec/canon/profiles/einvoice/batch_spec.rb`,
+`spec/canon/profiles/einvoice/national_profiles_spec.rb` and
 `spec/canon/profiles/einvoice_cli_spec.rb`.
 
 == 1. Scope and non-goals
@@ -19,9 +20,12 @@ EN 16931 e-invoices travel in two XML syntaxes: OASIS UBL 2.1
 (Invoice and CreditNote, with the 2026 edition's UBL 2.5 binding) and
 UN/CEFACT CII (CrossIndustryInvoice D16B for the 2017 edition, D25A
 for the 2026 edition), with national and community flavours layered on
-top (XRechnung, Peppol BIS Billing 3.0, Factur-X/ZUGFeRD 2.x hybrid
-PDF/XML, including Factur-X 1.10 / ZUGFeRD 2.6 on CII D25A-1). Canon
-provides three deterministic surfaces over those documents:
+top (XRechnung 3.0.2, Peppol BIS Billing 3.x, Factur-X/ZUGFeRD 2.x
+hybrid PDF/XML, including Factur-X 1.10 / ZUGFeRD 2.6 on CII D25A-1).
+Polish KSeF FA(3) invoices travel in the FA(3) XML syntax (root
+`Faktura`, namespace `http://crd.gov.pl/wzor/2025/06/25/13775/`), a
+central-clearance format outside EN 16931. Canon provides three
+deterministic surfaces over those documents:
 
 * *Canonical form and digest* — byte-deterministic canonical XML and
   its OpenSSL hex digest, stable across formatting, namespace-prefix,
@@ -36,10 +40,13 @@ provides three deterministic surfaces over those documents:
 
 Canon deliberately does **not** bundle XSD or Schematron rule files,
 does not implement EN 16931 business rules, and does not extract the
-XML part from a Factur-X PDF container. The XML document is the unit
-the profile handles: a Factur-X invoice XML is a CII document with a
-Factur-X guideline URN and is handled by the `:cii` profile (with the
-`facturx?` / `facturx_level` helpers).
+XML part from a Factur-X PDF container. National profile detection is
+identifier-based (BT-24 guideline URNs and the KSeF FA(3) root
+namespace); it does not replace national validators. The XML document
+is the unit the profile handles: a Factur-X invoice XML is a CII
+document with a Factur-X guideline URN and is handled by the `:cii`
+profile (with the `facturx?` / `facturx_level` helpers), while a KSeF
+FA(3) invoice is handled by the `:ksef_fa3` profile.
 
 Everything in this page is an engineering contract for canonical
 bytes, comparison reports and validation-result ingestion; it is not
@@ -65,6 +72,15 @@ The facade is `Canon::Profiles::Einvoice`:
 `Canon::Profiles::Einvoice.en16931_edition`,
 `Canon::Profiles::Einvoice.detect_en16931_version`,
 `Canon::Profiles::Einvoice.detect_version`,
+`Canon::Profiles::Einvoice.detect_national_profile`,
+`Canon::Profiles::Einvoice.national_profile_for`,
+`Canon::Profiles::Einvoice.xrechnung?`,
+`Canon::Profiles::Einvoice.peppol_bis?`,
+`Canon::Profiles::Einvoice.ksef_fa3?`,
+`Canon::Profiles::Einvoice.xrechnung_identifier?`,
+`Canon::Profiles::Einvoice.xrechnung_extension_identifier?`,
+`Canon::Profiles::Einvoice.xrechnung_legacy_identifier?`,
+`Canon::Profiles::Einvoice.peppol_bis_identifier?`,
 `Canon::Profiles::Einvoice.normalize_profile` and
 `Canon::Profiles::Einvoice.syntax_for`.
 
@@ -96,19 +112,28 @@ as an `:xml` issue instead (section 6).
 | `:cii`
 | `{urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100}CrossIndustryInvoice`
 | `:cii`
+
+| `:ksef_fa3`
+| `{http://crd.gov.pl/wzor/2025/06/25/13775/}Faktura`
+| `:ksef`
 |===
 
 `detect_profile` resolves the concrete profile from the root element's
 namespace URI and local name, and returns `nil` for a well-formed XML
-document that is not a UBL 2.1 Invoice/CreditNote or a UN/CEFACT CII
-`CrossIndustryInvoice`. A `profile:` argument accepts `:auto` (the
-default), `:ubl` (either UBL document type), `:ubl_invoice`,
-`:ubl_credit_note`, `:cii`, and `:facturx` (an alias for `:cii`);
-selectors are case-insensitive and accept hyphens
-(`"ubl-invoice"`, `"UBL_Credit_Note"`). An unknown selector raises
+document that is not a UBL 2.1 Invoice/CreditNote, a UN/CEFACT CII
+`CrossIndustryInvoice` or a KSeF FA(3) `Faktura`. A `profile:` argument
+accepts `:auto` (the default), `:ubl` (either UBL document type),
+`:ubl_invoice`, `:ubl_credit_note`, `:cii`, `:facturx` (an alias for
+`:cii`), and `:ksef_fa3` (aliases `:ksef`, `:fa3`, `fa_3`);
+selectors are case-insensitive and accept hyphens (`"ubl-invoice"`,
+`"UBL_Credit_Note"`, `"ksef-fa3"`). An unknown selector raises
 `UnsupportedProfileError`; a document that does not match the
 requested profile raises `ProfileMismatchError`; a well-formed
-non-invoice document raises `UnsupportedDocumentError`.
+non-invoice document raises `UnsupportedDocumentError`. National
+profiles layered on UBL/CII (XRechnung, Peppol BIS Billing) are
+reported through `national_profile` / `detect_national_profile` and
+metadata rather than selected as concrete profiles; an FA(2) namespace
+document is not recognized as an invoice.
 
 Factur-X (ZUGFeRD 2.x) XML is CII syntax. `facturx?` is true when
 the guideline identifier (`cbc:CustomizationID` / CII guideline
@@ -164,6 +189,90 @@ window 1 October 2027 – 30 September 2028 is recorded as
 `EN16931_DUAL_VERSION_WINDOW` (`from: "2027-10-01"`,
 `to: "2028-09-30"`).
 
+=== 3.2 National profile detection
+
+`national_profile` (on a `Document`, or via
+`detect_national_profile(input)`) returns the national profile symbol —
+`:xrechnung`, `:peppol_bis` or `:ksef_fa3` — or `nil` for a plain
+EN 16931 invoice. `NATIONAL_PROFILES` lists the three symbols. The
+predicates `xrechnung?(input)`, `peppol_bis?(input)` and
+`ksef_fa3?(input)` wrap the same check, and `national_profile_for(profile,
+guideline_id)` resolves a concrete profile and BT-24 guideline URN. The
+national metadata keys are present on every `metadata` hash.
+
+==== 3.2.1 XRechnung 3.0.2
+
+XRechnung 3.0.2 (KoSIT, published 2024-06-20; `XRECHNUNG_RELEASE`) is
+a German CIUS on both EN 16931 syntaxes (UBL and CII). Its BT-24
+identifiers are:
+
+* CIUS (`XRECHNUNG_CIUS_ID`):
+  `urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0`
+* Extension (`XRECHNUNG_EXTENSION_ID`):
+  `urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0#conformant#urn:xeinkauf.de:kosit:extension:xrechnung_3.0`
+* Legacy `xoev-de` spellings accepted for detection
+  (`XRECHNUNG_LEGACY_CIUS_ID`, `XRECHNUNG_LEGACY_EXTENSION_ID`):
+  `urn:cen.eu:en16931:2017#compliant#urn:xoev-de:kosit:standard:xrechnung_3.0`
+  and its `#conformant#urn:xoev-de:kosit:extension:xrechnung_3.0`
+  suffix. KoSIT BR-DE-21 expects the `xeinkauf.de` form for 3.0
+  conformance; the legacy spelling is detected but flagged.
+
+`XRECHNUNG_VERSION` is `"3.0"` — the identifier encodes the 3.0 line,
+and editorial releases 3.0.0, 3.0.1 and 3.0.2 share it.
+`XRECHNUNG_IDENTIFIERS` lists all accepted identifiers,
+`XRECHNUNG_EXTENSION_IDENTIFIERS` the extension forms and
+`XRECHNUNG_LEGACY_IDENTIFIERS` the `xoev-de` forms.
+`xrechnung_identifier?`, `xrechnung_extension_identifier?` and
+`xrechnung_legacy_identifier?` classify a guideline URN. Metadata
+exposes `xrechnung: true`, `xrechnung_version: "3.0"`,
+`xrechnung_extension` and `xrechnung_legacy_identifier`. BT-23
+(`cbc:ProfileID` / business process `ram:ID`) is not fixed by
+XRechnung: the specification permits the default Peppol Billing
+`urn:fdc:peppol.eu:2017:poacc:billing:01:1.0`.
+
+==== 3.2.2 Peppol BIS Billing 3.x
+
+Peppol BIS Billing 3.x is the Peppol Billing BIS on UBL 2.1. Its
+identifiers are stable across the 3.x release line (3.0.x maintenance
+releases, 3.0.22 in 2026; the patch release is not carried in the
+document):
+
+* BT-24 customization identifier
+  (`PEPPOL_BIS_BILLING_CUSTOMIZATION_ID`):
+  `urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0`
+* BT-23 profile identifier (`PEPPOL_BIS_BILLING_PROFILE_ID`):
+  `urn:fdc:peppol.eu:2017:poacc:billing:01:1.0`
+
+Detection is keyed on the BT-24 customization identifier
+(`peppol_bis_identifier?`): a plain EN 16931 invoice that happens to
+carry the Peppol ProfileID is not a Peppol BIS invoice, because the
+ProfileID does not identify the rule set. `PEPPOL_BIS_BILLING_VERSION`
+is `"3.x"`. Metadata exposes `peppol_bis: true`,
+`peppol_bis_version: "3.x"` and `peppol_bis_profile_id_match` (true
+when BT-23 equals the Billing 01 profile identifier). Peppol CIUS
+variants that use other customization identifiers are not classified
+as Peppol BIS Billing 3.x.
+
+==== 3.2.3 KSeF FA(3)
+
+Polish KSeF FA(3) is the Ministry of Finance `Faktura` template 13775
+(schema `1-0E`, published 2025-06-25), the only accepted KSeF invoice
+structure since 2026-02-01 (final stage with penalties from
+2027-01-01). Its root is `{http://crd.gov.pl/wzor/2025/06/25/13775/}Faktura`;
+the constants are `KSEF_FA3_NS`
+(`http://crd.gov.pl/wzor/2025/06/25/13775/`), `KSEF_FA3_FORM_CODE`
+(`"FA (3)"`), `KSEF_FA3_SCHEMA_VERSION` (`"1-0E"`) and
+`KSEF_FA3_VERSION` (`"3"`). `detect_profile` returns `:ksef_fa3` and
+`syntax` returns `:ksef`; the FA(2) namespace
+(`http://crd.gov.pl/wzor/2023/06/29/12648/`) is not recognized.
+Metadata exposes `ksef_fa3: true`, `ksef_form_code`,
+`ksef_schema_version` (from `Naglowek/KodFormularza/@wersjaSchemy`)
+and `ksef_variant` (from `Naglowek/WariantFormularza`); the `Document`
+methods `ksef_form_code`, `ksef_schema_version` and `ksef_variant`
+read the same fields. Because FA(3) is not an EN 16931 syntax,
+`en16931_version` and `en16931_edition` are `nil` and `facturx?` is
+false.
+
 == 4. Canonical form and digest
 
 `Canon::Profiles::Einvoice.canonical_form(input, profile: :auto, with_comments: false, prefixes: nil)`
@@ -214,7 +323,11 @@ unique — violations raise `InvalidPrefixError`.
 `metadata(input)` returns a symbol-keyed summary: `profile`, `syntax`,
 `number`, `type_code`, `issue_date`, `currency`, `customization_id`,
 `profile_id`, `en16931_version`, `en16931_edition`, `facturx`,
-`facturx_level`, `facturx_family`.
+`facturx_level`, `facturx_family`, `national_profile`, `xrechnung`,
+`xrechnung_version`, `xrechnung_extension`,
+`xrechnung_legacy_identifier`, `peppol_bis`, `peppol_bis_version`,
+`peppol_bis_profile_id_match`, `ksef_fa3`, `ksef_form_code`,
+`ksef_schema_version` and `ksef_variant`.
 
 === 4.1 Recursive invoice-batch digest
 
@@ -249,9 +362,9 @@ returns a `Canon::Profiles::Einvoice::DiffResult`;
 `DiffResult#equivalent?`. Both inputs may be XML strings or parsed
 `Canon::Profiles::Einvoice::Document` objects. Both documents must
 resolve to the same concrete profile (`:ubl_invoice`,
-`:ubl_credit_note` or `:cii`); a cross-profile or cross-syntax pair
-raises `ProfileMismatchError`, and malformed XML raises
-`Canon::ValidationError`.
+`:ubl_credit_note`, `:cii` or `:ksef_fa3`); a cross-profile or
+cross-syntax pair raises `ProfileMismatchError`, and malformed XML
+raises `Canon::ValidationError`.
 
 Every lookup is by namespace URI and local name: prefixes, sibling
 order, formatting and declaration placement never reach the semantic
@@ -310,6 +423,41 @@ Totals fields (`TOTAL_FIELDS`, in report order):
 (selected by the document currency when multiple exist); CII totals
 come from `ram:SpecifiedTradeSettlementHeaderMonetarySummation` plus
 `ram:TaxTotalAmount` (same currency selection).
+
+KSeF FA(3) maps onto the same facet fields (`Ksef.facets`):
+
+[cols="1,2"]
+|===
+| Field | KSeF FA(3) source
+
+| header `number` | `Fa/P_2`
+| header `type_code` | `Fa/RodzajFaktury`
+| header `issue_date` | `Fa/P_1`
+| header `due_date` | first `Fa/TerminPlatnosci/Termin`
+| header `currency` | `Fa/KodWaluty`
+| header `tax_currency`, `buyer_reference`, `customization_id`, `profile_id`, `notes` | nil / `[]` (no FA(3) equivalent)
+| party `name` | `DaneIdentyfikacyjne/Nazwa`
+| party `id`, `legal_id` | `DaneIdentyfikacyjne/NIP` (fallback `NrID`)
+| party `country` | `Adres/KodKraju`
+| party `street_name` | `Adres/AdresL1`
+| party `city_name` | `Adres/AdresL2` (postal code and city line)
+| party `endpoint_scheme`, `endpoint_id`, `postal_zone` | nil
+| line `id` | `FaWiersz/NrWierszaFa`
+| line `quantity`, `unit_code` | `P_8B`, `P_8A`
+| line `amount` | `P_11` (fallback `P_11A`)
+| line `item_name` | `P_7`
+| line `price` | `P_9A` (fallback `P_9B`)
+| line `tax_category`, `tax_percent` | `P_12`; `tax_percent` is the raw code only when numeric (`23`, `8`, ...), nil for codes such as `zw`
+| line `item_description`, `seller_item_id`, `buyer_item_id`, `standard_item_id`, `base_quantity` | nil
+| totals `line_extension_amount`, `tax_exclusive_amount` | exact decimal sum of `Fa/P_13_n` elements, rendered at the maximum decimal scale of the summands
+| totals `tax_amount` | exact decimal sum of `Fa/P_14_n` elements, same scale rule
+| totals `tax_inclusive_amount`, `payable_amount` | `Fa/P_15`
+| totals `allowance_total_amount`, `charge_total_amount`, `prepaid_amount`, `payable_rounding_amount` | nil
+|===
+
+The KSeF FA(3) supplier is `Podmiot1` and the customer `Podmiot2`.
+Because FA(3) has no `endpoint_id`, party alignment falls back to the
+party name.
 
 === 5.2 Comparison rules
 
@@ -459,16 +607,19 @@ national mandates start in January 2027 (Germany's issuance mandate
 above EUR 800k turnover, Slovakia's Peppol B2B/B2G mandate); EU ViDA
 cross-border structured e-invoicing starts on 1 July 2030. The two
 EN 16931 syntaxes remain UBL 2.1 and UN/CEFACT CII XML, with
-XRechnung, Peppol BIS Billing 3.0 and Factur-X layered on top.
+XRechnung 3.0.2, Peppol BIS Billing 3.x and Factur-X layered on top;
+Polish KSeF FA(3) is a separate central-clearance XML syntax with its
+own final-stage mandate from 2027-01-01.
 
 Use this checklist when migrating invoice pipelines and CI gates:
 
 . *Inventory syntaxes and flavours.* Run
   `Canon::Profiles::Einvoice.metadata(xml)` (or
-  `detect_profile`) over the corpus and record `syntax`, `profile`,
-  `customization_id` (guideline URN), `profile_id` (business process)
-  and `facturx_level`. Keep UBL Invoice/CreditNote and CII artefacts
-  distinct — a cross-syntax pair is not comparable by `compare`.
+  `detect_profile` and `detect_national_profile`) over the corpus and
+  record `syntax`, `profile`, `national_profile`, `customization_id`
+  (guideline URN), `profile_id` (business process) and `facturx_level`.
+  Keep UBL Invoice/CreditNote, CII and KSeF FA(3) artefacts distinct —
+  a cross-syntax pair is not comparable by `compare`.
 . *Pin canonical digest baselines.* Compute
   `Canon::Profiles::Einvoice.digest(xml, profile: ...)` (or
   `canon digest --format xml --profile ubl-invoice`) for every golden
@@ -527,6 +678,10 @@ E = Canon::Profiles::Einvoice
 xml = File.read("invoice.xml")
 E.detect_profile(xml)                       # => :ubl_invoice
 E.metadata(xml)                             # => { profile:, syntax:, number:, ... }
+E.detect_national_profile(xml)              # => :xrechnung, :peppol_bis, :ksef_fa3 or nil
+E.xrechnung?(xml)                           # => true for XRechnung 3.0.2
+E.peppol_bis?(xml)                          # => true for Peppol BIS Billing 3.x
+E.ksef_fa3?(xml)                            # => true for KSeF FA(3)
 
 canonical = E.canonical_form(xml)           # deterministic Canonical XML 1.1 bytes
 E.digest(xml)                               # => sha256 hex of canonical
@@ -568,9 +723,10 @@ are unchanged.
 [source,bash]
 ----
 # Canonical digest of one invoice (profile: auto, ubl, ubl-invoice,
-# ubl-credit-note, cii, facturx)
+# ubl-credit-note, cii, facturx, ksef-fa3)
 canon digest --format xml --profile ubl-invoice invoice.xml
 canon digest --format xml --profile cii --json invoice.xml
+canon digest --format xml --profile ksef-fa3 invoice.xml
 canon digest --format xml --profile auto --algorithm sha512 invoice.xml
 
 # Recursive invoice-batch digest with a manifest
@@ -594,7 +750,7 @@ canon diff --format xml --profile ubl-invoice old.xml new.xml \
 CLI options:
 
 * `--profile` — `auto`, `ubl`, `ubl-invoice`, `ubl-credit-note`,
-  `cii`, `facturx`.
+  `cii`, `facturx`, `ksef-fa3` (aliases `ksef`, `fa3`).
 * `--tolerance` — monetary tolerance for profile diff (e.g. `0.01`).
 * `--json` — digest JSON report (`path`, `profile`, `format`,
   `algorithm`, `digest`, plus `validation` when validation ran); tree
@@ -620,12 +776,18 @@ option error occurs.
 
 All fixtures under `spec/fixtures/einvoice/` are synthetic (fictional
 parties, identifiers and amounts; provenance in
-`spec/fixtures/einvoice/README.adoc`) and are valid-shaped EN 16931
-syntax examples, not XSD/Schematron-certified invoices. The canonical
+`spec/fixtures/einvoice/README.adoc`) and are valid-shaped syntax
+examples, not XSD/Schematron-certified invoices. The canonical
 digest pins of the baseline fixtures are asserted in
 `spec/canon/profiles/einvoice_spec.rb`; formatting/prefix/attribute
 order variants are in `ubl-invoice-reformatted.xml` and
 `cii-invoice-reformatted.xml`; changed, line-swap, tolerance,
 credit-note, Factur-X, SVRL and XSD result fixtures cover the
-comparison and validation hooks. This document is gated by
-`spec/canon/docs/einvoicing_spec.rb`.
+comparison and validation hooks. National profile fixtures are
+`ubl-xrechnung-3.0.2.xml`, `ubl-xrechnung-3.0.2-reformatted.xml`,
+`ubl-xrechnung-3.0.2-changed.xml`, `cii-xrechnung-3.0.2.xml`,
+`ubl-peppol-bis-3.xml`, `ubl-peppol-bis-3-reformatted.xml`,
+`ubl-peppol-bis-3-changed.xml`, `ksef-fa3.xml`,
+`ksef-fa3-reformatted.xml` and `ksef-fa3-changed.xml`, exercised by
+`spec/canon/profiles/einvoice/national_profiles_spec.rb`. This
+document is gated by `spec/canon/docs/einvoicing_spec.rb`.

@@ -10,7 +10,10 @@ module Canon
     # syntaxes — OASIS UBL 2.1 Invoice/CreditNote and UN/CEFACT CII
     # (CrossIndustryInvoice, D16B, as used by Factur-X/ZUGFeRD 2.x and
     # XRechnung CII) — plus Factur-X XML documents (CII syntax with a
-    # Factur-X guideline URN).
+    # Factur-X guideline URN) and Polish KSeF FA(3) XML invoices
+    # (Faktura, a central-clearance syntax outside EN 16931). National
+    # profile detection covers XRechnung 3.0.2, Peppol BIS Billing 3.x
+    # and KSeF FA(3).
     #
     # Three surfaces over the same profile contract:
     #
@@ -73,6 +76,14 @@ module Canon
       CII_UDT_NS =
         "urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100"
 
+      # Polish KSeF FA(3) root namespace (Ministry of Finance template
+      # 13775, schema v1-0E, published 2025-06-25; mandatory from
+      # 2026-02-01, final phase from 2027-01-01).
+      KSEF_FA3_NS = "http://crd.gov.pl/wzor/2025/06/25/13775/"
+      KSEF_FA3_FORM_CODE = "FA (3)"
+      KSEF_FA3_SCHEMA_VERSION = "1-0E"
+      KSEF_FA3_VERSION = "3"
+
       # W3C reserved namespaces.
       XML_NS = "http://www.w3.org/XML/1998/namespace"
       XSI_NS = "http://www.w3.org/2001/XMLSchema-instance"
@@ -101,7 +112,10 @@ module Canon
       }.freeze
 
       # Concrete detected profiles (the values of Document#profile).
-      PROFILES = %i[ubl_invoice ubl_credit_note cii].freeze
+      PROFILES = %i[ubl_invoice ubl_credit_note cii ksef_fa3].freeze
+
+      # National profile symbols (the values of Document#national_profile).
+      NATIONAL_PROFILES = %i[xrechnung peppol_bis ksef_fa3].freeze
 
       # Factur-X / ZUGFeRD 2.x guideline URN prefix and its levels.
       FACTURX_URN_PREFIX =
@@ -169,6 +183,51 @@ module Canon
           "urn:cen.eu:en16931:2017#conformant#urn:zugferd.de:2p0:extended",
       }.freeze
 
+      # XRechnung 3.0.2 (KoSIT, published 2024-06-20) BT-24 identifiers.
+      # The identifier encodes the 3.0 line; editorial releases 3.0.0,
+      # 3.0.1 and 3.0.2 share it. Current KoSIT identifiers use the
+      # xeinkauf.de namespace; the xoev-de spelling from 2.x is accepted
+      # as a legacy identifier for detection (KoSIT BR-DE-21 expects
+      # the xeinkauf.de form for 3.0 conformance).
+      XRECHNUNG_CIUS_ID =
+        "urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:" \
+        "xrechnung_3.0"
+      XRECHNUNG_EXTENSION_ID = "#{XRECHNUNG_CIUS_ID}#conformant#urn:xeinkauf.de:kosit:" \
+                               "extension:xrechnung_3.0".freeze
+      XRECHNUNG_LEGACY_CIUS_ID =
+        "urn:cen.eu:en16931:2017#compliant#urn:xoev-de:kosit:standard:" \
+        "xrechnung_3.0"
+      XRECHNUNG_LEGACY_EXTENSION_ID = "#{XRECHNUNG_LEGACY_CIUS_ID}#conformant#urn:xoev-de:kosit:" \
+                                      "extension:xrechnung_3.0".freeze
+      XRECHNUNG_IDENTIFIERS = [
+        XRECHNUNG_CIUS_ID,
+        XRECHNUNG_EXTENSION_ID,
+        XRECHNUNG_LEGACY_CIUS_ID,
+        XRECHNUNG_LEGACY_EXTENSION_ID,
+      ].freeze
+      XRECHNUNG_EXTENSION_IDENTIFIERS = [
+        XRECHNUNG_EXTENSION_ID,
+        XRECHNUNG_LEGACY_EXTENSION_ID,
+      ].freeze
+      XRECHNUNG_LEGACY_IDENTIFIERS = [
+        XRECHNUNG_LEGACY_CIUS_ID,
+        XRECHNUNG_LEGACY_EXTENSION_ID,
+      ].freeze
+      XRECHNUNG_VERSION = "3.0"
+      XRECHNUNG_RELEASE = "3.0.2"
+
+      # Peppol BIS Billing 3.x (UBL 2.1) BT-24 / BT-23 identifiers. The
+      # identifiers are stable across the 3.x release line (3.0.x
+      # maintenance releases, latest 3.0.22 in 2026); the document does
+      # not encode the patch release (it travels in the Document Type
+      # Identifier outside the document).
+      PEPPOL_BIS_BILLING_CUSTOMIZATION_ID =
+        "urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:" \
+        "poacc:billing:3.0"
+      PEPPOL_BIS_BILLING_PROFILE_ID =
+        "urn:fdc:peppol.eu:2017:poacc:billing:01:1.0"
+      PEPPOL_BIS_BILLING_VERSION = "3.x"
+
       # Semantic facet field orders. These are part of the comparison
       # report contract: FieldChange entries and flat Difference entries
       # follow these orders, and the names are identical across the UBL
@@ -234,6 +293,7 @@ module Canon
       autoload :Difference, "canon/profiles/einvoice/comparison"
       autoload :Document, "canon/profiles/einvoice/document"
       autoload :FieldChange, "canon/profiles/einvoice/comparison"
+      autoload :Ksef, "canon/profiles/einvoice/ksef"
       autoload :Line, "canon/profiles/einvoice/comparison"
       autoload :LineChange, "canon/profiles/einvoice/comparison"
       autoload :PartyChange, "canon/profiles/einvoice/comparison"
@@ -452,6 +512,64 @@ module Canon
           }
         end
 
+        # The national e-invoicing profile of a document: `:xrechnung`,
+        # `:peppol_bis`, `:ksef_fa3` or nil.
+        def detect_national_profile(input)
+          coerce_document(input).national_profile
+        end
+
+        # True when a guideline identifier is an XRechnung 3.0.2 BT-24
+        # identifier (CIUS or extension, current or legacy spelling).
+        def xrechnung_identifier?(guideline_id)
+          guideline_id.is_a?(String) &&
+            XRECHNUNG_IDENTIFIERS.include?(guideline_id)
+        end
+
+        # True when a guideline identifier is the XRechnung 3.0.2
+        # extension identifier.
+        def xrechnung_extension_identifier?(guideline_id)
+          guideline_id.is_a?(String) &&
+            XRECHNUNG_EXTENSION_IDENTIFIERS.include?(guideline_id)
+        end
+
+        # True when a guideline identifier uses the legacy xoev-de
+        # spelling of the XRechnung 3.0 identifier.
+        def xrechnung_legacy_identifier?(guideline_id)
+          guideline_id.is_a?(String) &&
+            XRECHNUNG_LEGACY_IDENTIFIERS.include?(guideline_id)
+        end
+
+        # True when a guideline identifier is the Peppol BIS Billing 3.x
+        # BT-24 identifier.
+        def peppol_bis_identifier?(guideline_id)
+          guideline_id == PEPPOL_BIS_BILLING_CUSTOMIZATION_ID
+        end
+
+        # The national profile for a concrete profile and BT-24
+        # guideline identifier, or nil.
+        def national_profile_for(profile, guideline_id)
+          return :ksef_fa3 if profile == :ksef_fa3
+          return :xrechnung if xrechnung_identifier?(guideline_id)
+          return :peppol_bis if peppol_bis_identifier?(guideline_id)
+
+          nil
+        end
+
+        # True when the document is an XRechnung 3.0.2 document.
+        def xrechnung?(input)
+          coerce_document(input).xrechnung?
+        end
+
+        # True when the document is a Peppol BIS Billing 3.x document.
+        def peppol_bis?(input)
+          coerce_document(input).peppol_bis?
+        end
+
+        # True when the document is a KSeF FA(3) invoice.
+        def ksef_fa3?(input)
+          coerce_document(input).ksef_fa3?
+        end
+
         def guideline_urn?(guideline_id, root)
           guideline_id == root ||
             guideline_id.start_with?("#{root}#", "#{root}:")
@@ -459,7 +577,11 @@ module Canon
 
         # The syntax family for a concrete profile.
         def syntax_for(profile)
-          profile == :cii ? :cii : :ubl
+          case profile
+          when :cii then :cii
+          when :ksef_fa3 then :ksef
+          else :ubl
+          end
         end
 
         # Normalizes a profile selector to its canonical symbol.
@@ -474,11 +596,12 @@ module Canon
           when "ubl_credit_note" then :ubl_credit_note
           when "cii" then :cii
           when "facturx", "factur_x", "zugferd" then :facturx
+          when "ksef", "ksef_fa3", "fa3", "fa_3" then :ksef_fa3
           else
             raise UnsupportedProfileError,
                   "Unsupported e-invoicing profile: #{profile.inspect} " \
                   "(expected auto, ubl, ubl-invoice, ubl-credit-note, " \
-                  "cii or facturx)"
+                  "cii, facturx or ksef-fa3)"
           end
         end
 
@@ -511,6 +634,7 @@ module Canon
           when [UBL_INVOICE_NS, "Invoice"] then :ubl_invoice
           when [UBL_CREDIT_NOTE_NS, "CreditNote"] then :ubl_credit_note
           when [CII_NS, "CrossIndustryInvoice"] then :cii
+          when [KSEF_FA3_NS, "Faktura"] then :ksef_fa3
           end
         end
 
@@ -556,8 +680,8 @@ module Canon
                    else
                      ""
                    end
-          "Not a UBL 2.1 Invoice/CreditNote or UN/CEFACT CII " \
-            "CrossIndustryInvoice document#{detail}"
+          "Not a UBL 2.1 Invoice/CreditNote, UN/CEFACT CII " \
+            "CrossIndustryInvoice or KSeF FA(3) Faktura document#{detail}"
         end
 
         # Hex digest helper shared by Document and Batch-facing paths.

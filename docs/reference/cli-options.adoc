@@ -129,7 +129,7 @@ matching as `canon digest --tree`)
 
 |`--profile PROFILE`
 |E-invoicing profile for faceted compare: `auto`, `ubl`, `ubl-invoice`,
-`ubl-credit-note`, `cii`, `facturx`
+`ubl-credit-note`, `cii`, `facturx`, `ksef-fa3`
 
 |`--tolerance AMOUNT`
 |Monetary tolerance for `--profile` compare (e.g. `0.01`)
@@ -253,7 +253,7 @@ case-insensitive), `1` when it differs; `--json` adds `expected` and `match`
 
 |`--profile PROFILE`
 |E-invoicing profile: `auto`, `ubl`, `ubl-invoice`, `ubl-credit-note`,
-`cii`, `facturx`
+`cii`, `facturx`, `ksef-fa3`
 
 |`--schematron-result FILE`
 |Schematron SVRL result file to ingest with `--profile`
