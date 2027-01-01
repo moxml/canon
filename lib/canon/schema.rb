@@ -47,6 +47,7 @@ module Canon
     autoload :TypedNode, "canon/schema/typed"
     autoload :TypedViolation, "canon/schema/typed"
     autoload :ValueSpace, "canon/schema/types"
+    autoload :XMLSchema, "canon/schema/xml"
 
     # Base error class for schema processing.
     class Error < Canon::Error; end

@@ -207,7 +207,8 @@ module Canon
     # Identity/key declaration (xs:key, xs:unique, xs:ID, xml:id, or a
     # JSON Schema/TOML profile key hint).
     class Identity
-      KINDS = %i[key unique keyref id xml_id key_hint unique_hint].freeze
+      KINDS = %i[key unique keyref id idref xml_id key_hint
+                 unique_hint].freeze
 
       # @return [Symbol] declaration kind
       attr_reader :kind
@@ -217,12 +218,16 @@ module Canon
       attr_reader :fields
       # @return [String, nil] keyref target name
       attr_reader :refer
+      # @return [String, nil] selector XPath (XSD key/unique/keyref)
+      attr_reader :selector
 
-      def initialize(kind:, name: nil, fields: [], refer: nil)
+      def initialize(kind:, name: nil, fields: [], refer: nil,
+                     selector: nil)
         @kind = self.class.normalize_kind(kind)
         @name = name&.to_s
         @fields = normalize_fields(fields)
         @refer = refer&.to_s
+        @selector = selector&.to_s
         freeze
       end
 
@@ -237,22 +242,25 @@ module Canon
       def self.from_h(hash)
         value = hash.each_with_object({}) { |(k, v), out| out[k.to_sym] = v }
         new(kind: value.fetch(:kind), name: value[:name],
-            fields: value[:fields] || [], refer: value[:refer])
+            fields: value[:fields] || [], refer: value[:refer],
+            selector: value[:selector])
       end
 
       def to_h
-        { kind: @kind, name: @name, fields: @fields, refer: @refer }
+        hash = { kind: @kind, name: @name, fields: @fields, refer: @refer }
+        hash[:selector] = @selector if @selector
+        hash
       end
 
       def ==(other)
         other.is_a?(Identity) && other.kind == @kind &&
           other.name == @name && other.fields == @fields &&
-          other.refer == @refer
+          other.refer == @refer && other.selector == @selector
       end
       alias eql? ==
 
       def hash
-        [self.class, @kind, @name, @fields, @refer].hash
+        [self.class, @kind, @name, @fields, @refer, @selector].hash
       end
 
       private

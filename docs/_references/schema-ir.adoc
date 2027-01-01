@@ -52,7 +52,8 @@ scalar, and JSON object/array/scalar. Node attributes carry:
   `nil`;
 * `identities` (`Canon::Schema::Identity`): `xs:key`, `xs:unique`,
   `xs:keyref`, `xs:ID`, `xml:id` and JSON Schema/TOML key hints
-  (`:key_hint`, `:unique_hint`);
+  (`:key_hint`, `:unique_hint`), plus `:idref` for IDREF references
+  and an optional `selector` XPath on key/unique/keyref declarations;
 * `datatype` (`Canon::Schema::Datatype`), `value_space`
   (`Canon::Schema::ValueSpace`) and `facets` (numeric, string,
   array and object facets);
@@ -113,9 +114,10 @@ String formats map to XML Schema datatypes and value spaces:
 `date-time` to `xs:dateTime`, `date` to `xs:date`, `time` to
 `xs:time`, `duration` to `xs:duration`, `uri`/`iri` to `xs:anyURI`;
 numeric and container types map to `xs:integer`, `xs:decimal`,
-`xs:boolean`, `null`, `list` and `map`. XML/XSD/DTD/RELAX NG and
-SHACL/ShEx adapters are tracked in moxml/canon#546 and #552;
-native YAML/TOML typing in #547 and #548.
+`xs:boolean`, `null`, `list` and `map`. XML/XSD/DTD/RELAX NG extraction is provided by
+`Canon::Schema::XMLSchema` (see link:_references/xml-schema-adapters[XML
+schema adapters], moxml/canon#546); SHACL/ShEx adapters are tracked in
+moxml/canon#552; native YAML/TOML typing in #547 and #548.
 
 == 4. Schema-typed instance model
 
