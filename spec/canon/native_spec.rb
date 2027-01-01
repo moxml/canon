@@ -28,7 +28,7 @@ RSpec.describe Canon::Native do
         patch_generate patch_apply merge_patch merge_patch_generate merge
         cbor_canonical_form cbor_canonical_digest cbor_equivalent cbor_diff
         rdfc_canonicalize rdfc_canonical_digest rdfc_equivalent rdfc_diff
-        enabled?
+        enabled? capabilities
       ]
       expect(described_class.methods).to include(*entry_points)
       expect(described_class::DigestStream).to be_a(Class)
@@ -54,6 +54,8 @@ RSpec.describe Canon::Native do
       script = <<~'RUBY'
         require "canon"
         abort "expected unavailable" unless Canon::Native.available? == false
+        caps = Canon::Native.capabilities
+        abort "bad unavailable capabilities" unless caps[:available] == false && caps[:version].nil? && caps[:automatic] == [] && caps[:operations][:jcs] == false
         abort "enabled? auto should be false" if Canon::Native.enabled?(:auto)
         abort "enabled? true should be true" unless Canon::Native.enabled?(true)
         abort "enabled? false should be false" if Canon::Native.enabled?(false)

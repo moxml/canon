@@ -50,13 +50,18 @@ module Canon
       # @param input [String] the JSON Lines text
       # @param sorted [Boolean] sorted-set dataset mode
       # @param max_records [Integer] the record-count hazard limit
+      # @param native [Symbol, Boolean] :auto, true or false — passed to
+      #   per-record RFC 8785 JCS canonicalization; `:auto` uses the
+      #   canon-rs native JCS engine when loaded, `false` forces pure Ruby
       # @return [String] the canonical stream
       # @raise [Canon::JsonlParseError] for a malformed, blank or
       #   non-UTF-8 record
       # @raise [Canon::SizeLimitExceededError] past max_records
-      def canonical_form(input, sorted: false, max_records: MAX_RECORDS)
+      def canonical_form(input, sorted: false, max_records: MAX_RECORDS,
+                         native: :auto)
         records = canonical_records(input, sorted: sorted,
-                                           max_records: max_records)
+                                           max_records: max_records,
+                                           native: native)
         return "" if records.empty?
 
         "#{records.join("\n")}\n"
@@ -72,14 +77,16 @@ module Canon
       # @param sorted [Boolean] sorted-set dataset mode
       # @param algorithm [String, Symbol] any OpenSSL digest name
       # @param max_records [Integer] the record-count hazard limit
+      # @param native [Symbol, Boolean] JCS engine selector for records
       # @return [String] the hex digest of the canonical stream
       # @raise [Canon::JsonlParseError] for a malformed, blank or
       #   non-UTF-8 record
       # @raise [Canon::SizeLimitExceededError] past max_records
       def canonical_digest(input, sorted: false, algorithm: DEFAULT_ALGORITHM,
-                           max_records: MAX_RECORDS)
+                           max_records: MAX_RECORDS, native: :auto)
         records = canonical_records(input, sorted: sorted,
-                                           max_records: max_records)
+                                           max_records: max_records,
+                                           native: native)
         digest_records(records, algorithm)
       end
 
@@ -91,14 +98,16 @@ module Canon
       # @param sorted [Boolean] sorted-set dataset mode
       # @param algorithm [String, Symbol] any OpenSSL digest name
       # @param max_records [Integer] the record-count hazard limit
+      # @param native [Symbol, Boolean] JCS engine selector for records
       # @return [Array<String>] one hex digest per record
       # @raise [Canon::JsonlParseError] for a malformed, blank or
       #   non-UTF-8 record
       # @raise [Canon::SizeLimitExceededError] past max_records
       def digests(input, sorted: false, algorithm: DEFAULT_ALGORITHM,
-                  max_records: MAX_RECORDS)
+                  max_records: MAX_RECORDS, native: :auto)
         digest = OpenSSL::Digest.new(algorithm.to_s)
-        canonical_records(input, sorted: sorted, max_records: max_records)
+        canonical_records(input, sorted: sorted, max_records: max_records,
+                                 native: native)
           .map { |record| digest.hexdigest(record) }
       end
 
@@ -110,13 +119,17 @@ module Canon
       # @param second [String] the second JSON Lines stream
       # @param sorted [Boolean] sorted-set dataset mode
       # @param max_records [Integer] the record-count hazard limit
+      # @param native [Symbol, Boolean] JCS engine selector for records
       # @return [Boolean]
       # @raise [Canon::JsonlParseError] for a malformed, blank or
       #   non-UTF-8 record
       # @raise [Canon::SizeLimitExceededError] past max_records
-      def equivalent?(first, second, sorted: false, max_records: MAX_RECORDS)
-        canonical_records(first, sorted: sorted, max_records: max_records) ==
-          canonical_records(second, sorted: sorted, max_records: max_records)
+      def equivalent?(first, second, sorted: false, max_records: MAX_RECORDS,
+                      native: :auto)
+        canonical_records(first, sorted: sorted, max_records: max_records,
+                                 native: native) ==
+          canonical_records(second, sorted: sorted, max_records: max_records,
+                                    native: native)
       end
 
       # Stream JSON Lines from +io+ to +out+, writing the canonical form:
@@ -133,16 +146,19 @@ module Canon
       # @param chunk [Integer] bytes read per io read
       # @param max_records [Integer] the record-count hazard limit
       # @param max_record_bytes [Integer] the per-record byte limit
+      # @param native [Symbol, Boolean] JCS engine selector for records
       # @return [Object] +out+
       # @raise [Canon::JsonlParseError] for a malformed, blank or
       #   non-UTF-8 record
       # @raise [Canon::SizeLimitExceededError] past a hazard limit
       def canonicalize_io(io, out, sorted: false, chunk: DEFAULT_CHUNK_SIZE,
                           max_records: MAX_RECORDS,
-                          max_record_bytes: MAX_RECORD_BYTES)
+                          max_record_bytes: MAX_RECORD_BYTES,
+                          native: :auto)
         stream_records(io, sorted: sorted, chunk: chunk,
                            max_records: max_records,
-                           max_record_bytes: max_record_bytes) do |record|
+                           max_record_bytes: max_record_bytes,
+                           native: native) do |record|
           out << record << "\n"
         end
         out
@@ -158,18 +174,20 @@ module Canon
       # @param chunk [Integer] bytes read per io read
       # @param max_records [Integer] the record-count hazard limit
       # @param max_record_bytes [Integer] the per-record byte limit
+      # @param native [Symbol, Boolean] JCS engine selector for records
       # @return [String] the hex digest of the canonical stream
       # @raise [Canon::JsonlParseError] for a malformed, blank or
       #   non-UTF-8 record
       # @raise [Canon::SizeLimitExceededError] past a hazard limit
       def digest_io(io, sorted: false, algorithm: DEFAULT_ALGORITHM,
                     chunk: DEFAULT_CHUNK_SIZE, max_records: MAX_RECORDS,
-                    max_record_bytes: MAX_RECORD_BYTES)
+                    max_record_bytes: MAX_RECORD_BYTES, native: :auto)
         digest = OpenSSL::Digest.new(algorithm.to_s)
         emitted = 0
         stream_records(io, sorted: sorted, chunk: chunk,
                            max_records: max_records,
-                           max_record_bytes: max_record_bytes) do |record|
+                           max_record_bytes: max_record_bytes,
+                           native: native) do |record|
           digest.update("\n") if emitted.positive?
           digest.update(record)
           emitted += 1
@@ -179,11 +197,11 @@ module Canon
 
       # Canonical records of +input+, in canonical order.
       # @api private
-      def canonical_records(input, sorted:, max_records:)
+      def canonical_records(input, sorted:, max_records:, native: :auto)
         ensure_string!(input, "JSON Lines")
         check_record_count!(input, max_records)
         records = input.lines.each_with_index.map do |raw, index|
-          canonical_record(raw, index + 1)
+          canonical_record(raw, index + 1, native: native)
         end
         sorted ? records.sort : records
       end
@@ -192,9 +210,9 @@ module Canon
       # Canonicalize one record (raw line text, with or without its line
       # ending). A trailing `\r` (the CR of CRLF) is stripped first.
       # @api private
-      def canonical_record(raw, line)
+      def canonical_record(raw, line, native: :auto)
         text = raw.delete_suffix("\n").delete_suffix("\r")
-        Canon::Json::JCS.canonicalize(to_utf8(text, line))
+        Canon::Json::JCS.canonicalize(to_utf8(text, line), native: native)
       rescue Canon::Json::JCS::Error, ::Yeptris::JSON::ParseError => e
         raise Canon::JsonlParseError.new(line, e.message)
       end
@@ -216,7 +234,7 @@ module Canon
       # Yield the canonical records read from +io+ in canonical order.
       # @api private
       def stream_records(io, sorted:, chunk:, max_records:,
-                         max_record_bytes:, &emit)
+                         max_record_bytes:, native: :auto, &emit)
         pending = +"".b
         line = 0
         buffered = []
@@ -238,7 +256,7 @@ module Canon
             rest = rest.byteslice(newline + 1, rest.bytesize - newline - 1)
             line += 1
             check_records_limit!(line, max_records)
-            handle.call(canonical_record(pending, line))
+            handle.call(canonical_record(pending, line, native: native))
             pending = +"".b
           end
           next if rest.empty?
@@ -249,7 +267,7 @@ module Canon
         unless pending.empty?
           line += 1
           check_records_limit!(line, max_records)
-          handle.call(canonical_record(pending, line))
+          handle.call(canonical_record(pending, line, native: native))
         end
         buffered.sort.each(&emit) if sorted
       end

@@ -161,6 +161,64 @@ module Canon
       end
     end
 
+    # Feature detection for the native fast paths. Returns a frozen
+    # Hash describing whether the compiled extension is loaded, its
+    # version, the operations and formats it serves, and the paths that
+    # automatically route through it under `native: :auto`.
+    #
+    # Both the loaded and the pure-Ruby fallback shapes contain the same
+    # keys (`operations` always has every operation group); when the
+    # extension is absent, list values are empty and boolean values are
+    # false.
+    #
+    # @return [Hash] frozen capability description
+    def self.capabilities
+      return UNAVAILABLE_CAPABILITIES unless available?
+
+      {
+        available: true,
+        version: version,
+        operations: AVAILABLE_CAPABILITY_OPERATIONS,
+        automatic: AUTOMATIC_CAPABILITY_PATHS,
+      }.freeze
+    end
+
+    # Capability groups and automatic-routing paths returned by
+    # {capabilities} when the extension is loaded.
+    AVAILABLE_CAPABILITY_OPERATIONS = {
+      canonicalization: %i[xml json yaml html].freeze,
+      streaming: %i[xml json yaml].freeze,
+      jcs: true,
+      cbor: true,
+      rdfc: true,
+      semantic_diff: %i[xml json yaml].freeze,
+      merge: %i[json yaml].freeze,
+      patch: %i[xml json yaml].freeze,
+    }.freeze
+
+    # Paths that automatically select the native engine under
+    # `native: :auto` when the extension is loaded.
+    AUTOMATIC_CAPABILITY_PATHS = %i[
+      jcs cbor rdfc xml_streaming semantic_diff merge
+    ].freeze
+
+    # Capability description when the extension is not built.
+    UNAVAILABLE_CAPABILITIES = {
+      available: false,
+      version: nil,
+      operations: {
+        canonicalization: [].freeze,
+        streaming: [].freeze,
+        jcs: false,
+        cbor: false,
+        rdfc: false,
+        semantic_diff: [].freeze,
+        merge: [].freeze,
+        patch: [].freeze,
+      }.freeze,
+      automatic: [].freeze,
+    }.freeze
+
     # Installed only when no compiled extension was loaded: the
     # absent-extension surface answers `available? == false` and raises
     # NotBuiltError with the build instructions on use.
