@@ -38,10 +38,14 @@ class BenchmarkGate
 
   # Process CPU time is absent on Windows Ruby; the monotonic clock
   # keeps the ratio against the calibration loop meaningful there too.
-  PROCESS_CLOCK = if Process.const_defined?(:CLOCK_PROCESS_CPUTIME_ID)
-                    Process::CLOCK_PROCESS_CPUTIME_ID
-                  else
+  # Process CPU time is absent or returns non-advancing/NaN readings on
+  # Windows Ruby; the monotonic clock keeps the ratio against the
+  # calibration loop meaningful there too.
+  PROCESS_CLOCK = if RUBY_PLATFORM.match?(/mswin|mingw/) ||
+      !Process.const_defined?(:CLOCK_PROCESS_CPUTIME_ID)
                     Process::CLOCK_MONOTONIC
+                  else
+                    Process::CLOCK_PROCESS_CPUTIME_ID
                   end
 
   XML_DOC = '<root a="1" b="2"><child x="10">text</child><child/>' \
