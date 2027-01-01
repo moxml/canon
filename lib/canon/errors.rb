@@ -285,4 +285,26 @@ module Canon
       super("JSON Lines parse error on line #{line}: #{reason}")
     end
   end
+
+  # Base error class for the PDF text extraction lane (moxml/canon#537).
+  class PdfError < Error; end
+
+  # Raised when a PDF document is structurally malformed: no `%PDF-`
+  # header, missing `%%EOF`, truncated or unexpected tokens, invalid
+  # stream lengths, a missing catalog/pages tree or a page tree cycle.
+  class MalformedPdfError < PdfError; end
+
+  # Raised when a PDF document is encrypted (`/Encrypt` in a trailer or
+  # cross-reference stream dictionary).
+  class EncryptedPdfError < PdfError; end
+
+  # Raised when a PDF document uses a feature outside the text
+  # extraction scope: an unsupported stream filter or predictor, a
+  # composite (Type0) font without a ToUnicode CMap or an unsupported
+  # font encoding.
+  class UnsupportedPdfError < PdfError; end
+
+  # Raised when an input PDF, decoded stream, extracted page count or
+  # extracted text exceeds the configured limits.
+  class PdfSizeLimitError < PdfError; end
 end
