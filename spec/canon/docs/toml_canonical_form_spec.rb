@@ -27,7 +27,7 @@ RSpec.describe "toml-canonical-form document review" do
       Canon::Toml.canonical_form Canon::Toml.canonical_digest
       Canon::Toml.equivalent? Canon::Toml.diff Canon::Toml.parse
       Canon::Toml.format Canon::Toml.value_text Canon::Toml.available?
-      Canon::Toml.engine! Canon.toml_canonical_form
+      Moxml::TOML Moxml::FormatParseError Canon.toml_canonical_form
       Canon.toml_canonical_digest Canon.toml_equivalent? Canon.toml_diff
     ].each do |token|
       expect(doc).to include(token), "entry point #{token} not documented"

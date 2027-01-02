@@ -33,10 +33,10 @@ module TomlSuiteGate
     return :failed unless Canon::Toml.canonical_form(canonical) == canonical
     return :failed unless Canon::Toml.equivalent?(input, canonical)
 
-    # The canonical form is portable to a strict TOML 1.0 parser
-    # (teptris's own strict-mode token is :toml_1_0).
+    # The canonical form is portable to a strict TOML 1.0 parser (the
+    # moxml TOML face's strict-mode token is :toml_1_0).
     strict_mode = :toml_1_0 # rubocop:disable Naming/VariableNumber
-    Teptris::TOML.load(canonical, strict: strict_mode)
+    Moxml::TOML.parse(canonical, strict: strict_mode)
     :passed
   rescue StandardError
     :failed
@@ -572,10 +572,10 @@ RSpec.describe Canon::Toml do
           expect(described_class.canonical_form(canonical)).to eq(canonical), path
           expect(described_class.equivalent?(input, canonical)).to be(true), path
           # The canonical form is portable to a strict TOML 1.0 parser
-          # (teptris's own strict-mode token is :toml_1_0).
+          # (the moxml TOML face's strict-mode token is :toml_1_0).
           # rubocop:disable-next Naming/VariableNumber
           strict_mode = :toml_1_0
-          expect { Teptris::TOML.load(canonical, strict: strict_mode) }
+          expect { Moxml::TOML.parse(canonical, strict: strict_mode) }
             .not_to raise_error
         end
         invalid.each do |path|

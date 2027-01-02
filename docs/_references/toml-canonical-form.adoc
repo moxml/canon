@@ -28,20 +28,20 @@ syntax, so a canonical document is portable to every TOML 1.0 parser.
 
 == 2. Engine
 
-TOML 1.1 parsing runs on the `teptris` gem (libteptris), loaded lazily
-on first use through `Canon::Toml.engine!`. When the gem is not
-loadable (it is not a gemspec dependency of canon), every engine-backed
-call raises `Canon::TomlUnavailableError` naming the requirement, and
+TOML 1.1 parsing runs through the moxml TOML face (`Moxml::TOML`,
+over the optional `teptris` engine gem), loaded lazily on first use.
+When the engine gem is not loadable (it is not a gemspec dependency of
+canon), every engine-backed call raises
+`Canon::TomlUnavailableError` naming the requirement, and
 `Canon::Toml.available?` returns false. The source is parsed with
-`Teptris::TOML.load_doc` and the engine's canonical emission
-(`Teptris::TOML.dump_doc`) is read back into the value tree by
-`Canon::Toml::Reader`: the binding's Ruby object graph is lossy for
-local times (they materialize as Strings, rounded to milliseconds, and
-cannot be told apart from string values) and its `datetime_policy:
-:string` view drops fractional seconds, while the emitted text carries
-every TOML type exactly. Canonical emission, comparison and the digest
-are canon's own (`Canon::Toml::Emitter`), shared byte-for-byte with
-canon-rs.
+`Moxml::TOML.document` and the retained document's canonical emission
+(`#dump`) is read back into the value tree by `Canon::Toml::Reader`:
+the engine's Ruby object graph is lossy for local times (they
+materialize as Strings, rounded to milliseconds, and cannot be told
+apart from string values) and its `datetime_policy: :string` view drops
+fractional seconds, while the emitted text carries every TOML type
+exactly. Canonical emission, comparison and the digest are canon's own
+(`Canon::Toml::Emitter`), shared byte-for-byte with canon-rs.
 
 == 3. Canonical form rules
 
@@ -178,9 +178,10 @@ key-order difference.
 == 7. Errors
 
 `Canon::TomlError` is the base class: `Canon::TomlParseError` for
-malformed TOML (the teptris diagnostic with its 1-based `line` and
-`column`, formatted as `... (line N, column M)`), and
-`Canon::TomlUnavailableError` when the teptris gem is not loadable. The
+malformed TOML (the engine diagnostic carried by
+`Moxml::FormatParseError` with its 1-based `line` and `column`,
+formatted as `... (line N, column M)`), and
+`Canon::TomlUnavailableError` when the engine gem is not loadable. The
 hazard limits raise `Canon::SizeLimitExceededError` rather than
 `Canon::TomlError`.
 
