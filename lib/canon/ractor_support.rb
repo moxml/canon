@@ -24,6 +24,14 @@ module Canon
       !defined?(::Ractor) || ::Ractor.current == ::Ractor.main
     end
 
+    # True on Rubies whose worker Ractors cannot require or autoload
+    # (Ruby < 3.4; 3.4+ makes both Ractor-safe).
+    def legacy_ractor_loading?
+      major, minor = RUBY_VERSION.split(".").map(&:to_i)
+      defined?(::Ractor) && RUBY_ENGINE == "ruby" &&
+        (major < 3 || (major == 3 && minor < 4))
+    end
+
     # Deep-freeze +value+ and mark it shareable — the form a table read
     # from a non-main Ractor must have.
     def shareable_value(value)

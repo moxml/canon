@@ -556,6 +556,13 @@ require "canon/xml_parsing"
 require "canon/yaml_backend"
 require "canon/yaml_parsing"
 require "canon/json_parsing"
+# moxml's format faces load their engine gems lazily on the first face
+# call. Ruby < 3.4 cannot require or autoload from a worker Ractor, so
+# warm the engines on the main Ractor at load time — the eager engine
+# load canon had before the moxml faces — keeping worker Ractors
+# working on those Rubies (moxml's {Moxml.preload_for_ractors!}
+# contract). Ruby 3.4+ loads engines lazily in workers itself.
+Moxml.preload_for_ractors! if Canon::RactorSupport.legacy_ractor_loading?
 require "canon/config"
 require "canon/data_model"
 require "canon/xml"
