@@ -73,10 +73,10 @@ comparison, testing, digital signatures, and human-readable output."
   # Owner call: forward-pin the 0.6 series alongside lutaml
   # (lutaml/lutaml#1062).
   spec.add_dependency "leptris", "~> 1.10.1"
-  # 0.6.102 warms the format engines in Moxml.preload_for_ractors! on
-  # Ruby < 3.4, where a worker Ractor cannot require/autoload them;
-  # 0.6.104 adds the JSON face's non_finite: :engine fast path.
-  spec.add_dependency "moxml", "~> 0.6.104"
+  # 0.7.0 aligns canon 0.4.0 to the moxml engine 0.7 line; it carries
+  # the Ruby < 3.4 preload_for_ractors! engine warm (0.6.102) and the
+  # JSON face's non_finite: :engine fast path (0.6.104).
+  spec.add_dependency "moxml", "~> 0.7.0"
   spec.add_dependency "paint"
   spec.add_dependency "rainbow"
   spec.add_dependency "table_tennis"
