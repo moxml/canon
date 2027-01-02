@@ -13,6 +13,10 @@ crate-type = ["cdylib"]
 
 [dependencies]
 magnus = { version = "=0.9.5", features = ["rb-sys"] }
+# magnus disables rb-sys default features; Ruby 4.1 has no precompiled
+# stable-API candidate in rb-sys 0.9.130, so enable the compiled fallback
+# explicitly (the error rb-sys build emits on Ruby 4.1 names this feature).
+rb-sys = { version = "0.9.130", default-features = false, features = ["stable-api-compiled-fallback"] }
 # The vendored engines compile leptris and yeptris from their bundled
 # sources (a C compiler is the only requirement; no cmake, no system
 # install, no LEPTRIS_LIB_PATH/YEPTRIS_LIB_PATH).
