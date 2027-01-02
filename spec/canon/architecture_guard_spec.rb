@@ -17,7 +17,9 @@ require "spec_helper"
 #   fallback, the fixture_ready display pretty-printers and the XSD
 #   validation lane).
 #
-# The gemspec guard pins the dependency side: no direct engine gems.
+# The gemspec guard pins the dependency side: no direct yeptris/teptris
+# engine gems; leptris remains the declared XML engine until moxml owns
+# the engine gem dependency.
 module CanonArchitectureGuard
   LIB_ROOT = File.expand_path("../../lib", __dir__)
   GEMSPEC_PATH = File.expand_path("../../canon.gemspec", __dir__)
@@ -137,13 +139,18 @@ RSpec.describe "Canon architecture guard (moxml/canon#556)" do
 
   it "keeps the direct engine dependencies out of canon.gemspec" do
     gemspec = CanonArchitectureGuard.gemspec_code
-    %w[leptris yeptris teptris].each do |gem|
+    %w[yeptris teptris].each do |gem|
       declared = gemspec.match?(/add_dependency\s+["']#{gem}["']/)
       expect(declared).to be(false),
                           "canon.gemspec must not declare the direct " \
                           "engine gem #{gem}"
     end
     expect(gemspec).to match(/add_dependency\s+["']moxml["']/)
+    # leptris is the declared XML engine until moxml's gemspec owns the
+    # engine dependency: moxml's default adapter prefers leptris when
+    # installed but does not declare it, and nokogiri is deliberately not
+    # a canon dependency.
+    expect(gemspec).to match(/add_dependency\s+["']leptris["']/)
   end
 
   it "routes YAML parsing through the moxml YAML face" do

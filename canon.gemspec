@@ -54,10 +54,15 @@ comparison, testing, digital signatures, and human-readable output."
 
   spec.add_dependency "diff-lcs"
   # The format engines are owned by moxml: canon talks to moxml's XML/HTML,
-  # JSON, YAML, TOML and CBOR faces and declares no direct engine
-  # dependency (moxml/canon#556). moxml depends on yeptris (JSON/YAML/CBOR);
-  # the optional teptris TOML engine is loaded lazily through the moxml
-  # TOML face and its absence surfaces as Canon::TomlUnavailableError.
+  # JSON, YAML, TOML and CBOR faces (moxml/canon#556). moxml depends on
+  # yeptris (JSON/YAML/CBOR), so canon declares no yeptris dependency; the
+  # optional teptris TOML engine is loaded lazily through the moxml TOML
+  # face and its absence surfaces as Canon::TomlUnavailableError.
+  # leptris stays the declared XML engine: moxml's default adapter prefers
+  # leptris when it is installed (its gemspec does not declare it yet), so
+  # without this dependency a gem install would fall back to nokogiri,
+  # which canon deliberately does not depend on. Drop it once moxml owns
+  # the engine gem dependency.
   # Nokogiri is deliberately NOT a runtime dependency: canon's XML engine
   # runs on moxml's resolved adapter (leptris when installed, which ships
   # native gems for every platform; nokogiri otherwise), and Nokogiri is
@@ -67,6 +72,7 @@ comparison, testing, digital signatures, and human-readable output."
   # (lutaml/moxml#516, phase 4); canon runs on the leptris adapter.
   # Owner call: forward-pin the 0.6 series alongside lutaml
   # (lutaml/lutaml#1062).
+  spec.add_dependency "leptris", "~> 1.10.1"
   spec.add_dependency "moxml", "~> 0.6.100"
   spec.add_dependency "paint"
   spec.add_dependency "rainbow"
