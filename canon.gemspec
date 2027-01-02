@@ -73,7 +73,9 @@ comparison, testing, digital signatures, and human-readable output."
   # Owner call: forward-pin the 0.6 series alongside lutaml
   # (lutaml/lutaml#1062).
   spec.add_dependency "leptris", "~> 1.10.1"
-  spec.add_dependency "moxml", "~> 0.6.100"
+  # 0.6.102 warms the format engines in Moxml.preload_for_ractors! on
+  # Ruby < 3.4, where a worker Ractor cannot require/autoload them.
+  spec.add_dependency "moxml", "~> 0.6.102"
   spec.add_dependency "paint"
   spec.add_dependency "rainbow"
   spec.add_dependency "table_tennis"
