@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ruby-version: ["3.3", "4.0"]
+        ruby-version: ["3.3", "4.1"]
     steps:
       - uses: actions/checkout@v4
 
