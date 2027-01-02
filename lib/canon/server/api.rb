@@ -106,10 +106,10 @@ module Canon
         error_response(Error.new(413, "payload_too_large", e.message))
       rescue Canon::PatchError => e
         error_response(Error.new(422, "patch_failed", e.message))
+      rescue Moxml::FormatParseError => e
+        error_response(Error.new(400, "invalid_json", e.message.to_s.strip))
       rescue Moxml::ParseError, Canon::ValidationError, Psych::SyntaxError => e
         error_response(Error.new(400, "invalid_document", e.message.to_s.strip))
-      rescue ::Yeptris::JSON::ParseError => e
-        error_response(Error.new(400, "invalid_json", e.message.to_s.strip))
       rescue Canon::Error => e
         error_response(Error.new(422, "processing_error", e.message.to_s.strip))
       rescue StandardError
@@ -490,7 +490,7 @@ module Canon
                           "Request body must be a JSON object")
         end
         parsed
-      rescue ::Yeptris::JSON::ParseError => e
+      rescue Moxml::FormatParseError => e
         raise Error.new(400, "invalid_json",
                         "Malformed JSON request body: #{e.message}")
       end
@@ -601,7 +601,7 @@ module Canon
 
       def validate_json_document!(content)
         Canon::JsonParsing.parse(content)
-      rescue ::Yeptris::JSON::ParseError => e
+      rescue Moxml::FormatParseError => e
         raise Error.new(400, "invalid_document", "JSON parse error: #{e.message}")
       end
 

@@ -47,14 +47,14 @@ module JsonSuiteGate
     Canon::Comparison.equivalent?(item[:json], once, format: :json) ? :passed : :failed
   rescue Canon::ValidationError
     :strict_duplicate
-  rescue Canon::Error, Yeptris::JSON::ParseError
+  rescue Canon::Error, Moxml::FormatParseError
     :failed
   end
 
   def n_outcome(item)
     format_or_raise(item[:json])
     :failed
-  rescue Canon::Error, Yeptris::JSON::ParseError
+  rescue Canon::Error, Moxml::FormatParseError
     :passed
   end
 
@@ -63,7 +63,7 @@ module JsonSuiteGate
     return :failed unless format_or_raise(once) == once
 
     Canon::Comparison.equivalent?(item[:json], once, format: :json) ? :passed : :failed
-  rescue Canon::Error, Yeptris::JSON::ParseError
+  rescue Canon::Error, Moxml::FormatParseError
     :passed
   end
 end
@@ -104,7 +104,7 @@ RSpec.describe "JSONTestSuite canon-level gate" do
         # decision (the duplicate-key pair: JSONTestSuite tags y_
         # because RFC 8259 allows duplicates syntactically, but
         # canon's strict surface rejects them by contract) — owned,
-        # not a parse bug. A bare Yeptris::JSON::ParseError below still fails.
+        # not a parse bug. A bare Moxml::FormatParseError below still fails.
         next
       end
       twice = JsonSuiteGate.format_or_raise(once)
@@ -112,7 +112,7 @@ RSpec.describe "JSONTestSuite canon-level gate" do
       unless Canon::Comparison.equivalent?(c[:json], once, format: :json)
         failures << "#{c[:id]}: canonical form not equivalent to source"
       end
-    rescue Canon::Error, Yeptris::JSON::ParseError
+    rescue Canon::Error, Moxml::FormatParseError
       failures << "#{c[:id]}: rejected but tagged y_"
     end
     expect(failures).to be_empty, failures.join("\n")
@@ -123,7 +123,7 @@ RSpec.describe "JSONTestSuite canon-level gate" do
     reject.each do |c|
       once = JsonSuiteGate.format_or_raise(c[:json])
       accepted << c[:id] if once
-    rescue Canon::Error, Yeptris::JSON::ParseError
+    rescue Canon::Error, Moxml::FormatParseError
       next
     end
     expect(accepted).to be_empty, "n_ cases canon accepted:\n#{accepted.join("\n")}"
@@ -134,7 +134,7 @@ RSpec.describe "JSONTestSuite canon-level gate" do
     impl_defined.each do |c|
       once = begin
         JsonSuiteGate.format_or_raise(c[:json])
-      rescue Canon::Error, Yeptris::JSON::ParseError
+      rescue Canon::Error, Moxml::FormatParseError
         next
       end
       twice = JsonSuiteGate.format_or_raise(once)

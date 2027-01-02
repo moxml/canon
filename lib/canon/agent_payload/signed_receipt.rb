@@ -182,7 +182,7 @@ module Canon
             ::Canon::JsonParsing.parse(receipt, strict_duplicate_keys: true)
           end
         hash.is_a?(Hash) ? hash : nil
-      rescue ::Yeptris::JSON::ParseError, ::Yeptris::ParseError
+      rescue Moxml::FormatParseError
         nil
       end
 
@@ -276,7 +276,7 @@ module Canon
               parsed = ::Canon::JsonParsing.parse(
                 document, strict_duplicate_keys: true
               )
-            rescue ::Yeptris::JSON::ParseError, ::Yeptris::ParseError
+            rescue Moxml::FormatParseError
               return nil
             end
             return parsed if parsed.is_a?(Hash)
@@ -292,7 +292,7 @@ module Canon
             document = ::Canon::JsonParsing.parse(
               document, strict_duplicate_keys: true
             )
-          rescue ::Yeptris::JSON::ParseError, ::Yeptris::ParseError
+          rescue Moxml::FormatParseError
             return nil
           end
         end

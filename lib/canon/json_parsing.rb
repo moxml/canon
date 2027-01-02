@@ -1,12 +1,13 @@
 # frozen_string_literal: true
 
+require "moxml"
 require "yeptris"
 
 module Canon
-  # The only place canon talks to a JSON engine: the yeptris C engine
-  # (Yeptris::JSON — the strict JSON surface pinned to exact
-  # JSON.parse semantics upstream). Canon does not use the stdlib
-  # json gem.
+  # The only place canon talks to a JSON engine: the moxml JSON face
+  # (`Moxml::JSON`, over the yeptris C engine — the strict JSON surface
+  # pinned to exact JSON.parse semantics upstream). Canon does not use
+  # the stdlib json gem.
   module JsonParsing
     module_function
 
@@ -17,10 +18,10 @@ module Canon
     #   keys in the engine's own scan (RFC 7493 / I-JSON, whatever the
     #   resolved json gem's default contract is)
     # @return [Object] the parsed Ruby document
+    # @raise [Moxml::FormatParseError] on malformed JSON or duplicate keys
     def parse(json, strict_duplicate_keys: false)
       Canon::Limits.check_json_input!(json, format: :json)
-      ::Yeptris::JSON.load(json,
-                           strict_duplicate_keys: strict_duplicate_keys)
+      Moxml::JSON.parse(json, strict: strict_duplicate_keys)
     end
 
     # Generate compact JSON text.
@@ -28,7 +29,7 @@ module Canon
     # @param obj [Object] the Ruby document
     # @return [String] the JSON text
     def generate(obj)
-      ::Yeptris::JSON.dump(obj)
+      Moxml::JSON.serialize(obj)
     end
 
     # Generate pretty-printed JSON text.
@@ -38,7 +39,9 @@ module Canon
     # and allocates ~20x fewer objects than Yeptris::JSON.dump(pretty:
     # true), whose document is built by a per-node Ruby walk. The
     # output is byte-identical (the document writer's trailing newline
-    # is stripped).
+    # is stripped). The moxml JSON face does not expose this native
+    # document lane yet (moxml/moxml-ruby#1034); once it does this
+    # gateway moves to it and the direct engine reference goes.
     #
     # @param obj [Object] the Ruby document
     # @param indent [String] the indent string

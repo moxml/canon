@@ -47,7 +47,7 @@ module Canon
       # the C parse instead of a Ruby pre-scan of the whole document.
       def parse_document(json)
         Canon::JsonParsing.parse(json, strict_duplicate_keys: true)
-      rescue ::Yeptris::JSON::ParseError => e
+      rescue Moxml::FormatParseError => e
         raise Error, e.message
       end
 

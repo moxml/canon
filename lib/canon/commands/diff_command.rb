@@ -72,7 +72,7 @@ module Canon
         exit exit_status(result)
       rescue Errno::ENOENT => e
         error!(e.message)
-      rescue ::Yeptris::JSON::ParseError => e
+      rescue Moxml::FormatParseError => e
         error!("Error parsing JSON: #{e.message}")
       rescue Psych::SyntaxError => e
         error!("Error parsing YAML: #{e.message}")

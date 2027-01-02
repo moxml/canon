@@ -669,7 +669,7 @@ module Canon
         when String
           begin
             Canon::JsonParsing.parse(document, strict_duplicate_keys: true)
-          rescue ::Yeptris::JSON::ParseError, ::Yeptris::ParseError => e
+          rescue Moxml::FormatParseError => e
             raise Error.new("malformed JSON document: #{e.message}",
                             reason: :malformed_json), cause: e
           end

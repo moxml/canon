@@ -78,8 +78,7 @@ module Canon
         stringify(header)
       rescue Error
         raise
-      rescue ::Canon::Error, ::Yeptris::JSON::ParseError,
-             ::Yeptris::ParseError, Encoding::InvalidByteSequenceError => e
+      rescue ::Canon::Error, Moxml::FormatParseError, Encoding::InvalidByteSequenceError => e
         raise Error.new("invalid JWS protected header: #{e.message}",
                         reason: :invalid_jws_header), cause: e
       end

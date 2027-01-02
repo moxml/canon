@@ -41,7 +41,7 @@ module Canon
         abort "Error: #{e.message}"
       rescue Canon::Error => e
         abort "Error: #{e.message}"
-      rescue ::Yeptris::JSON::ParseError => e
+      rescue Moxml::FormatParseError => e
         abort "Error parsing JSON: #{e.message}"
       rescue Psych::SyntaxError => e
         abort "Error parsing YAML: #{e.message}"

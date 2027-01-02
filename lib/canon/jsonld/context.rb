@@ -157,7 +157,7 @@ module Canon
 
       def parse_json_text(text, what)
         Canon::JsonParsing.parse(text, strict_duplicate_keys: true)
-      rescue ::Yeptris::JSON::ParseError, ::Yeptris::ParseError => e
+      rescue Moxml::FormatParseError => e
         raise jsonld_error("#{what}: #{e.message}")
       end
 
