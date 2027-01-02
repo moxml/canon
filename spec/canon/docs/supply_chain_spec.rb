@@ -45,9 +45,9 @@ RSpec.describe "Supply-chain assurance document review" do
       .to eq(CanonSupplyChain.notices_content)
     expect(CanonSupplyChain.license_violations_all).to eq([])
     expect(CanonSupplyChain.runtime_specs.keys)
-      .to include("moxml", "leptris", "yeptris", "diff-lcs")
+      .to include("moxml", "yeptris", "diff-lcs")
     expect(CanonSupplyChain.build_specs.keys)
-      .to include("rspec", "rubocop")
+      .to include("leptris", "rspec", "rubocop")
   end
 
   it "verifies the Rust license manifest against Cargo.lock" do
@@ -101,8 +101,8 @@ RSpec.describe "Supply-chain assurance document review" do
     canon_deps = sbom["dependencies"].find do |entry|
       entry["ref"] == sbom["metadata"]["component"]["bom-ref"]
     end
-    expect(canon_deps["dependsOn"]).to include("pkg:gems/leptris@" \
-                                               "#{CanonSupplyChain.resolved_specs['leptris'].version}")
+    expect(canon_deps["dependsOn"]).to include("pkg:gems/moxml@" \
+                                               "#{CanonSupplyChain.resolved_specs['moxml'].version}")
     direct_runtime = components.select do |item|
       item["scope"] == "required" &&
         CanonSupplyChain.direct_runtime_names.include?(item["name"])

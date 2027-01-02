@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require "yaml"
-
 module Canon
   module Formatters
     # YAML formatter for canonicalization

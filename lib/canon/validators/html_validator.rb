@@ -1,8 +1,5 @@
 # frozen_string_literal: true
 
-require "leptris" # a hard runtime dependency — the HTML5 lint lane
-# uses the engine's parse-lint face (leptris#1771)
-
 module Canon
   module Validators
     # Validator for HTML input

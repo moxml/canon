@@ -13,8 +13,8 @@ module Canon
   #
   # == YAML multi-document streams
   #
-  # {Canon::Multidoc::Yaml} — document boundaries follow Ruby
-  # `Psych.parse_stream`:
+  # {Canon::Multidoc::Yaml} — document boundaries follow the moxml YAML
+  # face's stream parser (`Moxml::YAML.parse_stream`):
   #
   # * a document-less stream (empty, whitespace-only, or comments only)
   #   yields zero documents and the empty canonical stream (`""`);

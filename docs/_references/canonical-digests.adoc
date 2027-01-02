@@ -60,7 +60,9 @@ for downstream dedup stores.
 
 `Canon::Digest.digest_io(io, format, algorithm: "sha256", chunk:
 65_536, xml_profile: :c14n10_stream)` hashes the canonical form
-while reading the io — the document is never held in memory — and
+while reading the io — the XML and JSON lanes never hold the document
+in memory (the YAML lane buffers through the moxml YAML face, see
+below) — and
 `digest_file(path, format, ...)` wraps it for a path. Wherever the
 lanes claim identity the digest equals `digest(content, format)`.
 
@@ -90,10 +92,11 @@ lanes claim identity the digest equals `digest(content, format)`.
   scalars stream. The bytes are the `Canon.format_json` canonical
   shape with the strict engine's refusals (duplicate keys, lone
   surrogates, non-finite numbers, the 1000-deep nesting guard).
-* *YAML*: a top-level sequence streams item by item; any other root
-  is held as one root value. The parser is Psych's event stream, so
-  its parser-acceptance differences against yeptris (the default
-  in-memory loader) are ledgered in the same parity spec.
+* *YAML*: the io is read through the moxml YAML face
+  (`Moxml::YAML.parse`, `schema: :psych`), the first document's keys
+  are sorted and canonical bytes emit through `Canon::YamlParsing.dump`.
+  The output is byte-identical to the in-memory lane on every
+  document, so the stream-digest parity ledger is empty.
 * *HTML* has no streaming lane: `digest_io` reads the io and uses
   the in-memory lane.
 
@@ -128,8 +131,9 @@ identity — the same ledger carries the exceptions
 `spec/canon/canonicalize_stream_parity_spec.rb`). XML rides the
 SAX-fed `:c14n10_stream` C14N writer (the inclusive C14N 1.0
 rendering of section 5; only that profile is offered), JSON and YAML
-ride their streaming writers (JSON objects buffer one object, YAML
-non-sequence roots buffer one root value), and HTML has no streaming
+ride their streaming writers (JSON objects buffer one object; YAML
+buffers the io through the moxml YAML face and emits the first
+document's canonical bytes), and HTML has no streaming
 lane: it reads the io whole through the in-memory canonical form.
 The stream writers feed `Canon::Digest::OutputSink`, the buffered
 output sibling of the hashing `Sink`.

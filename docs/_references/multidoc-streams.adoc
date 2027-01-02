@@ -31,8 +31,8 @@ same bytes in both runtimes.
 
 === 2.1 Document boundaries
 
-Document boundaries follow the engine's stream parser (Ruby
-`Psych.parse_stream`; `Canon::YamlParsing.safe_load_stream`):
+Document boundaries follow the moxml YAML face's stream parser (Ruby
+`Moxml::YAML.parse_stream`; `Canon::YamlParsing.safe_load_stream`):
 
 * A *document-less* stream — empty, whitespace-only, or comments only
   — yields *zero* documents and the empty canonical stream (`""`).
@@ -46,8 +46,8 @@ Document boundaries follow the engine's stream parser (Ruby
   `\r` both canonicalize identically to `\n`.
 
 A top-level null document canonicalizes to `--- \n` on every engine:
-the Psych emitter's `YAML.dump(nil)` writes a bare `---\n`, so
-`Canon::YamlParsing.dump` pins the yeptris emitter's `--- \n` bytes
+`Canon::YamlParsing.dump` pins the moxml YAML face's
+`Moxml::YAML.serialize(..., header: true)` `--- \n` bytes
 (the streaming YAML writer and the canon-rs YAML emitter emit the same
 bytes).
 
@@ -218,6 +218,6 @@ vectors:
 | `ad53e8806d17c82d38902738d1d47d96bddaade27513466322efa0f793149dd0`
 |===
 
-The YAML digests hold on both canon YAML engines (yeptris and Psych);
-the JSON Lines digests are engine-independent (JCS on yeptris' strict
-JSON surface).
+The YAML digests hold through the moxml YAML face (backed by yeptris);
+the JSON Lines digests are engine-independent (JCS on the moxml JSON
+face's strict surface).

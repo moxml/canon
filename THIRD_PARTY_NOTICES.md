@@ -18,7 +18,6 @@ permissive or dual-licensed with a permissive choice.
 | `csv` | Ruby, BSD-2-Clause | https://github.com/ruby/csv |
 | `diff-lcs` | MIT, Artistic-1.0-Perl, GPL-2.0-or-later | https://github.com/halostatue/diff-lcs |
 | `ffi` | BSD-3-Clause | https://github.com/ffi/ffi/wiki |
-| `leptris` | MIT | https://github.com/leptris/leptris-ruby |
 | `memo_wise` | MIT | https://github.com/panorama-ed/memo_wise |
 | `moxml` | BSD-2-Clause | https://github.com/moxml/moxml-ruby |
 | `paint` | MIT | https://github.com/janlelis/paint |
@@ -41,6 +40,7 @@ permissive or dual-licensed with a permissive choice.
 | `benchmark-ips` | MIT | https://github.com/evanphx/benchmark-ips |
 | `json` | Ruby | https://github.com/ruby/json |
 | `language_server-protocol` | MIT | https://github.com/mtsmfm/language_server-protocol-ruby |
+| `leptris` | MIT | https://github.com/leptris/leptris-ruby |
 | `lint_roller` | MIT | https://github.com/standardrb/lint_roller |
 | `nokogiri` | MIT | https://nokogiri.org |
 | `openssl` | Ruby, BSD-2-Clause | https://github.com/ruby/openssl |

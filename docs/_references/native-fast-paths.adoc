@@ -136,7 +136,7 @@ semantics); TOML structured `diff` keeps the pure-Ruby comparison
 because the native `DiffValue` shape differs from the Ruby
 `Toml::Difference` canonical-spelling shape; streaming JSON stays on
 the pure-Ruby pretty-form JSON contract; streaming YAML stays on the
-pure-Ruby Psych-event writer by default because canon-rs YAML differs
+pure-Ruby moxml YAML-face writer by default because canon-rs YAML differs
 on the yaml-test-suite corpus (`native: true` opts into the native YAML
 stream explicitly). Pure-Ruby fallback and explicit `native: false`
 always work.

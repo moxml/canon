@@ -37,15 +37,16 @@ Key features:
 * **Multiple interfaces**: Ruby API, CLI, RSpec matchers
 * **Smart diff output**: By-line or by-object modes with syntax highlighting
 * **Precompiled native extensions**: platform-tagged gems carry the optional native extension without a local Rust toolchain; see `docs/_references/native-build.adoc`.
-* **Fast native engines, zero mandatory C deps**:
-** XML on https://github.com/leptris/leptris[libleptris] (via moxml) whenever
-   installed — Nokogiri otherwise; HTML comparison parses through the engine's
-   WHATWG fragment mode. Both byte-compatible, engine
-   parity is spec-gated
-** JSON on https://github.com/leptris/yeptris[libyeptris]' strict JSON surface
-   (yeptris is a required gem — platform gems, zero compilation)
-** YAML on yeptris (default — byte-parity with Psych, gated by the dump
-   corpus in the suite); Psych via `CANON_YAML_BACKEND=psych`
+* **Fast native engines, zero mandatory C deps** (all format engines are
+  reached through https://github.com/moxml/moxml-ruby[moxml]; canon declares
+  no direct engine dependency):
+** XML/HTML on https://github.com/leptris/leptris[libleptris] (via moxml)
+   whenever installed — Nokogiri otherwise; HTML comparison parses through the
+   engine's WHATWG fragment mode. Both byte-compatible, engine parity is
+   spec-gated
+** JSON and YAML on https://github.com/leptris/yeptris[libyeptris] through
+   moxml's JSON and YAML faces (moxml depends on yeptris — platform gems,
+   zero compilation; YAML uses the Psych-compatible schema, `schema: :psych`)
 
 == When to use formatting vs comparison
 
@@ -337,10 +338,11 @@ form**] for the full specification.
 
 === Canonical TOML (TOML 1.1)
 
-TOML runs on the `teptris` gem (libteptris, the TOML 1.1 parser), loaded
-lazily; when the gem is not loadable `Canon::Toml.available?` is false
-and engine-backed calls raise `Canon::TomlUnavailableError` naming the
-requirement (the gem is not a gemspec dependency of canon yet — install
+TOML runs through moxml's TOML face (`Moxml::TOML`), backed by the optional
+`teptris` gem (libteptris, the TOML 1.1 parser), loaded lazily; when the
+engine gem is not loadable `Canon::Toml.available?` is false and
+engine-backed calls raise `Canon::TomlUnavailableError` naming the
+requirement (the gem is not a gemspec dependency of canon — install
 `teptris` alongside canon to use the TOML lane).
 
 [source,ruby]
@@ -1408,16 +1410,16 @@ Canon is engine-agnostic across its formats:
 
 * **XML**: libleptris via moxml whenever installed (parse, comparison, C14N,
   pretty-printing); raw Nokogiri otherwise. HTML comparison parses through the
-  engine's WHATWG fragment mode (Canon trees, since 0.3.86); Nokogiri serves
-  HTML display modes, canonical formatters, and the semantic data model.
+  engine's WHATWG fragment mode (Canon trees, since 0.3.86).
   `CANON_XML_BACKEND=nokogiri|moxml` forces either engine; parity between the
   two is spec-gated (`spec/canon/xml/engine_parity_spec.rb`).
-* **JSON**: yeptris' strict JSON surface (`Yeptris::JSON` via
-  `Canon::JsonParsing`); yeptris is a required gem (platform gems — zero
-  compilation) and there is no stdlib JSON fallback.
-* **YAML**: yeptris when loadable (the default — ≈3x loads, byte-parity
-  with Psych), Psych otherwise; `CANON_YAML_BACKEND=psych` forces Psych.
-  Parity is spec-gated (`spec/canon/yaml_engine_parity_spec.rb`).
+* **JSON**: moxml's JSON face (`Moxml::JSON` via `Canon::JsonParsing`) —
+  yeptris' strict JSON surface (moxml depends on yeptris — platform gems,
+  zero compilation) and there is no stdlib JSON fallback.
+* **YAML**: moxml's YAML face (`Moxml::YAML` via `Canon::YamlParsing`) —
+  yeptris with the Psych-compatible schema (`schema: :psych`); engine
+  selection belongs to moxml. Parity is spec-gated
+  (`spec/canon/yaml_engine_parity_spec.rb`).
 
 === SAX Parser
 

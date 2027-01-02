@@ -43,13 +43,13 @@ Canon provides validators for all structured formats:
 |Nokogiri strict parser with detailed syntax error reporting
 
 |HTML
-|Nokogiri HTML parser (lenient for HTML quirks)
+|moxml HTML parser (WHATWG mode, lenient for HTML quirks)
 
 |JSON
-|Ruby JSON parser with position tracking
+|moxml JSON parser (strict surface) with position tracking
 
 |YAML
-|Psych YAML parser with error context
+|moxml YAML parser (Psych-compatible schema) with error context
 |===
 
 == Error Reporting
@@ -191,7 +191,8 @@ Error: `unexpected token`
 
 === YAML Validation
 
-YAML validation uses the Psych parser.
+YAML validation uses the moxml YAML face (backed by yeptris, with the
+Psych-compatible schema).
 
 **Detects**:
 * Invalid indentation

@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "set"
-require "yaml"
 
 module Canon
   module Comparison
@@ -391,7 +390,7 @@ present_side, absent_side)
       def self.build_character_visualization_map
         lib_root = File.expand_path("../..", __dir__)
         yaml_path = File.join(lib_root, "canon/diff_formatter/character_map.yml")
-        data = YAML.load_file(yaml_path)
+        data = Canon::YamlParsing.safe_load(File.read(yaml_path))
 
         data["characters"].each_with_object({}) do |char_data, map|
           char = if char_data["unicode"]

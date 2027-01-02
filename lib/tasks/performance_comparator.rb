@@ -119,7 +119,7 @@ class PerformanceComparator
     end
 
     Canon::JsonParsing.parse(stdout)
-  rescue ::Yeptris::JSON::ParseError => e
+  rescue Moxml::FormatParseError => e
     raise "Invalid JSON from #{label}: #{e.message}"
   end
 

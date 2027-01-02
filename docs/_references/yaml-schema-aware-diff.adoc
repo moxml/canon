@@ -10,7 +10,8 @@ invariants shared with the schema-aware diff engine
 == 1. Position and invariant
 
 YAML schema-aware diff is the YAML path of the L3 schema-aware diff
-engine. It parses YAML through Psych's AST into
+engine. It parses YAML through the moxml YAML node tree
+(`Moxml::YAML.document`) into
 `Canon::Schema::YAMLNative::YAMLValue` trees and builds the L2 typed
 instance graph (`Canon::Schema::TypedDocument` / `Canon::Schema::YAMLNative::TypedStream`)
 with native tag, anchor and document metadata. The wire canonical YAML
@@ -20,8 +21,8 @@ comparison: canonical bytes and digests are identical before and after.
 
 == 2. Native YAML data model
 
-`Canon::Schema::YAMLNative.parse_stream` reads a YAML stream (Psych AST)
-into a `Canon::Schema::YAMLNative::Stream` and preserves:
+`Canon::Schema::YAMLNative.parse_stream` reads a YAML stream (the moxml
+YAML node tree) into a `Canon::Schema::YAMLNative::Stream` and preserves:
 
 * scalar tags — resolved implicit tags per YAML 1.2 `:core` (default),
   `:json` and `:failsafe` schemas, plus explicit standard tags (`!!str`,
@@ -40,7 +41,7 @@ into a `Canon::Schema::YAMLNative::Stream` and preserves:
   mappings; explicit keys win over merged keys and earlier merge sources
   win over later ones;
 * multi-document streams — document boundaries follow
-  `Psych.parse_stream` (a comment-only stream has zero documents, a bare
+  `Moxml::YAML.parse_stream` (a comment-only stream has zero documents, a bare
   `---` is one null document); `Canon::Schema::YAMLNative::Stream#document_count` and
   `documents` expose the stream, with `Canon::Multidoc::MAX_DOCUMENTS` as
   the document-count hazard bound;

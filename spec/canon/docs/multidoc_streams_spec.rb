@@ -19,7 +19,7 @@ RSpec.describe "multidoc-streams document review" do
     expect(doc).to include("moxml/canon#447")
     expect(doc).to include("moxml/canon-rs#42")
     expect(doc).to include("canon_rs::multidoc")
-    expect(doc).to include("Psych.parse_stream")
+    expect(doc).to include("Moxml::YAML.parse_stream")
     expect(doc).to include("Canon::YamlParsing.safe_load_stream")
   end
 

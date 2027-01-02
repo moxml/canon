@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "openssl"
-require "yaml"
+require "psych"
 
 module Canon
   class Server

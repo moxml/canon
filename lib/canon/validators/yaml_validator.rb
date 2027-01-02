@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require "yaml"
+require "psych"
 require "date"
 require "time"
 
@@ -8,7 +8,8 @@ module Canon
   module Validators
     # Validator for YAML input
     #
-    # Validates YAML input using Ruby's YAML parser.
+    # Validates YAML input through the moxml YAML face (the
+    # Psych-compatible schema).
     # Raises detailed ValidationError with position information
     # when malformed YAML is detected.
     class YamlValidator < BaseValidator
@@ -54,9 +55,9 @@ module Canon
       def self.clean_error_message(message)
         # Remove the file path, keep the main message, and drop the
         # engine-appended " at line N column M" tail: the position is
-        # carried by the error's line/column fields (yeptris errors
-        # normalized through Psych::SyntaxError carry a second zero
-        # position suffix on top of their own).
+        # carried by the error's line/column fields (moxml YAML face
+        # errors normalized through Psych::SyntaxError carry a second
+        # zero position suffix on top of their own).
         message.gsub(/\(<unknown>\):\s*/, "").split("\n").first.strip
           .sub(/(?:\s+at line \d+[, ]+column \d+)+\z/, "")
       end
