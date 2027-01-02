@@ -39,8 +39,15 @@ LABEL org.opencontainers.image.title="canon" \
       org.opencontainers.image.licenses="BSD-2-Clause"
 
 COPY --from=build /tmp/canon.gem /tmp/canon.gem
-RUN gem install /tmp/canon.gem --no-document \
+# ffi ships no prebuilt binary for every Ruby ABI: on a new Ruby it builds
+# from source, needing a C toolchain and libffi headers. The runtime keeps
+# libffi; only the compiler packages are purged after install.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential libffi-dev \
+    && gem install /tmp/canon.gem --no-document \
     && rm -f /tmp/canon.gem \
+    && apt-get purge -y --auto-remove build-essential \
+    && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --shell /usr/sbin/nologin canon
 
 USER canon
