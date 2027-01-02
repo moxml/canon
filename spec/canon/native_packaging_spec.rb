@@ -114,7 +114,8 @@ RSpec.describe Canon::NativePackaging do
                                  "validate_prebuilt!")
       rakefile = File.read(File.join(root, "Rakefile"))
       expect(rakefile).to include("task :package", "task :verify",
-                                  "task :platforms")
+                                  "task :platforms", "CARGO_BUILD_TARGET",
+                                  "with_unbundled_env")
       script = File.join(root, "scripts/verify_native_gem.rb")
       expect(File.exist?(script)).to be(true)
       expect(File.read(script)).to include("Canon::Native.available?",
@@ -133,7 +134,9 @@ RSpec.describe Canon::NativePackaging do
       expect(platforms).to include("x86_64-linux", "arm64-darwin",
                                    "x64-mingw-ucrt")
       runs = build["steps"].filter_map { |step| step["run"] }.join("\n")
-      expect(runs).to include("native:package", "native:verify")
+      expect(runs).to include("native:package", "native:verify",
+                              "x86_64-pc-windows-gnu",
+                              "CARGO_BUILD_TARGET=x86_64-pc-windows-gnu")
       upload = build["steps"].find do |step|
         step["uses"] == "actions/upload-artifact@v4"
       end
