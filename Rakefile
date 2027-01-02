@@ -65,7 +65,13 @@ namespace :native do
       sh build_env, "cargo", "build", "--release", "--locked"
     end
 
-    profile_dir = File.join(ext_dir, "target", "release")
+    cargo_target = ENV["CARGO_BUILD_TARGET"].to_s
+    profile_dir =
+      if cargo_target.empty?
+        File.join(ext_dir, "target", "release")
+      else
+        File.join(ext_dir, "target", cargo_target, "release")
+      end
     candidates = %w[dylib so dll].map do |ext|
       File.join(profile_dir, "libcanon_native.#{ext}")
     end
@@ -95,6 +101,7 @@ namespace :native do
   desc "Build and package a precompiled platform gem " \
        "(CANON_NATIVE_PLATFORM overrides the detected platform)"
   task :package do
+    require "bundler"
     require "fileutils"
     require "rbconfig"
     require File.expand_path("lib/canon/version", __dir__)
@@ -126,7 +133,9 @@ namespace :native do
       "CANON_NATIVE_PREBUILT" => relative,
     }
     Dir.chdir(__dir__) do
-      sh env, "gem", "build", "canon.gemspec", "--output", output
+      Bundler.with_unbundled_env do
+        sh env, "gem", "build", "canon.gemspec", "--output", output
+      end
     end
     puts "native:package: #{output}"
   end

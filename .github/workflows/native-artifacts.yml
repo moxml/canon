@@ -43,7 +43,32 @@ jobs:
         bundler-cache: true
 
     - name: Set up Rust
+      if: runner.os != 'Windows'
       uses: dtolnay/rust-toolchain@stable
+
+    # RubyInstaller is built for the MinGW (target_os=mingw32) ABI and
+    # rb-sys rejects the host windows-msvc target for Ruby's headers, so
+    # the Windows leg builds for x86_64-pc-windows-gnu with the MSYS2
+    # UCRT64 gcc/ar that ruby/setup-ruby added to PATH.
+    - name: Set up Rust (Windows GNU target)
+      if: runner.os == 'Windows'
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: x86_64-pc-windows-gnu
+
+    - name: Configure the MinGW toolchain (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $gcc = (Get-Command gcc).Source
+        $ar = (Get-Command ar).Source
+        "CARGO_BUILD_TARGET=x86_64-pc-windows-gnu" | Out-File -FilePath $env:GITHUB_ENV -Append
+        "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$gcc" | Out-File -FilePath $env:GITHUB_ENV -Append
+        "CC_x86_64_pc_windows_gnu=$gcc" | Out-File -FilePath $env:GITHUB_ENV -Append
+        "AR_x86_64_pc_windows_gnu=$ar" | Out-File -FilePath $env:GITHUB_ENV -Append
+        if (Test-Path "${env:ProgramFiles}\LLVM\bin\libclang.dll") {
+          "LIBCLANG_PATH=${env:ProgramFiles}\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append
+        }
 
     - name: Build and package the platform gem
       env:

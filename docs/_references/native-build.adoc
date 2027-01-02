@@ -72,9 +72,9 @@ pushes refs/tags/v* and `workflow_dispatch`:
 |===
 |Runner |Platform tag |Ruby
 
-|ubuntu-latest |x86_64-linux |3.4
-|macos-14 |arm64-darwin |3.4
-|windows-latest |x64-mingw-ucrt |3.4
+|ubuntu-latest |x86_64-linux |4.1
+|macos-14 |arm64-darwin |4.1
+|windows-latest |x64-mingw-ucrt |4.1
 |===
 
 Each matrix leg sets up Rust (`dtolnay/rust-toolchain@stable`), runs
@@ -85,6 +85,16 @@ compiled `lib/canon/native/canon_native.*` library. On tag pushes the
 `attach-release` job downloads the artifact set with
 `actions/download-artifact@v4` and attaches every platform gem to the
 GitHub release with `gh release upload --clobber`.
+
+On Windows, RubyInstaller is built for the MinGW (`target_os=mingw32`)
+ABI and rb-sys rejects the host `windows-msvc` target for Ruby's headers;
+the Windows leg installs the `x86_64-pc-windows-gnu` Rust target and sets
+`CARGO_BUILD_TARGET=x86_64-pc-windows-gnu` with the MSYS2 UCRT64
+`gcc`/`ar` that `ruby/setup-ruby` adds to PATH. `rake native:build`
+locates the built library under `target/<CARGO_BUILD_TARGET>/release`
+when that variable is set, and `rake native:package` runs `gem build`
+inside `Bundler.with_unbundled_env` so Bundler's lockfile platform
+resolution does not reject the platform-tagged gemspec.
 
 == 4. Installing the precompiled gem
 
@@ -106,7 +116,7 @@ extension (`rake native:build`).
 == 5. Limits and fallback
 
 * Precompiled artifacts are OS/architecture specific and currently built
-  against the Ruby 3.4 SDK in the matrix above; hosts outside the matrix
+  against the Ruby 4.1 SDK in the matrix above; hosts outside the matrix
   keep the pure-Ruby fallback and can build locally with
   `bundle exec rake native:build`.
 * The pure-Ruby gem and schema-aware comparison/merge behavior are
