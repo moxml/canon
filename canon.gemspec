@@ -67,7 +67,7 @@ comparison, testing, digital signatures, and human-readable output."
   # (lutaml/moxml#516, phase 4); canon runs on the leptris adapter.
   # Owner call: forward-pin the 0.6 series alongside lutaml
   # (lutaml/lutaml#1062).
-  spec.add_dependency "moxml", "~> 0.6.56"
+  spec.add_dependency "moxml", "~> 0.6.100"
   spec.add_dependency "paint"
   spec.add_dependency "rainbow"
   spec.add_dependency "table_tennis"
