@@ -1,0 +1,10 @@
+= Changelog
+
+All notable changes to this project are documented in this file.
+
+== 0.4.1 (2027-01-02)
+
+[horizontal]
+ Changed::
+   Relax the `moxml` dependency pin to the minor-level `~> 0.7` range
+   (was `~> 0.7.0`) per the owner directive, targeting moxml 0.7.1.
