@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "moxml"
 require "openssl"
 
 module Canon
@@ -43,13 +44,14 @@ module Canon
   #
   # == Engine
   #
-  # TOML runs on the teptris gem (libteptris, the TOML 1.1 parser and
-  # emitter), loaded lazily on first use; when the gem is not
-  # installable a {TomlUnavailableError} names the requirement. The
-  # source is parsed with `Teptris::TOML.load_doc` and its canonical
-  # emission (`Teptris::TOML.dump_doc`) is read back into the value
-  # tree, because the binding's Ruby object graph is lossy for local
-  # times and fractional date-times (see {Reader}).
+  # TOML runs through the moxml TOML face (`Moxml::TOML`, the format
+  # face over the optional teptris engine), loaded lazily on first use;
+  # when the engine gem is not installable a {TomlUnavailableError}
+  # names the requirement. The source is parsed with
+  # `Moxml::TOML.document` and the retained document's canonical
+  # emission (`#dump`) is read back into the value tree, because the
+  # engine's Ruby object graph is lossy for local times and fractional
+  # date-times (see {Reader}).
   #
   # The canon-rs native engine ({Canon::Native.toml_canonical_form},
   # {Canon::Native.toml_canonical_digest}, {Canon::Native.toml_equivalent})
@@ -102,7 +104,7 @@ module Canon
     #   true/false, and {Datetime} date-times
     # @raise [TomlParseError] for malformed TOML (the engine's message
     #   with its 1-based line and column)
-    # @raise [TomlUnavailableError] when the teptris gem is not loadable
+    # @raise [TomlUnavailableError] when the teptris engine is not loadable
     # @raise [Canon::SizeLimitExceededError] for `:toml_depth` or
     #   `:toml_nodes` past the hazard limits
     def parse(source)
@@ -110,16 +112,18 @@ module Canon
         raise TomlError, "TOML input must be a String, got #{source.class}"
       end
 
-      engine = engine!
       document = begin
-        engine.load_doc(source)
-      rescue Teptris::Error => e
+        Moxml::TOML.document(source)
+      rescue Moxml::NotImplementedError => e
+        raise TomlUnavailableError, e.message
+      rescue Moxml::FormatParseError => e
         raise translate_parse_error(e)
       end
       text = begin
-        engine.dump_doc(document)
-      rescue Teptris::Error => e
-        raise TomlError, "teptris failed to emit the parsed TOML document: #{e.message}"
+        document.dump
+      rescue Moxml::FormatSerializationError => e
+        raise TomlError,
+              "the TOML engine failed to emit the parsed document: #{e.message}"
       end
       Reader.parse(text, max_nodes: MAX_NODES)
     end
@@ -206,48 +210,41 @@ module Canon
       Comparison.diff(first, second, strict_key_order: strict_key_order)
     end
 
-    # Whether the TOML engine (the teptris gem) is loadable in this
-    # process. Canon's TOML lane loads the gem lazily; when it is not
-    # part of the bundle every engine-backed call raises
-    # {TomlUnavailableError} naming the requirement.
+    # Whether the TOML engine (the optional teptris gem behind the moxml
+    # TOML face) is loadable in this process. The moxml face loads the
+    # engine lazily; when it is not part of the bundle every
+    # engine-backed call raises {TomlUnavailableError} naming the
+    # requirement.
     #
     # @return [Boolean]
     def available?
-      !engine!.nil?
-    rescue TomlUnavailableError
+      Moxml::TOML.document("")
+      true
+    rescue Moxml::NotImplementedError
       false
-    end
-
-    # Loads the teptris engine binding (lazy; raises a clear error when
-    # the gem is not installed).
-    #
-    # @return [Module] `Teptris::TOML`
-    # @raise [TomlUnavailableError] when the teptris gem is not loadable
-    def engine!
-      require "teptris" unless defined?(Teptris::TOML)
-      Teptris::TOML
-    rescue LoadError => e
-      raise TomlUnavailableError,
-            "TOML support requires the teptris gem (the libteptris TOML 1.1 binding): #{e.message}"
     end
 
     # Translates an engine failure into the canon TOML error hierarchy.
     #
-    # @param error [Teptris::Error] the engine error
+    # @param error [Moxml::FormatParseError] the moxml face error
     # @return [Canon::Error] the canonical error to raise
     def translate_parse_error(error)
-      if error.is_a?(Teptris::ParseError) && error.message.include?("nesting too deep")
+      message = error.message.to_s
+      if message.include?("nesting too deep")
         return SizeLimitExceededError.new(:toml_depth, MAX_DEPTH + 1, MAX_DEPTH)
       end
 
-      if error.is_a?(Teptris::ParseError)
+      first_line = message.lines.first.to_s.strip
+      line = error.line
+      column = error.column
+      if line.is_a?(Integer) && column.is_a?(Integer)
         return TomlParseError.new(
-          "#{error.message} (line #{error.line}, column #{error.column})",
-          line: error.line, column: error.column,
+          "#{first_line} (line #{line}, column #{column})",
+          line: line, column: column,
         )
       end
 
-      TomlParseError.new(error.message)
+      TomlParseError.new(first_line.empty? ? message : first_line)
     end
 
     # True when +source+ is a String whose bytes are valid UTF-8 (the
