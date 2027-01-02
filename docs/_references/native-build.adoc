@@ -73,7 +73,7 @@ pushes refs/tags/v* and `workflow_dispatch`:
 |Runner |Platform tag |Ruby
 
 |ubuntu-latest |x86_64-linux |4.1
-|macos-14 |arm64-darwin |4.1
+|macos-latest |arm64-darwin |4.1
 |windows-latest |x64-mingw-ucrt |4.1
 |===
 
