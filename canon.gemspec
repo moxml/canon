@@ -74,8 +74,9 @@ comparison, testing, digital signatures, and human-readable output."
   # (lutaml/lutaml#1062).
   spec.add_dependency "leptris", "~> 1.10.1"
   # 0.6.102 warms the format engines in Moxml.preload_for_ractors! on
-  # Ruby < 3.4, where a worker Ractor cannot require/autoload them.
-  spec.add_dependency "moxml", "~> 0.6.102"
+  # Ruby < 3.4, where a worker Ractor cannot require/autoload them;
+  # 0.6.104 adds the JSON face's non_finite: :engine fast path.
+  spec.add_dependency "moxml", "~> 0.6.104"
   spec.add_dependency "paint"
   spec.add_dependency "rainbow"
   spec.add_dependency "table_tennis"
