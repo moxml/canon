@@ -20,8 +20,12 @@
 # objects per parse on the reference lane: format_xml 54, parse_xml
 # 36 observed, re-baselined with ~10% headroom.
 # re-baselined 2026-12-31: format_xml: 50 -> 60; parse_xml: 32 -> 40
+# moxml/canon#556: the moxml 0.6.100 JSON face wrapper (non-finite
+# policy scan and pretty-document lane dispatch) adds 6 objects per
+# format_json on the reference lane (56 observed, re-baselined to 62
+# with ~10% headroom).
 format_xml: 60
-format_json: 50
+format_json: 62
 format_yaml: 152
 format_html: 237
 parse_xml: 40
@@ -29,8 +33,6 @@ equiv_xml: 507
 equiv_json: 74
 equiv_yaml: 105
 jcs: 70
-# Streaming digest lanes (canon#411): observed medians 109 / 306 / 141
-# on the reference lane plus ~10% headroom.
 digest_stream_xml: 120
 digest_stream_json: 335
 digest_stream_yaml: 155

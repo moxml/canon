@@ -6,7 +6,6 @@ source "https://rubygems.org"
 gemspec
 
 gem "benchmark-ips"
-gem "leptris", "~> 1.10.1" # dev only: moxml's preferred XML engine for the default test lane (not a runtime dependency)
 gem "nokogiri" # dev only: raw CANON_XML_BACKEND=nokogiri engine + HTML specs
 gem "openssl", "~> 3.0"
 gem "rake"

@@ -37,9 +37,11 @@ Key features:
 * **Multiple interfaces**: Ruby API, CLI, RSpec matchers
 * **Smart diff output**: By-line or by-object modes with syntax highlighting
 * **Precompiled native extensions**: platform-tagged gems carry the optional native extension without a local Rust toolchain; see `docs/_references/native-build.adoc`.
-* **Fast native engines, zero mandatory C deps** (all format engines are
+* **Fast native engines, format access through moxml** (all format faces are
   reached through https://github.com/moxml/moxml-ruby[moxml]; canon declares
-  no direct engine dependency):
+  no direct yeptris/teptris dependency — moxml depends on yeptris, and the
+  optional teptris is loaded lazily through the moxml TOML face; leptris stays
+  the declared XML engine gem until moxml owns the engine dependency):
 ** XML/HTML on https://github.com/leptris/leptris[libleptris] (via moxml)
    whenever installed — Nokogiri otherwise; HTML comparison parses through the
    engine's WHATWG fragment mode. Both byte-compatible, engine parity is
