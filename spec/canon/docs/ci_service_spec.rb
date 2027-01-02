@@ -154,8 +154,8 @@ RSpec.describe "CI and service surface document review" do
     end
 
     it "keeps the Dockerfile contract" do
-      expect(dockerfile).to include("FROM ruby:3.4-slim AS build")
-      expect(dockerfile).to include("FROM ruby:3.4-slim\n")
+      expect(dockerfile).to include("FROM ruby:4.1-slim AS build")
+      expect(dockerfile).to include("FROM ruby:4.1-slim\n")
       expect(dockerfile).to include("gem build canon.gemspec")
       expect(dockerfile).to include("gem install /tmp/canon.gem")
       expect(dockerfile).to include('ENTRYPOINT ["canon"]')
