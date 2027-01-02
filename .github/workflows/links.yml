@@ -21,9 +21,11 @@ jobs:
     steps:
     - uses: actions/checkout@v6
 
+    # Jekyll 4.4's em-websocket -> eventmachine 1.2.7 does not compile on
+    # Ruby 4.1 (removed Data_Wrap_Struct); keep the site toolchain on 3.4.
     - uses: ruby/setup-ruby@v1
       with:
-        ruby-version: '4.1'
+        ruby-version: '3.4'
         bundler-cache: true
         working-directory: docs
 
