@@ -19,7 +19,7 @@
 #   docker run --rm -v "$PWD:/work" -w /work canon:latest diff a.xml b.xml
 #   docker run --rm canon:latest --help
 
-FROM ruby:3.4-slim AS build
+FROM ruby:4.1-slim AS build
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates \
@@ -31,7 +31,7 @@ RUN git config --global --add safe.directory /src \
     && gem build canon.gemspec \
     && mv canon-*.gem /tmp/canon.gem
 
-FROM ruby:3.4-slim
+FROM ruby:4.1-slim
 
 LABEL org.opencontainers.image.title="canon" \
       org.opencontainers.image.description="Canonicalization, semantic comparison, merge and digest for XML, HTML, JSON and YAML" \

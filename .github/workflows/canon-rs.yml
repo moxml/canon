@@ -31,7 +31,7 @@ jobs:
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.4"
+          ruby-version: "4.1"
           bundler-cache: true
 
       - name: Checkout the canon-rs repository (corpus + identity script)

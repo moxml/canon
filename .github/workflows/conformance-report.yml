@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.4"
+          ruby-version: "4.1"
           bundler-cache: true
       - name: Install the optional TOML engine (teptris)
         run: gem install teptris -v 0.3.43.0 --no-document
