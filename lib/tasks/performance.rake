@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "yaml"
 require_relative "benchmark_runner"
 require_relative "performance_comparator"
 
@@ -53,7 +52,8 @@ namespace :performance do
     result = bench.run
     bench.print_report(result)
     FileUtils.mkdir_p(File.dirname(CompetitorBench::REPORT_PATH))
-    File.write(CompetitorBench::REPORT_PATH, YAML.dump(result))
+    File.write(CompetitorBench::REPORT_PATH,
+               Canon::YamlParsing.dump(result))
     File.write(CompetitorBench::OUTPUT, CompetitorBench.render_adoc(result))
     puts "wrote #{CompetitorBench::OUTPUT}"
   end

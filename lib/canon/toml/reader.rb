@@ -2,22 +2,24 @@
 
 module Canon
   module Toml
-    # Reads the teptris engine's canonical TOML emission back into the
+    # Reads the moxml TOML face's canonical TOML emission back into the
     # parsed value tree (Hash tables in document order, Arrays, and the
     # TOML scalars, date-times as {Canon::Toml::Datetime}).
     #
-    # Canon Ruby does not read the binding's Ruby object graph directly
+    # Canon Ruby does not read the engine's Ruby object graph directly
     # because that materialization is lossy for two TOML types: a local
     # time becomes a String (indistinguishable from a string value, its
     # fraction rounded to milliseconds), and the `datetime_policy:
-    # :string` view drops fractional seconds. The engine's own canonical
-    # emission (`Teptris::TOML.dump_doc`) carries every value exactly, so
-    # canon parses the document with `load_doc`, re-emits it with
-    # `dump_doc`, and reads that canonical text. The text is a strict
+    # :string` view drops fractional seconds. The moxml TOML face's
+    # document dump (`Moxml::TOML.document` + the retained document's
+    # `#dump`) carries every value exactly, so canon parses the document
+    # through `Moxml::TOML.document`, emits its canonical text with
+    # `#dump`, and reads that canonical text. The text is a strict
     # subset of TOML (no comments, no multi-line strings or arrays, no
     # dotted keys — sections are `[path]` / `[[path]]` headers), so this
     # reader is a small line-oriented scanner, not a TOML parser: the
-    # grammar, validation and TOML 1.1 features all belong to teptris.
+    # grammar, validation and TOML 1.1 features all belong to the moxml
+    # TOML face (the teptris engine).
     #
     # The value tree it produces is the same model canon-rs builds from
     # `teptris::Value`; the node count enforces the hazard limit

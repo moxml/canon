@@ -9,8 +9,8 @@ module Canon
     # single-document YAML canonicalizer
     # ({Canon::Formatters::YamlFormatter}: key sort + engine dump bytes).
     #
-    # Document boundaries follow the engine's stream parser (Ruby
-    # `Psych.parse_stream`):
+    # Document boundaries follow the moxml YAML face's stream parser
+    # (`Moxml::YAML.parse_stream`):
     #
     # * a document-less stream (empty, whitespace-only, or comments only)
     #   yields zero documents and the empty canonical stream (`""`);

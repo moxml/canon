@@ -293,7 +293,8 @@ module Canon
       #   yeptris YAML backend. Its bytes diverge from canon's pure-Ruby
       #   streaming YAML writer on the yaml-test-suite corpus (110
       #   documents: 45 different bytes, 37/28 accept-vs-refuse), so the
-      #   default `:auto` lane keeps the pure-Ruby Psych-event writer;
+      #   default `:auto` lane keeps the pure-Ruby writer over the moxml YAML
+      #   face;
       #   `native: true` opts into the canon-rs YAML stream explicitly.
       # * JSON — canon-rs's streaming JSON writer emits RFC 8785 JCS
       #   bytes, while canon's streaming JSON contract is the pretty

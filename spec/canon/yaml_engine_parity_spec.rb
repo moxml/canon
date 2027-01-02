@@ -16,10 +16,11 @@ DUMP_PARITY_CASES = {
   "nested" => { "x" => { "y" => [1, 2, { "z" => nil }] } },
 }.freeze
 
-# Parity gate between canon's YAML engines (see Canon::YamlBackend).
-# Every case must load identically through Canon::YamlParsing under
-# Psych and yeptris before the default flips off :psych. The pending
-# cases track the upstream divergences (yeptris-ruby issues).
+# Parity gate for canon's YAML lane (`Canon::YamlParsing`, the moxml
+# YAML face with the Psych-compatible `schema: :psych`) against the
+# Psych oracle. Every case must load identically through
+# Canon::YamlParsing and Psych; the pending cases track remaining
+# upstream divergences (if any).
 PARITY_CASES = {
   "merge keys" => "base: &b\n  x: 1\nuse:\n  <<: *b\n  y: 2\n",
   "y/n booleans" => "a: y\nb: n\nc: yes\nd: no\n",
@@ -88,25 +89,27 @@ RSpec.describe "YAML engine parity" do
     end
   end
 
-  it "default backend follows yeptris availability" do
+  it "resolves to the moxml YAML face's yeptris engine" do
     old = ENV.fetch("CANON_YAML_BACKEND", nil)
     ENV["CANON_YAML_BACKEND"] = nil
     Canon::YamlBackend.reset!
-    available = Canon::YamlBackend.yeptris_available?
     begin
-      expect(Canon::YamlBackend.active).to eq(available ? :yeptris : :psych)
+      expect(Canon::YamlBackend.yeptris_available?).to be(true)
+      expect(Canon::YamlBackend.active).to eq(:yeptris)
     ensure
       ENV["CANON_YAML_BACKEND"] = old
       Canon::YamlBackend.reset!
     end
   end
 
-  it "forced backend wins over availability" do
+  it "engine selection is owned by the moxml YAML face" do
     old = ENV.fetch("CANON_YAML_BACKEND", nil)
     ENV["CANON_YAML_BACKEND"] = "psych"
     Canon::YamlBackend.reset!
     begin
-      expect(Canon::YamlBackend.active).to eq(:psych)
+      expect(Canon::YamlBackend.active).to eq(:yeptris)
+      expect(Canon::YamlBackend.yeptris?).to be(true)
+      expect(Canon::YamlBackend.psych?).to be(false)
     ensure
       ENV["CANON_YAML_BACKEND"] = old
       Canon::YamlBackend.reset!

@@ -9,13 +9,15 @@ W6.3 review-gate pattern).
 
 format(input):
 
-1. *Validate* through the YAML validator (engine-resolved: yeptris
-when loadable, Psych otherwise; a validator rejection is a
-Canon::ValidationError with position information).
+1. *Validate* through the YAML validator (the moxml YAML face with
+its Psych-compatible `schema: :psych` mode, backed by yeptris; a
+validator rejection is a Canon::ValidationError with position
+information).
 2. *Parse* to the Ruby object graph (`safe_load`, aliases enabled).
 3. *Sort* every mapping's keys (the law below).
-4. *Dump* through the engine's emitter (the engine-dump byte-parity
-is pinned by the YAML engine-parity spec).
+4. *Dump* through the moxml YAML face (`Moxml::YAML.serialize`, backed
+by the yeptris emitter; the byte-parity is pinned by the YAML
+engine-parity spec).
 
 == 2. The key-order law
 

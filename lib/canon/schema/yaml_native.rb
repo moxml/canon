@@ -3,15 +3,17 @@
 # rubocop:disable Metrics/AbcSize, Metrics/ClassLength, Metrics/CyclomaticComplexity, Metrics/MethodLength, Metrics/PerceivedComplexity, Metrics/ParameterLists, Naming/MethodParameterName
 
 require "date"
+require "moxml"
 require "psych"
 
 module Canon
   module Schema
     # Native YAML data model for schema-aware YAML diff (moxml/canon#547).
     #
-    # Parses YAML through Psych's AST so explicit tags, anchors,
-    # aliases, merge keys and multi-document streams survive into the
-    # schema-typed model. Scalar tag resolution follows the YAML 1.2
+    # Parses YAML through the moxml YAML document/node model
+    # (`Moxml::YAML.document`) so explicit tags, anchors, aliases, merge
+    # keys and multi-document streams survive into the schema-typed
+    # model. Scalar tag resolution follows the YAML 1.2
     # core, JSON and failsafe schemas (with Canon's canonical-YAML
     # timestamp extension under :core); explicit standard tags always
     # resolve. Alias cycles, unknown aliases and malformed tags refuse
@@ -189,11 +191,19 @@ module Canon
 
         resolved_schema = validate_schema!(schema)
         Canon::Limits.check_file_size!(source, :yaml)
-        ast = Psych.parse_stream(source)
-        builder = Builder.new(schema: resolved_schema)
-        documents = ast.children.map do |document_node|
-          builder.build_document(document_node)
+        document = begin
+          Moxml::YAML.document(source)
+        rescue Moxml::FormatParseError => e
+          raise translate_parse_error(e)
         end
+        builder = Builder.new(schema: resolved_schema)
+        documents = if document.nil?
+                      []
+                    else
+                      Array.new(document.document_count) do |index|
+                        builder.build_document(document.root(index))
+                      end
+                    end
         if documents.length > Canon::Multidoc::MAX_DOCUMENTS
           raise Canon::SizeLimitExceededError.new(
             :multidoc_documents, documents.length,
@@ -202,6 +212,26 @@ module Canon
         end
 
         Stream.new(documents: documents, schema: resolved_schema)
+      end
+
+      # Translates a moxml YAML parse failure into the canon schema error
+      # taxonomy: undefined aliases are InvalidInstanceError, depth
+      # breaches are SizeLimitExceededError, and every other malformed
+      # document stays a Psych::SyntaxError.
+      def translate_parse_error(error)
+        message = error.message.to_s
+        first = message.lines.first.to_s.strip
+        if error.reason == :depth_limit
+          limit = Canon::Limits.configured_depth_limit(:yaml) ||
+            Canon::Limits::YAML_ENGINE_DEPTH
+          raise Canon::SizeLimitExceededError.new(:document_depth, nil,
+                                                  limit)
+        end
+        if message.include?("undefined anchor")
+          raise InvalidInstanceError, "unknown YAML alias (#{first})"
+        end
+
+        raise Psych::SyntaxError.new(nil, 0, 0, 0, message, "")
       end
 
       # Builds the schema-typed YAML view for schema-aware diffing: a
@@ -237,7 +267,7 @@ module Canon
         TypedDocument.build(ruby, schema_ir, format: :yaml, yaml_meta: meta)
       end
 
-      # Walks Psych's AST into YAMLValue trees.
+      # Walks the moxml YAML node tree into YAMLValue trees.
       class Builder
         def initialize(schema:)
           @schema = schema
@@ -248,9 +278,8 @@ module Canon
             Canon::Limits::YAML_ENGINE_DEPTH
         end
 
-        def build_document(document_node)
+        def build_document(root)
           @anchors = {}
-          root = document_node.children.first
           return YAMLNative.null_document unless root
 
           build_node(root, 0)
@@ -260,27 +289,27 @@ module Canon
 
         def build_node(node, depth)
           check_depth!(depth)
-          case node
-          when Psych::Nodes::Scalar then build_scalar(node)
-          when Psych::Nodes::Sequence then build_sequence(node, depth)
-          when Psych::Nodes::Mapping then build_mapping(node, depth)
-          when Psych::Nodes::Alias then build_alias(node)
+          case node.kind
+          when :scalar then build_scalar(node)
+          when :sequence then build_sequence(node, depth)
+          when :mapping then build_mapping(node, depth)
+          when :alias then build_alias(node)
           else
             raise InvalidInstanceError,
-                  "unsupported YAML node: #{node.class}"
+                  "unsupported YAML node: #{node.kind.inspect}"
           end
         end
 
         def build_scalar(node)
           count_node!
           explicit = normalize_tag(node.tag)
-          value, resolved_tag = resolve_scalar(
-            node.value.to_s, explicit, node.plain
-          )
+          raw = node.text.to_s
+          plain = node.style == :plain || node.style.nil?
+          value, resolved_tag = resolve_scalar(raw, explicit, plain)
           result = YAMLValue.new(
             kind: :scalar, value: value, tag: resolved_tag,
             anchor: present_anchor(node.anchor),
-            explicit_tag: !explicit.nil?, plain: node.plain,
+            explicit_tag: !explicit.nil?, plain: plain,
             style: node.style, subtree_size: 1
           )
           register_anchor(node.anchor, result)
@@ -293,7 +322,7 @@ module Canon
           validate_container_tag!(explicit, "!!seq")
           anchor = present_anchor(node.anchor)
           start_anchor(anchor)
-          items = node.children.map { |child| build_node(child, depth + 1) }
+          items = node.items.map { |child| build_node(child, depth + 1) }
           size = 1 + items.sum(&:subtree_size)
           result = YAMLValue.new(
             kind: :sequence, value: items.freeze, tag: explicit || "!!seq",
@@ -311,7 +340,7 @@ module Canon
           start_anchor(anchor)
           explicit_pairs = []
           merges = []
-          node.children.each_slice(2) do |key_node, value_node|
+          node.pairs.each do |key_node, value_node|
             key = build_node(key_node, depth + 1)
             merge = merge_key?(key)
             value = build_node(value_node, depth + 1)
@@ -334,8 +363,9 @@ module Canon
         end
 
         def build_alias(node)
-          anchor = node.anchor.to_s
-          target = @anchors[anchor]
+          target_node = node.alias_target
+          anchor = target_node && present_anchor(target_node.anchor)
+          target = anchor ? @anchors[anchor] : nil
           if target.nil?
             raise InvalidInstanceError,
                   "unknown YAML alias *#{anchor}"

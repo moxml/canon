@@ -74,14 +74,10 @@ require "yaml"
 # * malformed namespace recovery (namespaces/err_1, err_9 — ruby
 #   lanes): the Ruby tree builder's recovery shape differs.
 #
-# YAML families (the streaming lane is Psych's event parser; the
-# default in-memory loader is yeptris):
-# * parser acceptance differences: 29 suite documents Psych refuses and
-#   yeptris accepts, 30 documents yeptris refuses and Psych accepts.
-# * scalar/typing differences: 8 documents (tags, !!binary, anchors
-#   with colons, folded document scalars).
-# * under CANON_YAML_BACKEND=psych (in-memory Psych too) only the
-#   container-tag documents differ: !!omap (J7PZ) and !!set (2XXW).
+# YAML families: both lanes run through the moxml YAML face with the
+# Psych-compatible schema (`schema: :psych`), so the streaming writer
+# and the in-memory canonicalizer agree byte-for-byte on every suite
+# document and the ledger is empty (moxml/canon#556).
 #
 # JSON families:
 # * i_structure_500_nested_arrays.json: ledgered dynamically on engine
@@ -290,24 +286,15 @@ module StreamDigestParity
     in_memory_raise: [],
   }.freeze
 
+  # Every YAML lane reads and writes through the moxml YAML face
+  # (`Moxml::YAML` with `schema: :psych`), so the streaming writer and
+  # the in-memory canonical form are byte-identical on every suite
+  # document: the ledger is empty (moxml/canon#556).
   YAML_LEDGERS = {
     yeptris: {
-      diff: %w[565N 652Z DK3J DWX9 FP8R S4JQ T26H Y2GN],
-      stream_raise: %w[
-        2JQS 2LFX 2SXE 4ABK 4MUZ 58MP 5MUD 5T43 6LVF 6M2F 8XYN 9SA2 BEC7
-        CFD4 DBG4 FRK4 HM87 HWV9 K3WX M2N8 NJ66 NKF9 QT73 S3PD UKK6 UT92
-        VJP3 W4TN W5VH
-      ],
-      in_memory_raise: %w[
-        26DV 3HFZ 4H7K 4Q9F 4RWC 6FWR 753E 93WF 9HCY 9JBA B3HG BS4K CVW2
-        EB22 G5U8 G992 K527 KS4U M9B4 MJS9 MUS6 MYW6 QB6E QLJ7 RHX7 SU5Z
-        T5N4 TS54 X4QW YJV2
-      ],
-    }.freeze,
-    psych: {
-      diff: %w[J7PZ],
+      diff: [],
       stream_raise: [],
-      in_memory_raise: %w[2XXW],
+      in_memory_raise: [],
     }.freeze,
   }.freeze
 end

@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "paint"
-require "yaml"
 
 module Canon
   # Formatter for displaying semantic differences with color support
@@ -90,7 +89,7 @@ module Canon
     # @return [Hash] Hash with :visualization_map, :category_map, :category_names
     def self.load_character_map
       yaml_path = File.join(__dir__, "diff_formatter", "character_map.yml")
-      data = YAML.load_file(yaml_path)
+      data = Canon::YamlParsing.safe_load(File.read(yaml_path))
 
       visualization_map = {}
       category_map = {}
@@ -249,7 +248,7 @@ module Canon
     # @param file_path [String] Path to YAML file with character definitions
     # @return [Hash] Character visualization map
     def self.load_custom_character_map(file_path)
-      data = YAML.load_file(file_path)
+      data = Canon::YamlParsing.safe_load(File.read(file_path))
       visualization_map = {}
 
       data["characters"].each do |char_data|

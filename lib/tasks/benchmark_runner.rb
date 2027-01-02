@@ -405,8 +405,9 @@ compare_against: nil)
       end
 
       def generate_yaml(items: DEFAULT_ITEMS)
-        data = Canon::JsonParsing.parse(generate_json(items: items))
-        data.to_yaml
+        Canon::YamlParsing.dump(
+          Canon::JsonParsing.parse(generate_json(items: items)),
+        )
       end
 
       def generate_large_xml(items: 500)
@@ -576,7 +577,7 @@ compare_against: nil)
       measure { Canon.format_json(data) }
     when :yaml_format
       yaml = DataGenerator.generate_yaml(items: @items)
-      data = YAML.safe_load(yaml, permitted_classes: [Time])
+      data = Canon::YamlParsing.safe_load(yaml, permitted_classes: [Time])
       measure { Canon.format_yaml(data) }
     when :by_line_render_xml
       xml1 = DataGenerator.generate_xml(items: @items)

@@ -70,8 +70,9 @@ Violations raise `Canon::Json::JCS::Error` (Rust: `Error::JsonParse`,
 == 3. Entry points
 
 `canonicalize(json)` accepts a JSON string (parsed through
-`Canon::JsonParsing.parse` — yeptris' strict JSON surface, with
-duplicate-key refusal) or an already-parsed Ruby graph; `serialize(value)`
+`Canon::JsonParsing.parse` — the moxml JSON face's strict surface on
+yeptris, with duplicate-key refusal) or an already-parsed Ruby graph;
+`serialize(value)`
 skips the parse. Rust exposes the same split as `jcs_canonicalize(&str)`
 and `jcs_serialize(&JsonValue)`. The canonical form is byte-stable
 across platforms and suitable for hashing and signing.

@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require "yaml"
-
 module Canon
   class Config
     # Loads configuration profiles from YAML files.

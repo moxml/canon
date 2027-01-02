@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "moxml"
-require "yeptris"
 
 module Canon
   # The only place canon talks to a JSON engine: the moxml JSON face
@@ -34,29 +33,16 @@ module Canon
 
     # Generate pretty-printed JSON text.
     #
-    # The pretty serializer is a native C document serializer:
-    # feeding it the compact native dump (parse_json) is ~5x faster
-    # and allocates ~20x fewer objects than Yeptris::JSON.dump(pretty:
-    # true), whose document is built by a per-node Ruby walk. The
-    # output is byte-identical (the document writer's trailing newline
-    # is stripped). The moxml JSON face does not expose this native
-    # document lane yet (moxml/moxml-ruby#1034); once it does this
-    # gateway moves to it and the direct engine reference goes.
+    # The moxml JSON face's native document-writer lane: compact dump,
+    # native document parse, native pretty serialization (~5x faster and
+    # ~20x fewer allocations than the per-node pretty walk), with the
+    # single trailing newline stripped and the facet's depth fallback.
     #
     # @param obj [Object] the Ruby document
     # @param indent [String] the indent string
     # @return [String] the JSON text
     def pretty_generate(obj, indent: "  ")
-      doc = ::Yeptris::Document.parse_json(generate(obj))
-      out = doc.serialize_json_pretty(indent)
-      out.end_with?("\n") ? out.byteslice(0, out.bytesize - 1) : out
-    rescue ::Yeptris::ParseError
-      # The document parser enforces a nesting-depth limit the strict
-      # JSON load does not (i_structure_500_nested_arrays): fall back
-      # to the per-node pretty walk, which has no such limit.
-      ::Yeptris::JSON.dump(obj, pretty: true, indent: indent)
-    ensure
-      doc&.free
+      Moxml::JSON.serialize_pretty(obj, indent: indent)
     end
   end
 end

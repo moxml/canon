@@ -162,8 +162,9 @@ sorted or dumped (a 300-byte document can expand to gigabytes).
   rejected on every YAML entry point including tree digests.
 * A cyclic YAML structure is caught by the depth limit.
 * Deep YAML nesting (past 1,000 levels) is reported as
-  `:document_depth`; on the Psych backend a parser `SystemStackError`
-  is normalized to the same error.
+  `:document_depth`: the moxml YAML face's depth-limit format error
+  (`Moxml::FormatParseError`, `reason: :depth_limit`) and a parser
+  `SystemStackError` are normalized to the same error.
 
 === JSON deep nesting
 

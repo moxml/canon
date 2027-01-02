@@ -500,14 +500,18 @@ module Canon
 
       # --- YAML ----------------------------------------------------------
 
-      # Translate a YAML engine's nesting-depth failure into a limit
-      # breach. Psych reports its recursion limit through
-      # SystemStackError; yeptris/psych syntax errors carry the
-      # "nesting depth exceeds the limit" message.
+      # Translate a YAML parser's nesting-depth failure into a limit
+      # breach. A parser that raises SystemStackError, a moxml format
+      # error carrying `reason: :depth_limit`, or a syntax error with
+      # the "nesting depth exceeds the limit" message is a depth
+      # breach.
       def raise_for_yaml_depth_error!(error, format: :yaml)
         message = error.message.to_s
         return nil unless error.is_a?(SystemStackError) ||
-          message.include?("nesting depth exceeds")
+          message.include?("nesting depth exceeds") ||
+          (defined?(Moxml::FormatParseError) &&
+            error.is_a?(Moxml::FormatParseError) &&
+            error.reason == :depth_limit)
 
         limit = effective_yaml_depth_limit(format)
         return nil unless limit
