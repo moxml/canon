@@ -20,12 +20,13 @@
 # objects per parse on the reference lane: format_xml 54, parse_xml
 # 36 observed, re-baselined with ~10% headroom.
 # re-baselined 2026-12-31: format_xml: 50 -> 60; parse_xml: 32 -> 40
-# moxml/canon#556: the moxml 0.6.100 JSON face wrapper (non-finite
-# policy scan and pretty-document lane dispatch) adds 6 objects per
-# format_json on the reference lane (56 observed, re-baselined to 62
-# with ~10% headroom).
+# moxml/canon#556: the moxml JSON face pretty-document lane with
+# non_finite: :engine (moxml 0.6.104 fast path, no Ruby tree scan)
+# measures 46 objects per format_json on the reference lane, within
+# the original ceiling; the default :error policy's scan (56 observed)
+# is avoided.
 format_xml: 60
-format_json: 62
+format_json: 50
 format_yaml: 152
 format_html: 237
 parse_xml: 40
