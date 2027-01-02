@@ -93,7 +93,7 @@ module Canon
           when String
             begin
               ::Canon::JsonParsing.parse(card, strict_duplicate_keys: true)
-            rescue ::Yeptris::JSON::ParseError, ::Yeptris::ParseError => e
+            rescue Moxml::FormatParseError => e
               raise Error.new("malformed Agent Card JSON: #{e.message}",
                               reason: :invalid_input), cause: e
             end

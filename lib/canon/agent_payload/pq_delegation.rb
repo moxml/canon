@@ -142,7 +142,7 @@ module Canon
             ::Canon::JsonParsing.parse(envelope, strict_duplicate_keys: true)
           end
         hash.is_a?(Hash) ? hash : nil
-      rescue ::Yeptris::JSON::ParseError, ::Yeptris::ParseError
+      rescue Moxml::FormatParseError
         nil
       end
 

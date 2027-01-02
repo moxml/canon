@@ -131,7 +131,7 @@ module Canon
       #
       # @param content [String] the JSON text
       # @return [String] the text
-      # @raise [Yeptris::JSON::ParseError] on malformed JSON
+      # @raise [Moxml::FormatParseError] on malformed JSON
       def validate_json(content)
         Canon::JsonParsing.parse(content)
         content

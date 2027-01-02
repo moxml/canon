@@ -73,7 +73,7 @@ module Canon
 
           value = Canon::JsonParsing.parse(obj)
           Canon::Limits.check_value_node_count!(value, :json)
-        rescue ::Yeptris::JSON::ParseError
+        rescue Moxml::FormatParseError
           obj
         end
       end

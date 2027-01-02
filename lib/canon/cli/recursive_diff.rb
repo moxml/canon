@@ -104,7 +104,7 @@ module Canon
         return raw_pair_entry(path, left, right) unless format
 
         compare_format_pair(path, format, left, right)
-      rescue ::Yeptris::JSON::ParseError => e
+      rescue Moxml::FormatParseError => e
         error!("Error parsing JSON in #{path}: #{e.message}")
       rescue Psych::SyntaxError => e
         error!("Error parsing YAML in #{path}: #{e.message}")

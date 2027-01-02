@@ -122,7 +122,7 @@ RSpec.describe "YAML engine parity" do
 
   it "rejects duplicate object keys (the strict JSON surface)" do
     expect { Canon::JsonParsing.parse('{"a":1,"a":2}') }
-      .to raise_error(Yeptris::JSON::ParseError)
+      .to raise_error(Moxml::FormatParseError)
   end
 
   # Dump-lane parity: format_yaml's emitter must stay byte-identical

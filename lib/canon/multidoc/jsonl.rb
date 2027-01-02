@@ -302,7 +302,7 @@ module Canon
       def canonical_record(raw, line, native: :auto)
         text = raw.delete_suffix("\n").delete_suffix("\r")
         Canon::Json::JCS.canonicalize(to_utf8(text, line), native: native)
-      rescue Canon::Json::JCS::Error, ::Yeptris::JSON::ParseError => e
+      rescue Canon::Json::JCS::Error, Moxml::FormatParseError => e
         raise Canon::JsonlParseError.new(line, e.message)
       end
       private_class_method :canonical_record

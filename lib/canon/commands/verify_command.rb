@@ -46,7 +46,7 @@ module Canon
         exit exit_status(report)
       rescue Errno::ENOENT => e
         error!(e.message)
-      rescue Canon::Error, ::Yeptris::Error, OpenSSL::PKey::PKeyError,
+      rescue Canon::Error, Moxml::Error, OpenSSL::PKey::PKeyError,
              OpenSSL::ASN1::ASN1Error => e
         error!(e.message)
       rescue StandardError => e
@@ -96,7 +96,7 @@ module Canon
         return "jcs" if @options[:type].to_s == "auto"
 
         nil
-      rescue ::Yeptris::Error, Canon::Error
+      rescue Moxml::Error, Canon::Error
         nil
       end
 
@@ -131,7 +131,7 @@ module Canon
                                    strict_duplicate_keys: true).is_a?(Hash)
 
         Canon::Cbor.parse(raw).is_a?(Canon::Cbor::MapValue)
-      rescue Errno::ENOENT, ::Yeptris::Error, Canon::Error, ArgumentError
+      rescue Errno::ENOENT, Moxml::Error, Canon::Error, ArgumentError
         false
       end
 

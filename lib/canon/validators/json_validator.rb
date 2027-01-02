@@ -4,7 +4,7 @@ module Canon
   module Validators
     # Validator for JSON input
     #
-    # Validates JSON input using the yeptris JSON parser.
+    # Validates JSON input using the moxml JSON face.
     # Raises detailed ValidationError with position information
     # when malformed JSON is detected.
     class JsonValidator < BaseValidator
@@ -28,9 +28,10 @@ module Canon
         return if input.strip.empty?
 
         Canon::JsonParsing.parse(input)
-      rescue ::Yeptris::JSON::ParseError => e
-        # Extract position from error message
-        position = extract_position(e.message, input)
+      rescue Moxml::FormatParseError => e
+        # The moxml face carries the 1-based line and column when the
+        # engine reports a position; fall back to parsing the message.
+        position = extract_position(e, input)
 
         raise Canon::ValidationError.new(
           clean_error_message(e.message),
@@ -41,15 +42,21 @@ module Canon
         )
       end
 
-      # Extract line and column from JSON error message
+      # Extract line and column from the moxml parse error.
       #
-      # Yeptris reports a byte offset ("not strict JSON at byte N");
-      # the offset maps to a line/column against the input.
+      # The engine reports a byte offset ("... at byte N") or line and
+      # column; the moxml error also exposes structured line/column
+      # attributes, which win when present.
       #
-      # @param message [String] The error message
+      # @param error [Moxml::FormatParseError] The parse error
       # @param input [String, nil] The input JSON string
       # @return [Hash] Hash with :line and :column keys
-      def self.extract_position(message, input = nil)
+      def self.extract_position(error, input = nil)
+        line = error.line
+        column = error.column
+        return { line: line, column: column } if line.is_a?(Integer) && column.is_a?(Integer)
+
+        message = error.message.to_s
         line = nil
         column = nil
 
@@ -73,11 +80,13 @@ module Canon
 
       # Clean error message by removing technical details
       #
-      # @param message [String] The raw error message
-      # @return [String] Cleaned error message
+      # @param message [String] The raw message
+      # @return [String] Cleaned message
       def self.clean_error_message(message)
-        # Remove 'unexpected token' technical details and keep main message
-        message.split(" at ").first.strip
+        # The moxml face appends position and hint lines after the
+        # engine diagnostic; keep the diagnostic line only.
+        first = message.to_s.lines.first.to_s
+        first.split(" at ").first.strip
       end
 
       # Extract context around the error position

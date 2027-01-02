@@ -167,7 +167,7 @@ module Canon
           if input.is_a?(String)
             begin
               Canon::JsonParsing.parse(input, strict_duplicate_keys: true)
-            rescue ::Yeptris::JSON::ParseError, ::Yeptris::ParseError => e
+            rescue Moxml::FormatParseError => e
               raise CborLdInvalidDocumentError.new(
                 "invalid JSON-LD document: #{e.message}",
                 code: "ERR_INVALID_DOCUMENT",

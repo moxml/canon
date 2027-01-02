@@ -232,7 +232,7 @@ module Canon
       raise
     rescue ::Canon::Json::JCS::Error => e
       raise error_for_jcs(e), cause: e
-    rescue ::Yeptris::Error => e
+    rescue Moxml::Error => e
       raise Error.new("malformed JSON: #{e.message}",
                       reason: :malformed_json), cause: e
     end
@@ -377,7 +377,7 @@ module Canon
     def error_for_jcs(error)
       reason = reason_from_message(error.message)
       if reason == :invalid_input &&
-          error.cause.is_a?(::Yeptris::JSON::ParseError)
+          error.cause.is_a?(Moxml::FormatParseError)
         reason = :malformed_json
       end
       Error.new(error.message, reason: reason)

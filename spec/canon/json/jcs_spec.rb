@@ -208,14 +208,14 @@ RSpec.describe Canon::Json::JCS do
       rescue StandardError => e
         pure_error = e
       end
-      expect(pure_error).to be_a(Yeptris::JSON::ParseError)
+      expect(pure_error).to be_a(Moxml::FormatParseError)
       expect { described_class.canonicalize(too_deep) }
         .to raise_error(pure_error.class, pure_error.message)
       expect { described_class.canonicalize(("[" * 5000) + ("]" * 5000)) }
-        .to raise_error(Yeptris::JSON::ParseError)
+        .to raise_error(Moxml::FormatParseError)
       expect do
         described_class.canonicalize(format("%<open>s1%<close>s", open: "{\"a\":" * 5000, close: "}" * 5000))
-      end.to raise_error(Yeptris::JSON::ParseError)
+      end.to raise_error(Moxml::FormatParseError)
     end
 
     it "keeps the pure-Ruby serializer for parsed Ruby objects" do
